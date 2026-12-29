@@ -32,7 +32,7 @@ static func radar_point(size: Vector2, flight: Flight, world: Vector3) -> Array:
 	return [foot.round(), tip.round()]
 
 
-static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space) -> void:
+static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, combat: Combat) -> void:
 	clear(on, size)
 	var c := Vector2(size.x / 2.0, size.y / 2.0 - 5)
 	var half := size / 2.0 - Vector2(5, 14)
@@ -49,6 +49,8 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space) -
 			blips.append([rock.position, Color(0.6, 0.6, 0.62), 2.0])
 	blips.append([space.beacon.position, Holo.CYAN, 4.0])
 	blips.append([space.rings[space.next_ring].position, Holo.ORANGE, 4.0])
+	for p in combat.pirates:
+		blips.append([p.position, Holo.RED, 5.0 if p == combat.target else 3.0])
 	for blip in blips:
 		var p := radar_point(size, flight, blip[0])
 		var dot: float = blip[2]
@@ -70,15 +72,33 @@ static func nav(on: CanvasItem, size: Vector2, flight: Flight, space: Space) -> 
 	label(on, size.y - 9, "DST", "%dM" % roundi(flight.position.distance_to(ring.position)), size, Holo.ORANGE, Holo.CREAM)
 
 
-static func target(on: CanvasItem, size: Vector2) -> void:
+## The chosen pirate: a plan view with the part being aimed at lit up. Tap to change part.
+static func target(on: CanvasItem, size: Vector2, flight: Flight, combat: Combat) -> void:
 	clear(on, size)
-	label(on, 3, "TARGET", "", size)
-	for x in [-1.0, 1.0]:
-		for y in [-1.0, 1.0]:
-			var corner := size / 2.0 + Vector2(x * 22, y * 18)
-			on.draw_rect(Rect2(corner + Vector2(-6 if x > 0 else 0, 0), Vector2(7, 1)), Holo.DIM)
-			on.draw_rect(Rect2(corner + Vector2(0, -6 if y > 0 else 0), Vector2(1, 7)), Holo.DIM)
-	Pixel.centred(on, size / 2.0, "NONE", 1, Holo.BLUE)
+	var p := combat.target
+	if p == null:
+		label(on, 3, "TARGET", "", size)
+		Pixel.centred(on, size / 2.0, "NONE", 1, Holo.BLUE)
+		return
+	label(on, 3, "TARGET", "%dM" % roundi(flight.position.distance_to(p.position)), size, Holo.RED, Holo.CREAM)
+	var c := Vector2(size.x / 2.0, 36)
+	var aimed: String = Combat.PARTS[combat.part]
+	var tint := func(part: String) -> Color:
+		if p.parts[part] <= 0.0:
+			return Color("#3a3f52")
+		var base := Holo.GREEN.lerp(Holo.RED, 1.0 - p.health(part))
+		return base if part == aimed else base.darkened(0.55)
+	# Hull down the middle, guns at the wing tips, engines at the back.
+	on.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -20), c + Vector2(6, 8), c + Vector2(-6, 8)]), tint.call("HULL"))
+	on.draw_rect(Rect2(c.x - 22, c.y + 4, 44, 4), tint.call("HULL"))
+	for x in [-22.0, 19.0]:
+		on.draw_rect(Rect2(c.x + x, c.y - 9, 4, 18), tint.call("GUNS"))
+	for x in [-8.0, 2.0]:
+		on.draw_rect(Rect2(c.x + x, c.y + 10, 6, 8), tint.call("ENGINES"))
+	if p.shield > 0.0:
+		on.draw_arc(c, 27, 0, TAU, 32, Color(Holo.CYAN, 0.25 + 0.5 * p.shield / 40.0), 1)
+	Pixel.centred(on, Vector2(c.x, 68), "> %s <" % aimed, 1, Holo.ORANGE)
+	Pixel.centred(on, Vector2(c.x, size.y - 6), "TAP: PART", 1, Holo.BLUE)
 
 
 ## A top down drawing of the player's ship.
@@ -98,7 +118,7 @@ static func ship_art(on: CanvasItem, c: Vector2, engine: float) -> void:
 	on.draw_rect(Rect2(c.x - 1, c.y - 13, 2, 7), Holo.LIGHT)
 
 
-static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool) -> void:
+static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool, combat: Combat) -> void:
 	clear(on, size)
 	var name: String = PAGES[index]
 	Pixel.centred(on, Vector2(size.x / 2.0, 7), "< %s >" % name, 1, Holo.LIGHT)
@@ -108,8 +128,8 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 	match name:
 		"SHIP":
 			ship_art(on, Vector2(size.x / 2.0, 46), flight.throttle)
-			label(on, 82, "HULL", "100%", size)
-			label(on, 92, "SHIELD", "100%", size)
+			label(on, 82, "HULL", "%d%%" % ceili(combat.hull), size)
+			label(on, 92, "SHIELD", "%d%%" % ceili(combat.shield), size)
 			Pixel.centred(on, Vector2(size.x / 2.0, 106), "WEAPONS %s" % ("HOT" if armed else "SAFE"), 1,
 				Holo.RED if armed else Holo.GREEN)
 		"MAP":

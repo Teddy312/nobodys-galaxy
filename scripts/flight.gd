@@ -14,6 +14,7 @@ var velocity := Vector3.ZERO
 var throttle := 0.5
 var stick := Vector2.ZERO    ## x: right is positive, y: nose up is positive
 var drifting := false
+var boost := 1.0             ## engine power: scales speed and turning
 
 var _turn := Vector2.ZERO
 
@@ -25,7 +26,7 @@ func forward() -> Vector3:
 func step(delta: float) -> void:
 	# Turning eases in and out so small thumb jitters don't shake the view.
 	_turn = _turn.lerp(stick.limit_length(1.0), 1.0 - exp(-10.0 * delta))
-	var rate := turn_speed * (drift_turn_boost if drifting else 1.0)
+	var rate := turn_speed * sqrt(boost) * (drift_turn_boost if drifting else 1.0)
 	basis = Basis(basis.y.normalized(), -_turn.x * rate * delta) * basis
 	basis = Basis(basis.x.normalized(), _turn.y * rate * delta) * basis
 
@@ -39,7 +40,7 @@ func step(delta: float) -> void:
 		# Engines let go: the ship keeps sliding the way it was already going.
 		velocity *= exp(-0.03 * delta)
 	else:
-		var wanted := forward() * throttle * top_speed
+		var wanted := forward() * throttle * top_speed * boost
 		velocity = velocity.lerp(wanted, 1.0 - exp(-grip * delta))
 	position += velocity * delta
 

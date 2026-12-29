@@ -81,6 +81,7 @@ func _run_all() -> void:
 	check(main.flight.stick.x > 0.6 and main.flight.stick.y > 0.6, "left thumb steers from where it lands")
 	c.press(1, drift)
 	check(main.flight.drifting, "drift works while steering")
+	c.tick(1.0)
 	c.release(1)
 	check(not main.flight.drifting and main.flight.stick.length() > 0.9, "letting go of drift keeps steering")
 	c.release(0)
@@ -132,7 +133,18 @@ func _run_all() -> void:
 	c.press(2, drift)
 	check(main.flight.drifting and c.firing, "drift and fire are separate buttons")
 	c.release(1)
+	c.tick(1.0)
 	c.release(2)
+	c.press(2, drift)
+	c.release(2)
+	check(main.flight.drifting and c.drift_locked, "a tap locks drift on")
+	c.press(1, art.call(Cockpit.FIRE_AT))
+	check(c.firing and main.flight.drifting, "one thumb can fire while drift is locked")
+	c.release(1)
+	c.press(2, drift)
+	c.tick(1.0)
+	c.release(2)
+	check(not main.flight.drifting and not c.drift_locked, "touching DRIFT again lets go")
 	c.press(2, art.call(Cockpit.MISSILE_AT))
 	check(c.missile_held and not c.firing and not main.flight.drifting, "missiles have their own button")
 	c.release(2)
@@ -160,6 +172,131 @@ func _run_all() -> void:
 		main._physics_process(1.0 / 60.0)
 	check(main.space.next_ring >= 1, "flying through a ring counts it")
 
+	# The fight, running inside the real scene.
+	main.flight.position = Vector3(0, 0, 0)
+	main.flight.basis = Basis.IDENTITY
+	main.flight.throttle = 0.0
+	main.flight.velocity = Vector3.ZERO
+	main.combat.spawn_wave(main.flight)
+	c.set_armed(true)
+	var first: Combat.Pirate = main.combat.pirates[0]
+	var second: Combat.Pirate = main.combat.pirates[1]
+	first.position = Vector3(0, 0, -200)
+	second.position = Vector3(40, 0, -200)
+	main._physics_process(1.0 / 60.0)
+	await process_frame
+	await process_frame
+	var seen: Vector2 = c._project(second.position)
+	c.press(4, seen)
+	c.release(4)
+	check(main.combat.target == second, "tapping a pirate targets it")
+	var screen: Vector2 = art.call(Cockpit.on_screen(Cockpit.LEFT) * Vector2(30, 40))
+	c.press(4, screen)
+	c.release(4)
+	check(Combat.PARTS[main.combat.part] == "GUNS", "tapping the target screen changes the part")
+	c.press(1, art.call(Cockpit.MISSILE_AT))
+	c.release(1)
+	check(main.combat.ammo == Combat.MISSILES - 1, "MSL fires a missile")
+	c.press(1, art.call(Cockpit.FIRE_AT))
+	for i in 600:
+		main._physics_process(1.0 / 60.0)
+		if i % 60 == 0:
+			await process_frame
+	c.release(1)
+	var hurt_them: bool = main.combat.pirates.size() < 2 or main.combat.pirates.any(func(p: Combat.Pirate) -> bool: return p.shield < 40.0)
+	check(hurt_them, "holding FIRE in the scene damages pirates")
+
+	_test_combat()
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	print("%d failed" % _failed)
 	quit(1 if _failed else 0)
+
+
+func fight(k: Combat, f: Flight, seconds: float, firing := false, power := [2, 2, 2]) -> void:
+	for i in int(seconds * 60):
+		k.step(1.0 / 60.0, f, firing, power)
+
+
+## One pirate that sits still, straight ahead, and never shoots.
+func dummy(k: Combat, f: Flight, at: Vector3) -> Combat.Pirate:
+	var p := Combat.Pirate.new()
+	p.position = at
+	p.forward = (f.position - at).normalized()
+	p.cooldown = 1000.0
+	p.parts["ENGINES"] = 0.0
+	k.pirates.append(p)
+	k.target = p
+	return p
+
+
+func _test_combat() -> void:
+	var f := Flight.new()
+	f.throttle = 0.0
+	var k := Combat.new()
+	fight(k, f, 10.0)
+	check(k.pirates.is_empty(), "no pirates until you arm")
+	k.provoke()
+	fight(k, f, Combat.ARRIVE_AFTER + 0.1)
+	check(k.pirates.size() == 2 and k.target != null, "arming brings two pirates")
+	var start := k.pirates[0].position.distance_to(f.position)
+	fight(k, f, 4.0)
+	check(k.pirates[0].position.distance_to(f.position) < start - 100.0, "pirates close in")
+	fight(k, f, 12.0)
+	check(k.shield < 100.0 or k.hull < 100.0, "pirates hit a ship that sits still")
+
+	k = Combat.new()
+	var p := dummy(k, f, Vector3(10, 0, -150))
+	check(k.aim(f).x > 0.05, "aim assist bends shots onto a pirate near the nose")
+	p.position = Vector3(80, 0, -150)
+	check(k.aim(f).is_equal_approx(f.forward()), "aim assist ignores one far off the nose")
+	p.position = Vector3(0, 0, -150)
+	fight(k, f, 0.6, true)
+	check(p.shield < 40.0, "shots hit and wear down shields")
+	fight(k, f, 8.0, true)
+	check(k.pirates.is_empty() and k.countdown > 0.0, "shooting destroys a pirate and the next wave is on the way")
+
+	k = Combat.new()
+	p = dummy(k, f, Vector3(0, 0, -150))
+	k.part = Combat.PARTS.find("GUNS")
+	p.shield = 0.0
+	k.hurt(p, 30.0, "GUNS")
+	check(p.parts["GUNS"] == 0.0 and p.alive(), "guns can be destroyed without killing the ship")
+	p.cooldown = 0.0
+	fight(k, f, 3.0)
+	check(k.shots.is_empty() and k.shield == 100.0, "a pirate without guns cannot shoot")
+
+	k = Combat.new()
+	p = dummy(k, f, Vector3(0, 0, -200))
+	check(k.launch(f) and not k.launch(f), "missiles have a reload time")
+	fight(k, f, 3.0)
+	check(p.shield == 0.0 and p.parts["HULL"] < 80.0, "a missile homes in and hits")
+	k.ammo = 0
+	check(not k.launch(f), "missiles run out")
+
+	k = Combat.new()
+	k.hurt_player(60.0)
+	fight(k, f, 4.0, false, [1, 4, 1])
+	var fast := k.shield
+	k = Combat.new()
+	k.hurt_player(60.0)
+	fight(k, f, 4.0, false, [4, 0, 2])
+	check(fast > 60.0 and k.shield == 40.0, "shield power sets how fast shields come back")
+	k = Combat.new()
+	fight(k, f, 2.0, true, [0, 4, 2])
+	var weak := k.energy
+	k = Combat.new()
+	fight(k, f, 2.0, true, [4, 0, 2])
+	check(k.energy > weak + 20.0, "weapon power keeps the guns charged")
+	var quick := Flight.new()
+	quick.throttle = 1.0
+	quick.boost = 1.3
+	run(quick, 5.0)
+	check(quick.velocity.length() > quick.top_speed * 1.25, "engine power makes the ship faster")
+
+	k = Combat.new()
+	k.provoke()
+	fight(k, f, Combat.ARRIVE_AFTER + 0.1)
+	k.hurt_player(500.0)
+	check(k.lost > 0.0 and k.pirates.is_empty(), "losing the ship ends the fight")
+	fight(k, f, Combat.RESPAWN_AFTER + Combat.NEXT_WAVE_AFTER + 0.2)
+	check(k.hull == 100.0 and k.wave == 1 and k.pirates.size() == 2, "you get a new ship and the same wave again")

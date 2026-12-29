@@ -5,10 +5,13 @@ extends Control
 
 const SWIPE := 90.0         ## canvas units a thumb travels to turn the page
 const THROTTLE_TRAVEL := 115.0
+const TAP_TIME := 0.3       ## seconds; a shorter touch is a tap, a longer one a hold
+const TAP_SLOP := 30.0      ## canvas units a tapping thumb may wander
 
 var flight: Flight
 var tuning: Tuning
 var space: Space
+var combat: Combat
 var flash := 0.0            ## red flash after a bump
 var tuning_open := false
 var armed := false          ## only the ARM button changes this
@@ -16,6 +19,7 @@ var page := 0               ## which of Screens.PAGES the middle monitor shows
 var power := [2, 2, 2]      ## weapons, shields, engines
 var firing := false
 var missile_held := false
+var drift_locked := false    ## a tap on DRIFT keeps it on, leaving the thumb free to fire
 var top_inset := 0.0        ## canvas units hidden by a camera notch
 
 var _stick_finger := -1
@@ -27,6 +31,9 @@ var _fire_finger := -1
 var _missile_finger := -1
 var _swipe_finger := -1
 var _swipe_from := 0.0
+var _drift_time := 0.0
+var _drift_was_locked := false
+var _taps := {}             ## finger -> [where it landed, seconds down], for tapping pirates
 var _art: Texture2D = preload("res://art/cockpit.png")
 
 
@@ -101,6 +108,12 @@ func _input(event: InputEvent) -> void:
 		drag(event.index, make_input_local(event).position)
 
 
+func tick(delta: float) -> void:
+	_drift_time += delta
+	for finger in _taps:
+		_taps[finger][1] += delta
+
+
 func press(finger: int, at: Vector2) -> void:
 	var art := to_art(at)
 	if tune_rect().grow(5).has_point(art):
@@ -119,19 +132,28 @@ func press(finger: int, at: Vector2) -> void:
 	elif armed and _missile_finger < 0 and art.distance_to(Cockpit.MISSILE_AT) < Cockpit.MISSILE_RADIUS + 6:
 		_missile_finger = finger
 		missile_held = true
+		combat.launch(flight)
 	elif _drift_finger < 0 and Cockpit.DRIFT_HIT.has_point(art):
 		_drift_finger = finger
+		_drift_time = 0.0
+		_drift_was_locked = drift_locked
+		drift_locked = false
 		flight.drifting = true
 	elif _throttle_finger < 0 and Cockpit.THROTTLE_HIT.has_point(art):
 		_throttle_finger = finger
 		_set_throttle(art.y)
+	elif armed and _on_monitor(Cockpit.LEFT, art):
+		combat.next_part()
 	elif _on_monitor(Cockpit.CENTRE, art):
 		if armed:
 			_press_power(Cockpit.in_screen(Cockpit.CENTRE, art).x)
 		elif _swipe_finger < 0:
 			_swipe_finger = finger
 			_swipe_from = at.x
+	elif art.y < 450.0 and (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE):
+		_taps[finger] = [at, 0.0]
 	elif _stick_finger < 0 and art.x < Cockpit.STEER_EDGE:
+		_taps[finger] = [at, 0.0]
 		_stick_finger = finger
 		_stick_origin = at
 		_stick_at = at
@@ -162,10 +184,27 @@ func set_armed(value: bool) -> void:
 		if finger >= 0:
 			release(finger)
 	armed = value
+	if armed:
+		combat.provoke()
 	Input.vibrate_handheld(30)
 
 
+## A quick tap on a pirate picks it as the target.
+func _tap(at: Vector2) -> void:
+	var best: Combat.Pirate = null
+	var best_distance := 45.0 * art_scale()
+	for p in combat.pirates:
+		var seen: Variant = _project(p.position)
+		if seen != null and at.distance_to(seen) < best_distance:
+			best = p
+			best_distance = at.distance_to(seen)
+	if best != null:
+		combat.target = best
+
+
 func drag(finger: int, at: Vector2) -> void:
+	if _taps.has(finger) and at.distance_to(_taps[finger][0]) > TAP_SLOP:
+		_taps.erase(finger)
 	if finger == _stick_finger:
 		_stick_at = at
 		var reach: float = tuning.values["thumb_range"]
@@ -184,6 +223,10 @@ func drag(finger: int, at: Vector2) -> void:
 
 
 func release(finger: int) -> void:
+	if _taps.has(finger):
+		if _taps[finger][1] < TAP_TIME:
+			_tap(_taps[finger][0])
+		_taps.erase(finger)
 	if finger == _stick_finger:
 		_stick_finger = -1
 		flight.stick = Vector2.ZERO
@@ -191,7 +234,8 @@ func release(finger: int) -> void:
 		_throttle_finger = -1
 	elif finger == _drift_finger:
 		_drift_finger = -1
-		flight.drifting = false
+		drift_locked = _drift_time < TAP_TIME and not _drift_was_locked
+		flight.drifting = drift_locked
 	elif finger == _fire_finger:
 		_fire_finger = -1
 		firing = false
@@ -207,6 +251,9 @@ func release_all() -> void:
 	for finger in [_stick_finger, _throttle_finger, _drift_finger, _fire_finger, _missile_finger, _swipe_finger]:
 		if finger >= 0:
 			release(finger)
+	_taps.clear()
+	drift_locked = false
+	flight.drifting = false
 
 
 func _set_throttle(y: float) -> void:
@@ -259,16 +306,16 @@ func _draw_monitors() -> void:
 		_art_space(Cockpit.on_screen(screen))
 		var glass := Vector2(screen.w, screen.h)
 		if screen == Cockpit.RIGHT:
-			Screens.radar(self, glass, flight, space)
+			Screens.radar(self, glass, flight, space, combat)
 		elif screen == Cockpit.LEFT:
 			if armed:
-				Screens.target(self, glass)
+				Screens.target(self, glass, flight, combat)
 			else:
 				Screens.nav(self, glass, flight, space)
 		elif armed:
 			Screens.power_panel(self, glass, power)
 		else:
-			Screens.page(self, glass, page, flight, space, armed)
+			Screens.page(self, glass, page, flight, space, armed, combat)
 
 
 ## A word on a button cap, outlined so it reads on any colour.
@@ -305,21 +352,30 @@ func _draw_controls() -> void:
 	if flight.drifting:
 		draw_colored_polygon(PackedVector2Array(Cockpit.DRIFT_CAP), Color(1, 1, 1, 0.45))
 	_cap_label(Vector2(313, 620), "DRIFT", 2, Holo.ORANGE)
+	if drift_locked:
+		Pixel.centred(self, Vector2(313, 634), "LOCKED", 1, Holo.LIGHT)
 	if armed:
 		draw_colored_polygon(PackedVector2Array(Cockpit.ARM_CAP), Color(1, 1, 1, 0.25))
 		_cap_label(Vector2(297, 574), "DISARM", 1, Holo.RED)
 		_round_button(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS, "FIRE", firing)
 		_round_button(Cockpit.MISSILE_AT, Cockpit.MISSILE_RADIUS, "MSL", missile_held)
+		Pixel.centred(self, Cockpit.MISSILE_AT + Vector2(0, 11), str(combat.ammo), 1, Holo.CREAM)
+		# Gun charge, as a ring round the fire button.
+		draw_arc(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS + 6, -PI / 2.0, -PI / 2.0 + TAU * combat.energy / 100.0,
+			40, Holo.CYAN, 3)
 	else:
 		_cap_label(Vector2(297, 574), "ARM", 2, Holo.RED)
 
 
 func _draw_hud() -> void:
-	var status := "DRIFTING" if flight.drifting else ("WEAPONS ARMED" if armed else "")
+	var status := "DRIFT LOCKED" if drift_locked else ("DRIFTING" if flight.drifting else ("WEAPONS ARMED" if armed else ""))
 	if status != "":
 		Pixel.centred(self, Vector2(180, top_row() + 52), status, 1, Holo.RED if armed else Holo.ORANGE)
-	if firing or missile_held:
-		Pixel.centred(self, Vector2(180, 380), "NO GUNS FITTED YET", 1, Holo.CREAM)
+	if combat.message != "":
+		Pixel.centred(self, Vector2(180, top_row() + 70), combat.message, 2 if combat.message.length() < 18 else 1, Holo.CREAM)
+	if armed or combat.fighting() or combat.shield < 100.0 or combat.hull < 100.0:
+		_bar(Vector2(96, 424), "SHD", combat.shield / 100.0, Holo.CYAN)
+		_bar(Vector2(188, 424), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
 	var readouts := [[96.0, "M/S", flight.velocity.length()], [222.0, "SET", flight.throttle * flight.top_speed]]
 	for r in readouts:
 		var box := Rect2(r[0], Cockpit.AIM.y - 7, 42, 13)
@@ -334,6 +390,43 @@ func _draw_hud() -> void:
 		Pixel.disc(self, origin + (to_art(_stick_at) - origin).limit_length(reach), 18, Color(Holo.CYAN, 0.55))
 	elif not (tuning_open or firing or missile_held):
 		Pixel.centred(self, Vector2(180, 392), "DRAG TO STEER", 1, Color(Holo.LIGHT, 0.75))
+
+
+func _bar(at: Vector2, text: String, amount: float, color: Color) -> void:
+	Pixel.plate(self, Rect2(at, Vector2(76, 13)), Color(Holo.GLASS, 0.85), color, Holo.DIM)
+	Pixel.text(self, at + Vector2(3, 3), text, 1, color)
+	draw_rect(Rect2(at + Vector2(25, 4), Vector2(48, 5)), Color(color, 0.18))
+	draw_rect(Rect2(at + Vector2(25, 4), Vector2(roundf(48.0 * amount), 5)), color)
+
+
+## Boxes round the pirates, and a diamond where to shoot the chosen one.
+func _draw_pirates() -> void:
+	var s := art_scale()
+	for p in combat.pirates:
+		var at: Variant = _project(p.position)
+		if at == null:
+			continue
+		var chosen := p == combat.target
+		var distance := flight.position.distance_to(p.position)
+		var half := clampf(2600.0 / distance, 9.0, 40.0) * s
+		var color := Holo.RED if chosen else Color(Holo.RED, 0.55)
+		for x in [-1.0, 1.0]:
+			for y in [-1.0, 1.0]:
+				var corner: Vector2 = at + Vector2(x, y) * half
+				draw_line(corner, corner - Vector2(x * half * 0.45, 0), color, s * (2.0 if chosen else 1.0))
+				draw_line(corner, corner - Vector2(0, y * half * 0.45), color, s * (2.0 if chosen else 1.0))
+		if chosen:
+			var width := half * 2.0
+			draw_rect(Rect2(at + Vector2(-half, half + 3 * s), Vector2(width * p.health("HULL"), 3 * s)), Holo.GREEN)
+			draw_rect(Rect2(at + Vector2(-half, half + 7 * s), Vector2(width * p.shield / 40.0, 2 * s)), Holo.CYAN)
+			if armed and distance < 450.0:
+				var lead: Variant = _project(Combat.lead(flight.position, p.position, p.velocity, Combat.SHOT_SPEED))
+				if lead != null:
+					var d := 6.0 * s
+					draw_polyline(PackedVector2Array([lead + Vector2(0, -d), lead + Vector2(d, 0), lead + Vector2(0, d),
+						lead + Vector2(-d, 0), lead + Vector2(0, -d)]), Holo.ORANGE, 2 * s)
+	if combat.target != null:
+		_pointer(combat.target.position, Holo.RED)
 
 
 func _project(world: Vector3) -> Variant:
@@ -390,7 +483,10 @@ func _draw_window_marks() -> void:
 			draw_arc(going, 24, 0, TAU, 20, Holo.GREEN, 6)
 		else:
 			_pointer(ahead, Color(Holo.GREEN, 0.7))
-	_pointer(space.rings[space.next_ring].global_position, Holo.ORANGE)
+	# The ring course steps aside during a fight.
+	if not combat.fighting():
+		_pointer(space.rings[space.next_ring].global_position, Holo.ORANGE)
+	_draw_pirates()
 	if flash > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 0.2, 0.15, flash * 0.5))
 

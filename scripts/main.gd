@@ -6,6 +6,8 @@ const RETRO_WIDTH := 360   ## the same pixel size as the cockpit picture
 var flight := Flight.new()
 var tuning := Tuning.new()
 var space := Space.new()
+var combat := Combat.new()
+var combat_view := CombatView.new()
 var controls := Controls.new()
 
 var _view := SubViewport.new()
@@ -15,6 +17,7 @@ var _screen := TextureRect.new()
 func _ready() -> void:
 	tuning.apply(flight)
 	_view.add_child(space)
+	space.add_child(combat_view)
 	add_child(_view)
 	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
@@ -34,6 +37,7 @@ func _ready() -> void:
 	controls.flight = flight
 	controls.tuning = tuning
 	controls.space = space
+	controls.combat = combat
 	layer.add_child(controls)
 
 	get_viewport().size_changed.connect(_layout)
@@ -56,14 +60,38 @@ func _layout() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	controls.tick(delta)
+	# Two pips in the engines is the handling you set in TUNE.
+	flight.boost = 0.7 + 0.15 * controls.power[2]
 	var before := flight.position
 	flight.step(delta)
 	if space.advance(flight, before, delta):
 		if controls.flash <= 0.0:
 			Input.vibrate_handheld(60)
 		controls.flash = 1.0
+	# The fight waits while the tuning panel is open.
+	if not controls.tuning_open:
+		combat.step(delta, flight, controls.firing, controls.power, space.rocks)
+		combat_view.advance(combat, delta)
+		_feel()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
 	controls.queue_redraw()
+
+
+## The phone and the screen react to what happened in the fight.
+func _feel() -> void:
+	for event in combat.events:
+		match event[0]:
+			"hit":
+				controls.flash = maxf(controls.flash, 0.5)
+				Input.vibrate_handheld(25)
+			"lost":
+				controls.flash = 1.5
+				Input.vibrate_handheld(400)
+				flight.velocity = Vector3.ZERO
+			"boom":
+				Input.vibrate_handheld(80)
+	combat.events.clear()
 
 
 func _notification(what: int) -> void:
