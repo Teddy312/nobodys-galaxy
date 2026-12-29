@@ -70,29 +70,38 @@ func _run_all() -> void:
 	main.tuning.reset()
 	main.tuning.apply(main.flight)
 
-	var start := c.steer_rect().get_center()
+	var art := func(p: Vector2) -> Vector2: return c.to_canvas(p)
+	var drift: Vector2 = art.call(Cockpit.DRIFT_HIT.get_center())
+	var arm: Vector2 = art.call(Cockpit.ARM_HIT.get_center())
+	var mid: Vector2 = art.call(Vector2(180, 500))
+	var start: Vector2 = art.call(Vector2(110, 720))
+
 	c.press(0, start)
 	c.drag(0, start + Vector2(400, -400))
 	check(main.flight.stick.x > 0.6 and main.flight.stick.y > 0.6, "left thumb steers from where it lands")
-	c.press(1, c.drift_center())
+	c.press(1, drift)
 	check(main.flight.drifting, "drift works while steering")
 	c.release(1)
 	check(not main.flight.drifting and main.flight.stick.length() > 0.9, "letting go of drift keeps steering")
 	c.release(0)
 	check(main.flight.stick == Vector2.ZERO, "lifting the thumb stops the turn")
-	var th := c.throttle_rect()
-	c.press(2, Vector2(th.get_center().x, th.position.y + 1))
-	check(main.flight.throttle > 0.98, "throttle goes to full")
-	c.drag(2, Vector2(th.get_center().x, th.end.y + 50))
+	c.press(0, art.call(Vector2(100, 250)))
+	c.drag(0, art.call(Vector2(100, 250)) + Vector2(150, 0))
+	check(main.flight.stick.x > 0.5, "the left thumb can also steer on the window")
+	c.release(0)
+	c.press(2, art.call(Vector2(60, 570)))
+	check(main.flight.throttle > 0.8, "throttle goes up")
+	c.drag(2, art.call(Vector2(60, 540)))
+	check(main.flight.throttle == 1.0, "throttle goes to full")
+	c.drag(2, art.call(Vector2(40, 700)))
 	check(main.flight.throttle == 0.0, "throttle goes to zero")
 	c.release(2)
-	c.press(0, c.tune_rect().get_center())
-	c.press(0, c.plus_rect(0).get_center())
+	c.press(0, art.call(c.tune_rect().get_center()))
+	c.press(0, art.call(c.plus_rect(0).get_center()))
 	check(is_equal_approx(main.flight.turn_speed, 1.8), "tuning panel changes the ship")
-	c.press(0, c.tune_rect().get_center())
+	c.press(0, art.call(c.tune_rect().get_center()))
 
-	# The big screen swipes between its five pages.
-	var mid := c.screen_rect().get_center()
+	# The middle monitor swipes between its five pages.
 	c.press(3, mid)
 	c.drag(3, mid - Vector2(200, 0))
 	c.release(3)
@@ -102,46 +111,45 @@ func _run_all() -> void:
 		c.drag(3, mid + Vector2(200, 0))
 		c.release(3)
 	check(c.page == 4, "swiping right goes back and wraps round")
+	for i in Screens.PAGES.size():
+		c.page = i
+		c.queue_redraw()
+		await process_frame
 
 	# Arming is only ever by the button.
 	check(not c.armed, "starts with weapons safe")
-	c.press(0, c.steer_rect().get_center())
-	c.drag(0, c.steer_rect().get_center() + Vector2(150, 0))
-	c.press(1, c.arm_rect().get_center())
+	c.press(1, art.call(Cockpit.FIRE_AT))
+	check(not c.firing, "no fire button until armed")
+	c.release(1)
+	c.press(0, start)
+	c.drag(0, start + Vector2(150, 0))
+	c.press(1, arm)
 	c.release(1)
 	check(c.armed, "ARM button arms")
 	check(main.flight.stick.x > 0.5, "arming keeps your steering")
-	c.press(1, c.fire_center())
+	c.press(1, art.call(Cockpit.FIRE_AT))
 	check(c.firing, "right thumb holds fire")
-	c.press(2, c.drift_center())
+	c.press(2, drift)
 	check(main.flight.drifting and c.firing, "drift and fire are separate buttons")
 	c.release(1)
 	c.release(2)
-	c.press(2, c.missile_center())
+	c.press(2, art.call(Cockpit.MISSILE_AT))
 	check(c.missile_held and not c.firing and not main.flight.drifting, "missiles have their own button")
 	c.release(2)
-	c.press(2, c.power_rect(0).get_center())
+	c.press(2, art.call(Cockpit.on_screen(Cockpit.CENTRE) * Vector2(10, 60)))
 	c.release(2)
-	check(c.power == [3, 1, 2] or c.power == [3, 2, 1], "tapping a power bar moves a pip into it")
-	c.press(1, c.arm_rect().get_center())
+	check(c.power == [3, 1, 2] or c.power == [3, 2, 1], "tapping a power column moves a pip into it")
+	c.press(1, arm)
 	check(not c.armed and not c.firing, "the same button disarms")
 	c.release(0)
+
 	for tall in [1920.0, 2400.0]:
 		c.size = Vector2(1080, tall)
-		for mode in [false, true]:
-			c.set_armed(mode)
-			var buttons := [[c.drift_center(), c.drift_radius()]]
-			if mode:
-				buttons.append_array([[c.fire_center(), c.fire_radius()], [c.missile_center(), c.missile_radius()]])
-			var clear := true
-			for i in buttons.size():
-				var p: Vector2 = buttons[i][0]
-				var r: float = buttons[i][1]
-				clear = clear and p.y + r <= tall and p.x + r <= 1080 and p.y - r >= c.steer_rect().position.y - 10
-				for j in range(i + 1, buttons.size()):
-					clear = clear and p.distance_to(buttons[j][0]) >= r + buttons[j][1]
-			check(clear, "buttons fit and don't overlap (%d, %s)" % [tall, "combat" if mode else "flying"])
-	c.set_armed(false)
+		var lowest: float = c.to_canvas(Cockpit.FIRE_AT + Vector2(0, Cockpit.FIRE_RADIUS)).y
+		check(lowest <= tall and c.to_canvas(Cockpit.ARM_HIT.position).y > 0, "controls fit on screen (%d)" % tall)
+		var view := c.view_rect()
+		check(absf(view.get_center().y - c.to_canvas(Cockpit.AIM).y) < 1.0 and view.position.y <= 0.0
+			or view.position.y > 0.0, "gunsight sits in the middle of the view (%d)" % tall)
 	main._layout()
 
 	# Fly straight at the first ring.

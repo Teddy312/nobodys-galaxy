@@ -24,7 +24,9 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.seed = 7
-	camera.fov = 75.0
+	# Same width of view on every phone, so turning feels the same.
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.fov = 68.0
 	camera.far = 4000.0
 	add_child(camera)
 

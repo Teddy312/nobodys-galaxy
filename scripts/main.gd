@@ -1,7 +1,7 @@
 extends Node
 
 ## The 3D view is drawn small and scaled up, for chunky late-90s pixels.
-const RETRO_WIDTH := 450
+const RETRO_WIDTH := 360   ## the same pixel size as the cockpit picture
 
 var flight := Flight.new()
 var tuning := Tuning.new()
@@ -20,6 +20,11 @@ func _ready() -> void:
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	var back := ColorRect.new()
+	back.color = Color.BLACK
+	back.set_anchors_preset(Control.PRESET_FULL_RECT)
+	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(back)
 	_screen.texture = _view.get_texture()
 	_screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -38,9 +43,10 @@ func _ready() -> void:
 func _layout() -> void:
 	var size := get_viewport().get_visible_rect().size
 	controls.size = size
-	var window := controls.window_rect()
-	_screen.size = window.size
-	_view.size = Vector2i(RETRO_WIDTH, roundi(RETRO_WIDTH * window.size.y / window.size.x))
+	var view := controls.view_rect()
+	_screen.position = view.position
+	_screen.size = view.size
+	_view.size = Vector2i(RETRO_WIDTH, roundi(RETRO_WIDTH * view.size.y / view.size.x))
 	# Keep the readouts below a camera notch.
 	var screen := DisplayServer.screen_get_size()
 	var safe := DisplayServer.get_display_safe_area()
