@@ -1,0 +1,393 @@
+## Money, cargo, market prices, jobs and upgrades.
+## No scene or input code here, so it can be tested and balanced alone.
+class_name Economy
+extends RefCounted
+
+const SAVE_PATH := "user://save.cfg"
+const PORTS := ["kestrel", "picket"]
+const PORT_NAMES := {"kestrel": "KESTREL STATION", "picket": "PICKET ROCK"}
+const PORT_SHORT := {"kestrel": "KESTREL", "picket": "PICKET"}
+
+## name, base price. MEDICINE spoils, CRYSTALS break, STIMS are illegal at Kestrel.
+const GOODS := [["FOOD", 18], ["ORE", 14], ["MACHINES", 55], ["MEDICINE", 50], ["CRYSTALS", 60], ["STIMS", 70]]
+## How much each place usually holds. Much stock means cheap, little means dear.
+const NATURAL := {
+	"kestrel": [110, 46, 104, 94, 50, 45],
+	"picket": [50, 122, 50, 54, 99, 94],
+}
+const USUAL := 72.0
+const RECOVER := 140.0          ## seconds for stock to drift most of the way back
+const SHOCK_EVERY := 40.0       ## other traders empty or fill a shelf this often
+const SELL_SHARE := 0.92
+const LOT := 4                  ## units moved by one tap
+
+const SPOIL_EVERY := 45.0
+const SCAN_CHANCE := 0.3
+const FINE_PER_UNIT := 40
+
+const START_CREDITS := 250
+const MAX_JOBS := 3
+const BOARD_SIZE := 3
+const KILL_PAY := 15            ## salvage from each pirate
+
+const UPGRADES := ["HOLD", "GUNS", "SHIELDS", "ENGINE"]
+const COSTS := {"HOLD": [600, 1600], "GUNS": [500, 1400], "SHIELDS": [500, 1400], "ENGINE": [450, 1300]}
+const HOLD_SIZE := [12, 20, 30]
+const GUN_POWER := [1.0, 1.25, 1.5]
+const SHIELD_POWER := [1.0, 1.3, 1.6]
+const ENGINE_POWER := [1.0, 1.1, 1.2]
+
+const REPAIR_PER_POINT := 1.0
+const MISSILE_PRICE := 8
+
+
+class Job:
+	var kind := "HAUL"          ## HAUL, RUSH or HUNT
+	var from := "kestrel"
+	var to := "picket"
+	var size := 0               ## crates, or pirates still to destroy
+	var pay := 0
+	var left := 0.0             ## RUSH only: seconds until too late
+	var shelf := 0.0            ## seconds until someone else takes it off the board
+
+	func space() -> int:
+		return 0 if kind == "HUNT" else size
+
+	func title() -> String:
+		match kind:
+			"HUNT":
+				return "HUNT %d PIRATES" % size
+			"RUSH":
+				return "RUSH %d MEDS TO %s" % [size, Economy.PORT_SHORT[to]]
+		return "HAUL %d CRATES TO %s" % [size, Economy.PORT_SHORT[to]]
+
+
+var credits := START_CREDITS
+var cargo: Array[int] = [0, 0, 0, 0, 0, 0]
+var levels := {"HOLD": 0, "GUNS": 0, "SHIELDS": 0, "ENGINE": 0}
+var stock := {}                 ## port -> Array[float]
+var boards := {}                ## port -> Array[Job]
+var jobs: Array[Job] = []       ## taken
+var port := "kestrel"           ## where the ship was last docked
+var hull := 100.0               ## the ship's state, kept so closing the app repairs nothing
+var ammo := 6
+var seen := {}                  ## port -> {"prices": Array, "at": seconds}
+var clock := 0.0
+var notes: Array[String] = []   ## things to tell the player
+
+var _shock := SHOCK_EVERY
+var _spoil := SPOIL_EVERY
+var _rng := RandomNumberGenerator.new()
+
+
+func _init(seed_value := 0) -> void:
+	if seed_value == 0:
+		_rng.randomize()
+	else:
+		_rng.seed = seed_value
+	for p in PORTS:
+		var shelf: Array[float] = []
+		for n in NATURAL[p]:
+			shelf.append(float(n))
+		stock[p] = shelf
+		var board: Array[Job] = []
+		for i in BOARD_SIZE:
+			board.append(_offer(p, i))
+		boards[p] = board
+	look()
+
+
+static func other(p: String) -> String:
+	return "picket" if p == "kestrel" else "kestrel"
+
+
+# --- prices and trading ---
+
+func price(p: String, good: int) -> int:
+	var scarcity := pow(USUAL / maxf(stock[p][good], 10.0), 0.8)
+	return maxi(1, roundi(GOODS[good][1] * clampf(scarcity, 0.45, 2.2)))
+
+
+func sell_price(p: String, good: int) -> int:
+	return maxi(1, floori(price(p, good) * SELL_SHARE))
+
+
+func hold() -> int:
+	return HOLD_SIZE[levels["HOLD"]]
+
+
+func used() -> int:
+	var total := 0
+	for n in cargo:
+		total += n
+	for job in jobs:
+		total += job.space()
+	return total
+
+
+func cargo_value() -> int:
+	var total := 0
+	for i in cargo.size():
+		total += cargo[i] * GOODS[i][1]
+	for job in jobs:
+		total += job.space() * 30
+	return total
+
+
+## Buys up to a lot, one unit at a time so the price climbs. Returns how many.
+func buy(good: int, amount := LOT) -> int:
+	var got := 0
+	while got < amount and used() < hold() and stock[port][good] >= 1.0:
+		var cost := price(port, good)
+		if credits < cost:
+			break
+		credits -= cost
+		cargo[good] += 1
+		stock[port][good] -= 1.0
+		got += 1
+	look()
+	return got
+
+
+func sell(good: int, amount := LOT) -> int:
+	var sold := 0
+	while sold < amount and cargo[good] > 0:
+		stock[port][good] += 1.0
+		credits += sell_price(port, good)
+		cargo[good] -= 1
+		sold += 1
+	look()
+	return sold
+
+
+## Remember what things cost here.
+func look(p := "") -> void:
+	var at: String = port if p == "" else p
+	var list := []
+	for i in GOODS.size():
+		list.append(price(at, i))
+	seen[at] = {"prices": list, "at": clock}
+
+
+## Minutes since the other place's prices were seen, or -1 if never.
+func age(p: String) -> int:
+	return int((clock - seen[p]["at"]) / 60.0) if seen.has(p) else -1
+
+
+## A rumour at the bar: where the biggest shortage is right now.
+func rumour() -> Array:
+	var away := other(port)
+	var best := 0
+	var gain := -INF
+	for i in GOODS.size():
+		var g: float = float(sell_price(away, i) - price(port, i)) / float(GOODS[i][1])
+		if g > gain:
+			gain = g
+			best = i
+	if not seen.has(away):
+		seen[away] = {"prices": [0, 0, 0, 0, 0, 0], "at": clock}
+	seen[away]["prices"][best] = price(away, best)
+	seen[away]["at"] = clock
+	return [best, price(away, best)]
+
+
+# --- time ---
+
+func tick(delta: float) -> void:
+	clock += delta
+	for p in PORTS:
+		for i in GOODS.size():
+			stock[p][i] += (NATURAL[p][i] - stock[p][i]) * minf(delta / RECOVER, 1.0)
+	_shock -= delta
+	if _shock <= 0.0:
+		_shock += SHOCK_EVERY
+		var p: String = PORTS[_rng.randi() % PORTS.size()]
+		var i := _rng.randi() % GOODS.size()
+		stock[p][i] = clampf(stock[p][i] + _rng.randf_range(-40.0, 40.0), 8.0, 190.0)
+	for p in PORTS:
+		for n in BOARD_SIZE:
+			var job: Job = boards[p][n]
+			job.shelf -= delta
+			if job.shelf <= 0.0:
+				boards[p][n] = _offer(p, n)
+	_spoil -= delta
+	if _spoil <= 0.0:
+		_spoil += SPOIL_EVERY
+		if cargo[3] > 0:
+			cargo[3] -= 1
+			notes.append("A CRATE OF MEDICINE SPOILED")
+	for job in jobs.duplicate():
+		if job.kind == "RUSH":
+			job.left -= delta
+			if job.left <= 0.0:
+				jobs.erase(job)
+				notes.append("TOO LATE. RUSH JOB LOST")
+
+
+## A hard knock or a hit on the hull breaks crystals.
+func jolt() -> void:
+	if cargo[4] > 0:
+		cargo[4] -= 1
+		notes.append("A CRYSTAL CRACKED")
+
+
+# --- jobs ---
+
+func _offer(p: String, slot: int) -> Job:
+	var job := Job.new()
+	job.from = p
+	job.to = other(p)
+	job.shelf = _rng.randf_range(70.0, 240.0)
+	# The first line is always plain hauling, so there is work to be had.
+	var roll := 0.0 if slot == 0 else _rng.randf()
+	if roll < 0.55:
+		job.kind = "HAUL"
+		job.size = _rng.randi_range(3, 8)
+		job.pay = 25 + job.size * _rng.randi_range(8, 12)
+	elif roll < 0.77:
+		job.kind = "RUSH"
+		job.size = _rng.randi_range(2, 4)
+		job.left = 110.0
+		job.pay = 60 + job.size * _rng.randi_range(18, 26)
+	else:
+		job.kind = "HUNT"
+		job.to = p
+		job.size = _rng.randi_range(2, 4)
+		job.pay = job.size * _rng.randi_range(30, 45)
+	return job
+
+
+## Returns "" or why not.
+func take(slot: int) -> String:
+	var job: Job = boards[port][slot]
+	if job.kind == "":
+		return "NOTHING POSTED THERE YET."
+	if jobs.size() >= MAX_JOBS:
+		return "THREE JOBS IS YOUR LIMIT."
+	if used() + job.space() > hold():
+		return "NOT ENOUGH ROOM IN THE HOLD."
+	jobs.append(job)
+	# The space on the board stays empty until someone posts something new.
+	var gap := Job.new()
+	gap.kind = ""
+	gap.shelf = _rng.randf_range(45.0, 110.0)
+	boards[port][slot] = gap
+	return ""
+
+
+## One pirate destroyed. Returns the money earned.
+func killed() -> int:
+	var earned := KILL_PAY
+	for job in jobs:
+		if job.kind == "HUNT":
+			job.size -= 1
+			if job.size <= 0:
+				jobs.erase(job)
+				earned += job.pay
+				notes.append("HUNT DONE: %d CR" % job.pay)
+			break
+	credits += earned
+	return earned
+
+
+## Arriving somewhere pays for what was carried there. Returns what happened.
+func arrive(at: String) -> Array[String]:
+	port = at
+	var news: Array[String] = []
+	for job in jobs.duplicate():
+		if job.kind != "HUNT" and job.to == at:
+			jobs.erase(job)
+			credits += job.pay
+			news.append("DELIVERED: %d CR" % job.pay)
+	if at == "kestrel" and cargo[5] > 0 and _rng.randf() < SCAN_CHANCE:
+		var fine := mini(credits, cargo[5] * FINE_PER_UNIT)
+		news.append("SCANNED! STIMS SEIZED, FINE %d" % fine)
+		credits -= fine
+		cargo[5] = 0
+	look()
+	return news
+
+
+# --- the ship ---
+
+## What the next step of an upgrade costs, or 0 at the top.
+func cost(part: String) -> int:
+	var level: int = levels[part]
+	return COSTS[part][level] if level < COSTS[part].size() else 0
+
+
+func upgrade(part: String) -> bool:
+	var c := cost(part)
+	if c == 0 or credits < c:
+		return false
+	credits -= c
+	levels[part] += 1
+	return true
+
+
+func repair_cost(hull: float, missiles_short: int) -> int:
+	return ceili((100.0 - hull) * REPAIR_PER_POINT) + missiles_short * MISSILE_PRICE
+
+
+## Pays what it can. The mechanic never leaves a pilot stuck.
+func pay(amount: int) -> int:
+	var paid := mini(amount, credits)
+	credits -= paid
+	return paid
+
+
+## The ship is gone: the cargo and the cargo jobs go with it, and insurance takes its cut.
+func lose_ship() -> void:
+	cargo.fill(0)
+	for job in jobs.duplicate():
+		if job.kind != "HUNT":
+			jobs.erase(job)
+	credits -= credits / 10
+
+
+# --- saving ---
+
+func save(path := SAVE_PATH) -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("ship", "credits", credits)
+	cfg.set_value("ship", "cargo", cargo)
+	cfg.set_value("ship", "levels", levels)
+	cfg.set_value("ship", "port", port)
+	cfg.set_value("ship", "hull", hull)
+	cfg.set_value("ship", "ammo", ammo)
+	cfg.set_value("world", "clock", clock)
+	cfg.set_value("world", "stock", stock)
+	cfg.set_value("world", "seen", seen)
+	var list := []
+	for job in jobs:
+		list.append([job.kind, job.from, job.to, job.size, job.pay, job.left])
+	cfg.set_value("ship", "jobs", list)
+	cfg.save(path)
+
+
+func load_save(path := SAVE_PATH) -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(path) != OK:
+		return false
+	credits = cfg.get_value("ship", "credits", START_CREDITS)
+	cargo.assign(cfg.get_value("ship", "cargo", cargo))
+	levels.merge(cfg.get_value("ship", "levels", {}), true)
+	port = cfg.get_value("ship", "port", "kestrel")
+	hull = cfg.get_value("ship", "hull", 100.0)
+	ammo = cfg.get_value("ship", "ammo", 6)
+	clock = cfg.get_value("world", "clock", 0.0)
+	var saved: Dictionary = cfg.get_value("world", "stock", {})
+	for p in saved:
+		stock[p].assign(saved[p])
+	seen = cfg.get_value("world", "seen", seen)
+	jobs.clear()
+	for row in cfg.get_value("ship", "jobs", []):
+		var job := Job.new()
+		job.kind = row[0]
+		job.from = row[1]
+		job.to = row[2]
+		job.size = row[3]
+		job.pay = row[4]
+		job.left = row[5]
+		jobs.append(job)
+	return true

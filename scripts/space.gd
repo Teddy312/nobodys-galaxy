@@ -56,6 +56,53 @@ func _ready() -> void:
 	_build_beacon()
 	_build_rings()
 	_build_station()
+	_build_picket()
+
+
+## A rough little mining outpost: a rock with a landing deck, huts and lamps.
+func _build_picket() -> void:
+	var at := Docking.PICKET_AT
+	var rock := _instance(_rock_mesh(), _rock_material(Color("#8a6a55"), 32), self)
+	rock.position = at + Vector3(0, -Docking.PICKET_ROCK - 8.0, 0)
+	rock.scale = Vector3.ONE * Docking.PICKET_ROCK
+	var metal := _rock_material(Color("#8c93a8"), 32)
+	var dark := _rock_material(Color("#4a5068"), 32)
+	var block := func(size: Vector3, pos: Vector3, material: Material) -> void:
+		var mesh := BoxMesh.new()
+		mesh.size = size
+		_instance(mesh, material, self).position = at + pos
+	block.call(Vector3(44, 14, 56), Vector3(0, -9, 0), dark)
+	block.call(Vector3(30, 1, 40), Vector3(0, -1.5, 0), metal)
+	# Huts, a gantry and a drill tower, tall enough to see over the console from the pad.
+	block.call(Vector3(30, 40, 20), Vector3(-44, 14, -80), metal)
+	block.call(Vector3(40, 28, 22), Vector3(30, 8, -95), dark)
+	for x in [-26.0, 26.0]:
+		block.call(Vector3(4, 58, 4), Vector3(x, 22, -55), metal)
+	block.call(Vector3(58, 6, 4), Vector3(0, 48, -55), dark)
+	block.call(Vector3(6, 84, 6), Vector3(52, 30, -70), metal)
+	for y in [4.0, 16.0, 28.0]:
+		for x in [-52.0, -44.0, -36.0]:
+			block.call(Vector3(4, 4, 1), Vector3(x, y, -69.5), _flat(Color("#ffd27a")))
+	for x in [18.0, 30.0, 42.0]:
+		block.call(Vector3(6, 3, 1), Vector3(x, 14, -83.5), _flat(Color("#ffd27a")))
+	for x in [-26.0, -13.0, 0.0, 13.0, 26.0]:
+		block.call(Vector3(2, 2, 1), Vector3(x, 44, -52.5), _flat(Color("#ffb340")))
+	var sign := Label3D.new()
+	sign.text = "PICKET ROCK"
+	sign.font_size = 64
+	sign.pixel_size = 0.1
+	sign.modulate = Color("#aae1ff")
+	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	sign.position = at + Vector3(0, 48, -52)
+	add_child(sign)
+	block.call(Vector3(4, 4, 4), Vector3(52, 74, -70), _flat(Color("#ffb340")))
+	Glow.add(self, Color(1.0, 0.65, 0.2, 0.9), 70.0, at + Vector3(52, 74, -70))
+	for x in [-14.0, 14.0]:
+		for z in [-18.0, 0.0, 18.0]:
+			block.call(Vector3(1.4, 1.4, 1.4), Vector3(x, -0.5, z), _flat(Color("#58d6ff")))
+	for spot in [Vector3(-30, 6, -40.5), Vector3(14, 1, -51.5), Vector3(26, 1, -51.5)]:
+		block.call(Vector3(5, 3, 1), spot, _flat(Color("#ffd27a")))
+	Glow.add(self, Color(0.3, 0.8, 1.0, 0.5), 34.0, at + Vector3(0, -2, 0))
 
 
 func _random_dir() -> Vector3:
@@ -251,6 +298,8 @@ func _near_station(at: Vector3, size: float) -> bool:
 		return true
 	# Nor among the shaft, the ring and the vanes behind.
 	if local.z > Docking.HALL_END and local.z < 1600.0 + size and Vector2(local.x, local.y).length() < Docking.RING_RADIUS + 90.0 + size:
+		return true
+	if at.distance_to(Docking.PICKET_AT) < 150.0 + size:
 		return true
 	var close := Geometry3D.get_closest_point_to_segment(at, Docking.MOUTH_AT, Docking.MOUTH_AT + Vector3(0, 0, -300))
 	return at.distance_to(close) < 100.0 + size

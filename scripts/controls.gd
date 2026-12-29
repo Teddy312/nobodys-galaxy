@@ -14,6 +14,7 @@ var space: Space
 var combat: Combat
 var docking: Docking
 var sound: Sound
+var economy: Economy
 var damage := Damage.new()
 var active := true          ## false while docked, when the hangar has the screen
 var flash := 0.0            ## red flash after a bump
@@ -137,7 +138,7 @@ func press(finger: int, at: Vector2) -> void:
 		return
 	if docking.can_hail(flight) and Cockpit.DOCK_HIT.has_point(art):
 		docking.hail(flight)
-		combat.say("CLEARED TO DOCK")
+		combat.say("CLEARED TO DOCK" if docking.cleared_for == "kestrel" else "PICKET: COME ON DOWN")
 		sound.play("cleared")
 		Input.vibrate_handheld(30)
 		return
@@ -346,11 +347,11 @@ func _draw_monitors() -> void:
 			elif docking.cleared or docking.phase != Docking.Phase.FREE:
 				Screens.docking(self, glass, flight)
 			else:
-				Screens.nav(self, glass, flight, space)
+				Screens.nav(self, glass, flight, economy)
 		elif armed:
 			Screens.power_panel(self, glass, power)
 		else:
-			Screens.page(self, glass, page, flight, space, armed, combat, docking)
+			Screens.page(self, glass, page, flight, space, armed, combat, docking, economy)
 
 
 ## A word on a button cap, outlined so it reads on any colour.
@@ -406,7 +407,8 @@ func _draw_hud() -> void:
 	if not active:
 		# The station is flying, or the ship is parked.
 		if docking.phase != Docking.Phase.PARKED:
-			var doing := "LIFTING OFF" if docking.phase == Docking.Phase.LIFTING else "LANDING ON PAD %02d" % (docking.pad + 1)
+			var landing := "LANDING AT PICKET ROCK" if docking.port == "picket" else "LANDING ON PAD %02d" % (docking.pad + 1)
+			var doing := "LIFTING OFF" if docking.phase == Docking.Phase.LIFTING else landing
 			Pixel.centred(self, Vector2(180, top_row() + 52), "STATION HAS CONTROL", 1, Holo.GREEN)
 			Pixel.centred(self, Vector2(180, top_row() + 70), doing, 1, Holo.CREAM)
 		return
@@ -422,7 +424,8 @@ func _draw_hud() -> void:
 		_button(Cockpit.DOCK_HIT, "REQUEST DOCK", Holo.CYAN)
 	elif docking.cleared and not docking.inside:
 		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
-		var advice := "FLY INTO THE HANGAR" if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED)
+		var way := "FLY INTO THE HANGAR" if docking.cleared_for == "kestrel" else "FLY CLOSE TO THE DECK"
+		var advice := way if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED)
 		Pixel.centred(self, Vector2(180, 366), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
 	var readouts := [[96.0, "M/S", flight.velocity.length()], [222.0, "SET", flight.throttle * flight.top_speed]]
 	for r in readouts:
@@ -512,6 +515,11 @@ func _pointer(world: Vector3, color: Color) -> void:
 	draw_colored_polygon(PackedVector2Array([tip + dir * 30, tip - dir * 20 + side, tip - dir * 20 - side]), color)
 
 
+## Where you are headed: the place you did not last leave.
+func course_point() -> Vector3:
+	return Docking.PICKET_AT if economy.port == "kestrel" else Docking.mouth()
+
+
 ## Marks on the glass, drawn under the cockpit picture so its frame covers them.
 func _draw_window_marks() -> void:
 	draw_set_transform_matrix(Transform2D.IDENTITY)
@@ -539,12 +547,17 @@ func _draw_window_marks() -> void:
 	var off := flight.position - Docking.mouth()
 	if docking.leaving:
 		_pointer(Docking.mouth() + Vector3(0, 0, 60 if off.z > 100.0 else -200), Holo.GREEN)
+	elif docking.cleared and docking.cleared_for == "picket":
+		_pointer(Docking.PICKET_AT, Holo.GREEN)
 	elif docking.cleared:
 		var straight := off.z > -10.0 or (off.z < 0.0 and Vector2(off.x, off.y).length() < maxf(40.0, -off.z * 0.3))
 		var goal := Vector3(0, 0, Docking.TAKEOVER + 40.0) if straight else Vector3(0, 0, -180)
 		_pointer(Docking.mouth() + goal, Holo.GREEN)
 	elif not combat.fighting():
-		_pointer(space.rings[space.next_ring].global_position, Holo.ORANGE)
+		# The course to the other place.
+		var course := course_point()
+		if flight.position.distance_to(course) > Docking.HAIL_RANGE:
+			_pointer(course, Holo.ORANGE)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_art_space()
 	damage.draw_glass(self, combat, firing)

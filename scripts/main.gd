@@ -1,7 +1,9 @@
+class_name Main
 extends Node
 
 ## The 3D view is drawn small and scaled up, for chunky late-90s pixels.
 const RETRO_WIDTH := 360   ## the same pixel size as the cockpit picture
+const AMBUSH_CLEAR := 650.0 ## pirates wait this far from either place
 
 var flight := Flight.new()
 var tuning := Tuning.new()
@@ -13,6 +15,11 @@ var docking := Docking.new()
 var hangar := StationMenu.new()
 var sound := Sound.new()
 var docked := false
+var economy: Economy
+var save_path := Economy.SAVE_PATH
+var rng := RandomNumberGenerator.new()
+var _ambush_due := false       ## this trip has not been looked over by pirates yet
+var _towing := false
 
 var _view := SubViewport.new()
 var _screen := TextureRect.new()
@@ -52,12 +59,46 @@ func _ready() -> void:
 	hangar.combat = combat
 	hangar.docking = docking
 	hangar.launch_pressed.connect(launch)
+	hangar.restart_pressed.connect(restart)
+	hangar.changed.connect(save)
 	layer.add_child(hangar)
+	rng.randomize()
+	_begin(Economy.new())
 
 	get_viewport().size_changed.connect(_layout)
 	_layout()
-	# A new game starts parked in the hangar.
-	dock()
+	# A new game starts parked in the hangar; a saved one where you left it.
+	dock(economy.port)
+
+
+func _begin(fresh: Economy) -> void:
+	economy = fresh
+	economy.load_save(save_path)
+	controls.economy = economy
+	hangar.economy = economy
+	combat.repair()
+	combat.hull = economy.hull
+	combat.ammo = economy.ammo
+	_upgrades()
+
+
+func restart() -> void:
+	DirAccess.remove_absolute(save_path)
+	_begin(Economy.new())
+	combat.wave = 0
+	dock("kestrel")
+
+
+func save() -> void:
+	economy.hull = combat.hull
+	economy.ammo = combat.ammo
+	_upgrades()
+	economy.save(save_path)
+
+
+func _upgrades() -> void:
+	combat.gun_power = Economy.GUN_POWER[economy.levels["GUNS"]]
+	combat.shield_power = Economy.SHIELD_POWER[economy.levels["SHIELDS"]]
 
 
 func _volumes() -> void:
@@ -66,15 +107,19 @@ func _volumes() -> void:
 
 
 ## Parked on a pad: the station menu opens, and the hangar carries on outside.
-func dock() -> void:
-	docking.park(flight)
+func dock(at := "kestrel") -> void:
+	docking.park(flight, at)
+	economy.port = at
+	economy.look()
 	_parked()
 
 
-func _parked() -> void:
+func _parked(news: Array = []) -> void:
 	_station_takes_over()
 	docked = true
-	hangar.open()
+	_ambush_due = false
+	save()
+	hangar.open(news)
 	_look(0.0)
 
 
@@ -83,6 +128,9 @@ func launch() -> void:
 	if docking.phase != Docking.Phase.PARKED:
 		return
 	docked = false
+	_ambush_due = true
+	economy.look()
+	save()
 	sound.play("launch")
 	docking.release(flight)
 	hangar.close()
@@ -124,12 +172,15 @@ func _layout() -> void:
 func _physics_process(delta: float) -> void:
 	controls.tick(delta)
 	_volumes()
+	economy.tick(delta)
+	if docked:
+		economy.notes.clear()
 	controls.active = docking.phase == Docking.Phase.FREE
 	if docking.phase != Docking.Phase.FREE:
 		_station_step(delta)
 		return
 	# Two pips in the engines is the handling you set in TUNE.
-	flight.boost = 0.7 + 0.15 * controls.power[2]
+	flight.boost = (0.7 + 0.15 * controls.power[2]) * Economy.ENGINE_POWER[economy.levels["ENGINE"]]
 	var before := flight.position
 	flight.step(delta)
 	var bump := docking.step(delta, flight)
@@ -140,10 +191,14 @@ func _physics_process(delta: float) -> void:
 			combat.say("STATION HAS CONTROL")
 		"exited":
 			combat.say("CLEAR OF %s" % Docking.NAME)
+		"slow down":
+			if controls.flash <= 0.0 and combat.message == "":
+				combat.say("SLOW TO %d" % roundi(Docking.DOCK_SPEED))
 		"bumped", "shut", "fast":
 			if controls.flash <= 0.0:
 				Input.vibrate_handheld(60)
 				sound.play("bump")
+				economy.jolt()
 				if bump != "bumped":
 					sound.play("deny")
 				if bump == "shut":
@@ -158,6 +213,7 @@ func _physics_process(delta: float) -> void:
 			Input.vibrate_handheld(60)
 			sound.play("bump")
 			controls.damage.shake(5.0)
+			economy.jolt()
 		controls.flash = 1.0
 	if docking.inside:
 		# No fighting indoors, and pirates do not follow you in.
@@ -170,6 +226,9 @@ func _physics_process(delta: float) -> void:
 		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())
 		combat_view.advance(combat, delta, flight.position)
 		_feel()
+		_trouble()
+	if not economy.notes.is_empty() and combat.message == "":
+		combat.say(economy.notes.pop_front())
 	if space.next_ring != ring:
 		sound.play("ring")
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
@@ -180,13 +239,45 @@ func _physics_process(delta: float) -> void:
 	controls.queue_redraw()
 
 
+## Pirates on the run between the two places, and what happens when they win.
+func _trouble() -> void:
+	if _towing:
+		# The escape pod is picked up and taken back to Kestrel.
+		if combat.lost <= 0.0:
+			_towing = false
+			combat.leave()
+			docking.park(flight, "kestrel")
+			economy.port = "kestrel"
+			economy.look()
+			_parked(["WE PICKED UP YOUR POD.", "INSURANCE GAVE YOU A NEW HULL.", "THE CARGO IS GONE."])
+		return
+	# Disarmed and clear: nobody else comes looking.
+	if not controls.armed and not combat.fighting() and combat.ambush == 0:
+		combat.countdown = -1.0
+	var out := minf(flight.position.distance_to(Docking.mouth()), flight.position.distance_to(Docking.PICKET_AT))
+	if _ambush_due and out > AMBUSH_CLEAR:
+		_ambush_due = false
+		var value := economy.cargo_value()
+		if rng.randf() < ambush_chance(value):
+			if combat.lie_in_wait(ambush_size(value)):
+				sound.play("warning")
+
+
+static func ambush_chance(value: int) -> float:
+	return clampf(0.1 + value / 1500.0, 0.1, 0.7)
+
+
+static func ambush_size(value: int) -> int:
+	return 1 + int(value > 350) + int(value > 800)
+
+
 ## Landing, parked and lifting off: the station is in charge.
 func _station_step(delta: float) -> void:
 	match docking.step(delta, flight):
 		"docked":
 			sound.play("dock")
 			Input.vibrate_handheld(150)
-			_parked()
+			_parked(economy.arrive(docking.port))
 		"released":
 			sound.play("cleared")
 			combat.say("FLY OUT WHEN READY")
@@ -222,6 +313,7 @@ func _feel() -> void:
 				sound.play("boom", maxf(near, 0.4))
 				controls.damage.shake(7.0 * near * near)
 				Input.vibrate_handheld(80)
+				combat.say("SALVAGE +%d CR" % economy.killed())
 			"wave":
 				sound.play("warning")
 			"hit":
@@ -229,6 +321,7 @@ func _feel() -> void:
 				controls.damage.hit(event[1], through)
 				sound.play("hull_hit" if through else "shield_hit", 1.0, randf_range(0.92, 1.08))
 				if through:
+					economy.jolt()
 					controls.flash = maxf(controls.flash, 0.55)
 				Input.vibrate_handheld(45 if through else 25)
 			"shield_down":
@@ -239,9 +332,13 @@ func _feel() -> void:
 				controls.flash = 1.5
 				Input.vibrate_handheld(400)
 				flight.velocity = Vector3.ZERO
+				economy.lose_ship()
+				_towing = true
 	combat.events.clear()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		controls.release_all()
+		if economy != null and docked:
+			save()
