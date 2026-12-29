@@ -1,86 +1,103 @@
-## Everything 2D: the marks over the window, the dashboard below it, and the thumbs.
+## The cockpit: its picture, what is lit on top of it, and the thumbs.
+## Input arrives in canvas units; drawing and layout are in the picture's own pixels.
 class_name Controls
 extends Control
 
-const AMBER := Color("#ffb340")
-const CYAN := Color("#58d6ff")
-const GREEN := Color("#7dff9a")
-const DIM := Color("#59618a")
-const PANEL := Color("#141829")
-const WINDOW_SHARE := 0.56
+const SWIPE := 90.0         ## canvas units a thumb travels to turn the page
+const THROTTLE_TRAVEL := 115.0
+const TAP_TIME := 0.3       ## seconds; a shorter touch is a tap, a longer one a hold
+const TAP_SLOP := 30.0      ## canvas units a tapping thumb may wander
 
 var flight: Flight
 var tuning: Tuning
 var space: Space
+var combat: Combat
+var docking: Docking
+var active := true          ## false while docked, when the hangar has the screen
 var flash := 0.0            ## red flash after a bump
 var tuning_open := false
-var top_inset := 0.0
+var armed := false          ## only the ARM button changes this
+var page := 0               ## which of Screens.PAGES the middle monitor shows
+var power := [2, 2, 2]      ## weapons, shields, engines
+var firing := false
+var missile_held := false
+var drift_locked := false    ## a tap on DRIFT keeps it on, leaving the thumb free to fire
+var top_inset := 0.0        ## canvas units hidden by a camera notch
 
 var _stick_finger := -1
 var _stick_origin := Vector2.ZERO
 var _stick_at := Vector2.ZERO
 var _throttle_finger := -1
 var _drift_finger := -1
-var _font: Font
+var _fire_finger := -1
+var _missile_finger := -1
+var _swipe_finger := -1
+var _swipe_from := 0.0
+var _drift_time := 0.0
+var _drift_was_locked := false
+var _taps := {}             ## finger -> [where it landed, seconds down], for tapping pirates
+var _art: Texture2D = preload("res://art/cockpit.png")
 
 
 func _ready() -> void:
-	_font = ThemeDB.fallback_font
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-## Layout, all in canvas units.
-func window_rect() -> Rect2:
-	return Rect2(0, 0, size.x, size.y * WINDOW_SHARE)
+## The picture fills the width and sits on the bottom edge, so thumbs find
+## the same places on every phone. Short screens lose some of the roof.
+func art_scale() -> float:
+	return size.x / Cockpit.ART.x
 
 
-func dash_rect() -> Rect2:
-	var top := size.y * WINDOW_SHARE
-	return Rect2(0, top, size.x, size.y - top)
+func art_origin() -> Vector2:
+	return Vector2(0, size.y - Cockpit.ART.y * art_scale())
 
 
-func throttle_rect() -> Rect2:
-	var d := dash_rect()
-	return Rect2(30, d.position.y + 140, 150, d.size.y - 240)
+func to_canvas(art: Vector2) -> Vector2:
+	return art_origin() + art * art_scale()
 
 
-func steer_rect() -> Rect2:
-	var d := dash_rect()
-	return Rect2(200, d.position.y + 120, size.x * 0.6 - 200, d.size.y - 120)
+func to_art(at: Vector2) -> Vector2:
+	return (at - art_origin()) / art_scale()
 
 
-func drift_center() -> Vector2:
-	var d := dash_rect()
-	return Vector2(size.x - 220, d.position.y + d.size.y * 0.58)
+## Where the 3D view goes: its middle lines up with the gunsight.
+func view_rect() -> Rect2:
+	var aim := to_canvas(Cockpit.AIM).y
+	var half := maxf(aim, (Cockpit.VIEW_ROWS - Cockpit.AIM.y) * art_scale())
+	return Rect2(0, aim - half, size.x, half * 2.0)
+
+
+## Highest art row that is on screen and clear of a notch.
+func top_row() -> float:
+	return clampf(to_art(Vector2(0, top_inset)).y, 0.0, 200.0)
 
 
 func tune_rect() -> Rect2:
-	return Rect2(size.x - 260, dash_rect().position.y + 20, 230, 90)
+	return Rect2(4, top_row() + 44, 40, 17)
 
 
 func row_rect(i: int) -> Rect2:
-	var d := dash_rect()
-	var h := (d.size.y - 260) / Tuning.ITEMS.size()
-	return Rect2(30, d.position.y + 130 + h * i, size.x - 60, h - 10)
+	return Rect2(20, 458 + i * 40, 320, 34)
 
 
 func minus_rect(i: int) -> Rect2:
 	var r := row_rect(i)
-	return Rect2(r.end.x - 390, r.position.y, 120, r.size.y)
+	return Rect2(196, r.position.y, 40, r.size.y)
 
 
 func plus_rect(i: int) -> Rect2:
 	var r := row_rect(i)
-	return Rect2(r.end.x - 120, r.position.y, 120, r.size.y)
+	return Rect2(296, r.position.y, 40, r.size.y)
 
 
 func reset_rect() -> Rect2:
-	var d := dash_rect()
-	return Rect2(30, d.end.y - 110, 320, 90)
+	return Rect2(24, 710, 70, 30)
 
 
 func _input(event: InputEvent) -> void:
-	if flight == null:
+	if flight == null or not active:
 		return
 	if event is InputEventScreenTouch:
 		# Our _input gets window coordinates; bring them into canvas units.
@@ -93,28 +110,108 @@ func _input(event: InputEvent) -> void:
 		drag(event.index, make_input_local(event).position)
 
 
+func tick(delta: float) -> void:
+	_drift_time += delta
+	for finger in _taps:
+		_taps[finger][1] += delta
+
+
 func press(finger: int, at: Vector2) -> void:
-	if tune_rect().has_point(at):
+	var art := to_art(at)
+	if tune_rect().grow(5).has_point(art):
 		tuning_open = not tuning_open
 		release_all()
 		return
 	if tuning_open:
-		_press_tuning(at)
+		_press_tuning(art)
 		return
-	if _drift_finger < 0 and at.distance_to(drift_center()) < 210:
+	if Cockpit.ARM_HIT.has_point(art):
+		set_armed(not armed)
+		return
+	if docking.can_hail(flight) and Cockpit.DOCK_HIT.has_point(art):
+		docking.hail(flight)
+		combat.say("CLEARED TO DOCK")
+		Input.vibrate_handheld(30)
+		return
+	if armed and _fire_finger < 0 and art.distance_to(Cockpit.FIRE_AT) < Cockpit.FIRE_RADIUS + 6:
+		_fire_finger = finger
+		firing = true
+	elif armed and _missile_finger < 0 and art.distance_to(Cockpit.MISSILE_AT) < Cockpit.MISSILE_RADIUS + 6:
+		_missile_finger = finger
+		missile_held = true
+		combat.launch(flight)
+	elif _drift_finger < 0 and Cockpit.DRIFT_HIT.has_point(art):
 		_drift_finger = finger
+		_drift_time = 0.0
+		_drift_was_locked = drift_locked
+		drift_locked = false
 		flight.drifting = true
-	elif _throttle_finger < 0 and throttle_rect().grow(20).has_point(at):
+	elif _throttle_finger < 0 and Cockpit.THROTTLE_HIT.has_point(art):
 		_throttle_finger = finger
-		_set_throttle(at.y)
-	elif _stick_finger < 0 and steer_rect().has_point(at):
+		_set_throttle(art.y)
+	elif armed and _on_monitor(Cockpit.LEFT, art):
+		combat.next_part()
+	elif _on_monitor(Cockpit.CENTRE, art):
+		if armed:
+			_press_power(Cockpit.in_screen(Cockpit.CENTRE, art).x)
+		elif _swipe_finger < 0:
+			_swipe_finger = finger
+			_swipe_from = at.x
+	elif art.y < 450.0 and (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE):
+		_taps[finger] = [at, 0.0]
+	elif _stick_finger < 0 and art.x < Cockpit.STEER_EDGE:
+		_taps[finger] = [at, 0.0]
 		_stick_finger = finger
 		_stick_origin = at
 		_stick_at = at
 		flight.stick = Vector2.ZERO
 
 
+func _on_monitor(screen: Dictionary, art: Vector2) -> bool:
+	return Rect2(0, 0, screen.w, screen.h).grow(3).has_point(Cockpit.in_screen(screen, art))
+
+
+## Tapping a column moves one pip into it from whichever other system has the most.
+func _press_power(x: float) -> void:
+	var i := clampi(int(x / (Cockpit.CENTRE.w / 3.0)), 0, 2)
+	var from := -1
+	for j in 3:
+		if j != i and power[j] > 0 and (from < 0 or power[j] > power[from]):
+			from = j
+	if from >= 0 and power[i] < 4:
+		power[from] -= 1
+		power[i] += 1
+
+
+func set_armed(value: bool) -> void:
+	if value == armed:
+		return
+	# What the buttons do changes, so let go of them. Steering, throttle and drift carry on.
+	for finger in [_fire_finger, _missile_finger, _swipe_finger]:
+		if finger >= 0:
+			release(finger)
+	armed = value
+	if armed:
+		combat.provoke()
+	Input.vibrate_handheld(30)
+
+
+## A quick tap on a pirate picks it as the target.
+func _tap(at: Vector2) -> void:
+	var best: Combat.Pirate = null
+	var best_distance := 45.0 * art_scale()
+	for p in combat.pirates:
+		var seen: Variant = _project(p.position)
+		if seen != null and at.distance_to(seen) < best_distance:
+			best = p
+			best_distance = at.distance_to(seen)
+	if best != null:
+		combat.target = best
+
+
 func drag(finger: int, at: Vector2) -> void:
+	if _taps.has(finger) and at.distance_to(_taps[finger][0]) > TAP_SLOP:
+		_taps.erase(finger)
 	if finger == _stick_finger:
 		_stick_at = at
 		var reach: float = tuning.values["thumb_range"]
@@ -124,10 +221,19 @@ func drag(finger: int, at: Vector2) -> void:
 			up = -up
 		flight.stick = Vector2(offset.x, up)
 	elif finger == _throttle_finger:
-		_set_throttle(at.y)
+		_set_throttle(to_art(at).y)
+	elif finger == _swipe_finger and absf(at.x - _swipe_from) >= SWIPE:
+		# Swiping left brings the next screen in, like turning a page.
+		page = posmod(page - int(signf(at.x - _swipe_from)), Screens.PAGES.size())
+		_swipe_from = at.x
+		_swipe_finger = -1
 
 
 func release(finger: int) -> void:
+	if _taps.has(finger):
+		if _taps[finger][1] < TAP_TIME:
+			_tap(_taps[finger][0])
+		_taps.erase(finger)
 	if finger == _stick_finger:
 		_stick_finger = -1
 		flight.stick = Vector2.ZERO
@@ -135,141 +241,284 @@ func release(finger: int) -> void:
 		_throttle_finger = -1
 	elif finger == _drift_finger:
 		_drift_finger = -1
-		flight.drifting = false
+		drift_locked = _drift_time < TAP_TIME and not _drift_was_locked
+		flight.drifting = drift_locked
+	elif finger == _fire_finger:
+		_fire_finger = -1
+		firing = false
+	elif finger == _missile_finger:
+		_missile_finger = -1
+		missile_held = false
+	elif finger == _swipe_finger:
+		_swipe_finger = -1
 
 
 ## Lets go of everything, for when the app is paused or the panel opens.
 func release_all() -> void:
-	for finger in [_stick_finger, _throttle_finger, _drift_finger]:
+	for finger in [_stick_finger, _throttle_finger, _drift_finger, _fire_finger, _missile_finger, _swipe_finger]:
 		if finger >= 0:
 			release(finger)
+	_taps.clear()
+	drift_locked = false
+	flight.drifting = false
 
 
 func _set_throttle(y: float) -> void:
-	var r := throttle_rect()
-	flight.throttle = clampf((r.end.y - y) / r.size.y, 0.0, 1.0)
+	flight.throttle = clampf((668.0 - y) / THROTTLE_TRAVEL, 0.0, 1.0)
 
 
-func _press_tuning(at: Vector2) -> void:
+func _press_tuning(art: Vector2) -> void:
 	for i in Tuning.ITEMS.size():
 		var key: String = Tuning.ITEMS[i][0]
-		if minus_rect(i).has_point(at):
+		if minus_rect(i).has_point(art):
 			tuning.nudge(key, -1)
-		elif plus_rect(i).has_point(at):
+		elif plus_rect(i).has_point(art):
 			tuning.nudge(key, 1)
-	if reset_rect().has_point(at):
+	if reset_rect().has_point(art):
 		tuning.reset()
 	tuning.apply(flight)
+
+
+## Draws in art pixels from here on.
+func _art_space(extra := Transform2D.IDENTITY) -> void:
+	var s := art_scale()
+	draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, art_origin()) * extra)
 
 
 func _draw() -> void:
 	if flight == null:
 		return
-	_draw_window()
-	var d := dash_rect()
-	draw_rect(d, PANEL)
-	draw_rect(Rect2(d.position, Vector2(d.size.x, 8)), DIM)
-	_button(tune_rect(), "BACK" if tuning_open else "TUNE", CYAN)
+	_draw_window_marks()
+	# Very tall screens have room above the picture: close the roof.
+	if art_origin().y > 0:
+		draw_rect(Rect2(0, 0, size.x, art_origin().y), Holo.HULL)
+	_art_space()
+	draw_texture(_art, Vector2.ZERO)
+	_draw_monitors()
+	_art_space()
+	_draw_controls()
+	_draw_hud()
+	_button(tune_rect(), "BACK" if tuning_open else "TUNE", Holo.BLUE)
 	if tuning_open:
 		_draw_tuning()
+
+
+func _button(r: Rect2, text: String, color: Color) -> void:
+	Pixel.plate(self, r, Holo.GLASS, color, Holo.DIM)
+	Pixel.centred(self, r.get_center(), text, 1, Holo.LIGHT)
+
+
+func _draw_monitors() -> void:
+	for screen in [Cockpit.LEFT, Cockpit.CENTRE, Cockpit.RIGHT]:
+		_art_space(Cockpit.on_screen(screen))
+		var glass := Vector2(screen.w, screen.h)
+		if screen == Cockpit.RIGHT:
+			Screens.radar(self, glass, flight, space, combat)
+		elif screen == Cockpit.LEFT:
+			if armed:
+				Screens.target(self, glass, flight, combat)
+			elif docking.cleared:
+				Screens.docking(self, glass, flight)
+			else:
+				Screens.nav(self, glass, flight, space)
+		elif armed:
+			Screens.power_panel(self, glass, power)
+		else:
+			Screens.page(self, glass, page, flight, space, armed, combat, docking)
+
+
+## A word on a button cap, outlined so it reads on any colour.
+func _cap_label(at: Vector2, text: String, scale: int, cap: Color) -> void:
+	for off in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1), Vector2(1, 1)]:
+		Pixel.centred(self, at + off, text, scale, cap.darkened(0.8))
+	Pixel.centred(self, at, text, scale, Color("#fffaec"))
+
+
+func _round_button(c: Vector2, radius: float, text: String, held: bool) -> void:
+	Pixel.disc(self, c + Vector2(0, 3), radius + 3, Holo.INK)
+	Pixel.disc(self, c, radius, Color("#7a1418"))
+	Pixel.disc(self, c - Vector2(0, 0 if held else 2), radius - 3, Holo.RED if held else Color("#c42a30"))
+	_cap_label(c, text, 2 if radius > 28 else 1, Holo.RED)
+
+
+func _draw_controls() -> void:
+	# Throttle lever, riding in its slot.
+	var lever := Cockpit.THROTTLE_LOW.lerp(Cockpit.THROTTLE_HIGH, flight.throttle)
+	draw_line(Cockpit.THROTTLE_LOW, Cockpit.THROTTLE_HIGH, Holo.INK, 7)
+	draw_line(Cockpit.THROTTLE_LOW, lever, Holo.ORANGE, 3)
+	Pixel.plate(self, Rect2(lever - Vector2(17, 9), Vector2(34, 17)), Color("#2b3346"), Color("#8fa6c8"), Holo.INK)
+	draw_rect(Rect2(lever - Vector2(11, 3).floor(), Vector2(22, 5)), Holo.ORANGE)
+
+	var readout := Cockpit.THROTTLE_READOUT
+	draw_rect(readout, Holo.GLASS)
+	Pixel.text(self, readout.position + Vector2(4, 6), "THR", 1, Holo.ORANGE)
+	for k in 10:
+		var lit := flight.throttle > (k + 0.5) / 10.0
+		draw_rect(Rect2(readout.position + Vector2(26 + k * 4, 5), Vector2(3, 9)), Holo.GREEN if lit else Color(Holo.GREEN, 0.15))
+	var percent := "%d" % roundi(flight.throttle * 100)
+	Pixel.text(self, Vector2(readout.end.x - 3 - Pixel.width(percent, 1), readout.position.y + 6), percent, 1, Holo.CREAM)
+
+	if flight.drifting:
+		draw_colored_polygon(PackedVector2Array(Cockpit.DRIFT_CAP), Color(1, 1, 1, 0.45))
+	_cap_label(Vector2(313, 620), "DRIFT", 2, Holo.ORANGE)
+	if drift_locked:
+		Pixel.centred(self, Vector2(313, 634), "LOCKED", 1, Holo.LIGHT)
+	if armed:
+		draw_colored_polygon(PackedVector2Array(Cockpit.ARM_CAP), Color(1, 1, 1, 0.25))
+		_cap_label(Vector2(297, 574), "DISARM", 1, Holo.RED)
+		_round_button(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS, "FIRE", firing)
+		_round_button(Cockpit.MISSILE_AT, Cockpit.MISSILE_RADIUS, "MSL", missile_held)
+		Pixel.centred(self, Cockpit.MISSILE_AT + Vector2(0, 11), str(combat.ammo), 1, Holo.CREAM)
+		# Gun charge, as a ring round the fire button.
+		draw_arc(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS + 6, -PI / 2.0, -PI / 2.0 + TAU * combat.energy / 100.0,
+			40, Holo.CYAN, 3)
 	else:
-		_draw_flying()
+		_cap_label(Vector2(297, 574), "ARM", 2, Holo.RED)
 
 
-func _text(at: Vector2, s: String, px: int, color: Color, centered := false) -> void:
-	if centered:
-		at.x -= _font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x / 2.0
-	draw_string(_font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, color)
+func _draw_hud() -> void:
+	var status := "DRIFT LOCKED" if drift_locked else ("DRIFTING" if flight.drifting else ("WEAPONS ARMED" if armed else ""))
+	if status != "":
+		Pixel.centred(self, Vector2(180, top_row() + 52), status, 1, Holo.RED if armed else Holo.ORANGE)
+	if combat.message != "":
+		Pixel.centred(self, Vector2(180, top_row() + 70), combat.message, 2 if combat.message.length() < 18 else 1, Holo.CREAM)
+	if armed or combat.fighting() or combat.shield < 100.0 or combat.hull < 100.0:
+		_bar(Vector2(96, 424), "SHD", combat.shield / 100.0, Holo.CYAN)
+		_bar(Vector2(188, 424), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
+	if docking.can_hail(flight) and not tuning_open:
+		_button(Cockpit.DOCK_HIT, "REQUEST DOCK", Holo.CYAN)
+	elif docking.cleared:
+		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
+		var advice := "BAY HAS YOU" if docking.gliding >= 0.0 else ("FLY INTO THE BAY" if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED))
+		Pixel.centred(self, Vector2(180, 366), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
+	var readouts := [[96.0, "M/S", flight.velocity.length()], [222.0, "SET", flight.throttle * flight.top_speed]]
+	for r in readouts:
+		var box := Rect2(r[0], Cockpit.AIM.y - 7, 42, 13)
+		Pixel.plate(self, box, Color(Holo.GLASS, 0.85), Holo.BLUE, Holo.DIM)
+		Pixel.text(self, box.position + Vector2(3, 3), r[1], 1, Holo.BLUE)
+		var value := "%d" % roundi(r[2])
+		Pixel.text(self, Vector2(box.end.x - 3 - Pixel.width(value, 1), box.position.y + 3), value, 1, Holo.LIGHT)
+	if _stick_finger >= 0:
+		var reach: float = tuning.values["thumb_range"] / art_scale()
+		var origin := to_art(_stick_origin)
+		draw_arc(origin, reach, 0, TAU, 48, Color(Holo.BLUE, 0.7), 1)
+		Pixel.disc(self, origin + (to_art(_stick_at) - origin).limit_length(reach), 18, Color(Holo.CYAN, 0.55))
+	elif not (tuning_open or firing or missile_held):
+		Pixel.centred(self, Vector2(180, 392), "DRAG TO STEER", 1, Color(Holo.LIGHT, 0.75))
 
 
-func _button(r: Rect2, label: String, color: Color) -> void:
-	draw_rect(r, color, false, 4)
-	_text(Vector2(r.get_center().x, r.get_center().y + 16), label, 44, color, true)
+func _bar(at: Vector2, text: String, amount: float, color: Color) -> void:
+	Pixel.plate(self, Rect2(at, Vector2(76, 13)), Color(Holo.GLASS, 0.85), color, Holo.DIM)
+	Pixel.text(self, at + Vector2(3, 3), text, 1, color)
+	draw_rect(Rect2(at + Vector2(25, 4), Vector2(48, 5)), Color(color, 0.18))
+	draw_rect(Rect2(at + Vector2(25, 4), Vector2(roundf(48.0 * amount), 5)), color)
+
+
+## Boxes round the pirates, and a diamond where to shoot the chosen one.
+func _draw_pirates() -> void:
+	var s := art_scale()
+	for p in combat.pirates:
+		var at: Variant = _project(p.position)
+		if at == null:
+			continue
+		var chosen := p == combat.target
+		var distance := flight.position.distance_to(p.position)
+		var half := clampf(2600.0 / distance, 9.0, 40.0) * s
+		var color := Holo.RED if chosen else Color(Holo.RED, 0.55)
+		for x in [-1.0, 1.0]:
+			for y in [-1.0, 1.0]:
+				var corner: Vector2 = at + Vector2(x, y) * half
+				draw_line(corner, corner - Vector2(x * half * 0.45, 0), color, s * (2.0 if chosen else 1.0))
+				draw_line(corner, corner - Vector2(0, y * half * 0.45), color, s * (2.0 if chosen else 1.0))
+		if chosen:
+			var width := half * 2.0
+			draw_rect(Rect2(at + Vector2(-half, half + 3 * s), Vector2(width * p.health("HULL"), 3 * s)), Holo.GREEN)
+			draw_rect(Rect2(at + Vector2(-half, half + 7 * s), Vector2(width * p.shield / 40.0, 2 * s)), Holo.CYAN)
+			if armed and distance < 450.0:
+				var lead: Variant = _project(Combat.lead(flight.position, p.position, p.velocity, Combat.SHOT_SPEED))
+				if lead != null:
+					var d := 6.0 * s
+					draw_polyline(PackedVector2Array([lead + Vector2(0, -d), lead + Vector2(d, 0), lead + Vector2(0, d),
+						lead + Vector2(-d, 0), lead + Vector2(0, -d)]), Holo.ORANGE, 2 * s)
+	if combat.target != null:
+		_pointer(combat.target.position, Holo.RED)
 
 
 func _project(world: Vector3) -> Variant:
 	if space.camera.is_position_behind(world):
 		return null
 	var vp := space.camera.get_viewport().get_visible_rect().size
-	return space.camera.unproject_position(world) / vp * window_rect().size
+	var view := view_rect()
+	return view.position + space.camera.unproject_position(world) / vp * view.size
+
+
+## The part of the screen that looks out through the front window.
+func sight_rect() -> Rect2:
+	var top := to_canvas(Vector2(70, maxf(top_row() + 66, 66)))
+	return Rect2(top, to_canvas(Vector2(290, 440)) - top)
 
 
 ## Arrow at the edge of the window pointing to something that is out of view.
 func _pointer(world: Vector3, color: Color) -> void:
-	var w := window_rect()
+	var w := sight_rect()
 	var at: Variant = _project(world)
-	if at != null and w.grow(-30).has_point(at):
+	if at != null and w.has_point(at):
 		return
 	var local := space.camera.global_transform.affine_inverse() * world
 	var dir := Vector2(local.x, -local.y).normalized()
 	if dir == Vector2.ZERO:
 		dir = Vector2.DOWN
-	var half := w.size / 2.0 - Vector2(60, 60 + top_inset)
-	var reach := minf(half.x / maxf(absf(dir.x), 0.001), half.y / maxf(absf(dir.y), 0.001))
-	var tip := w.get_center() + dir * reach
+	var from := to_canvas(Cockpit.AIM)
+	var reach := INF
+	for axis in 2:
+		if absf(dir[axis]) > 0.001:
+			var edge: float = w.end[axis] if dir[axis] > 0 else w.position[axis]
+			reach = minf(reach, (edge - from[axis]) / dir[axis])
+	var tip := from + dir * reach
 	var side := dir.orthogonal() * 26
 	draw_colored_polygon(PackedVector2Array([tip + dir * 30, tip - dir * 20 + side, tip - dir * 20 - side]), color)
 
 
-func _draw_window() -> void:
-	var w := window_rect()
-	var c := w.get_center()
-	# Where the nose points.
+## Marks on the glass, drawn under the cockpit picture so its frame covers them.
+func _draw_window_marks() -> void:
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	var c := to_canvas(Cockpit.AIM)
+	# Where the nose points: a crosshair, or a gunsight once the weapons are armed.
+	var mark := Holo.RED if armed else Holo.LIGHT
 	for dir in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-		draw_line(c + dir * 18, c + dir * 46, CYAN, 4)
+		draw_line(c + dir * 18, c + dir * 46, mark, 6)
+	var ring_color := Color(Holo.RED, 0.85) if armed else Color(Holo.BLUE, 0.6)
+	for quarter in 4:
+		draw_arc(c, 110, PI / 2.0 * quarter + 0.35, PI / 2.0 * quarter + 1.2, 10, ring_color, 6)
 	# Where the ship is really going. It separates from the crosshair when drifting.
 	if flight.velocity.length() > 2.0:
-		var going: Variant = _project(flight.position + flight.velocity.normalized() * 100.0)
-		if going != null and w.has_point(going):
-			draw_arc(going, 24, 0, TAU, 20, GREEN, 4)
+		var ahead := flight.position + flight.velocity.normalized() * 100.0
+		var going: Variant = _project(ahead)
+		if going != null and sight_rect().has_point(going):
+			draw_arc(going, 24, 0, TAU, 20, Holo.GREEN, 6)
 		else:
-			_pointer(flight.position + flight.velocity.normalized() * 100.0, Color(GREEN, 0.7))
-	var ring := space.rings[space.next_ring]
-	_pointer(ring.global_position, AMBER)
-	var y := 80.0 + top_inset
-	_text(Vector2(30, y), "SPEED %d" % roundi(flight.velocity.length()), 44, CYAN)
-	_text(Vector2(size.x - 330, y), "RING %d/%d" % [space.next_ring + 1, space.rings.size()], 44, AMBER)
-	_text(Vector2(size.x - 330, y + 55), "%d m   LAP %d" % [roundi(flight.position.distance_to(ring.global_position)), space.laps + 1], 34, DIM)
+			_pointer(ahead, Color(Holo.GREEN, 0.7))
+	# Cleared to dock, the arrow leads to the front of the bay, then into it.
+	if docking.cleared and docking.gliding < 0.0:
+		var off := flight.position - Docking.mouth()
+		var straight := off.z < 0.0 and Vector2(off.x, off.y).length() < maxf(20.0, -off.z * 0.3)
+		_pointer(Docking.mouth() if straight else Docking.mouth() + Vector3(0, 0, -150), Holo.GREEN)
+	# The ring course steps aside during a fight and while docking.
+	elif not combat.fighting() and docking.gliding < 0.0:
+		_pointer(space.rings[space.next_ring].global_position, Holo.ORANGE)
+	_draw_pirates()
 	if flash > 0.0:
-		draw_rect(w, Color(1.0, 0.2, 0.15, flash * 0.5))
-	draw_rect(Rect2(0, w.end.y - 14, w.size.x, 14), Color("#2a3052"))
-
-
-func _draw_flying() -> void:
-	var d := dash_rect()
-	_text(Vector2(30, d.position.y + 85), "DRIFTING" if flight.drifting else "NOBODY'S GALAXY", 40, AMBER if flight.drifting else DIM)
-
-	var t := throttle_rect()
-	draw_rect(t, Color("#0b0e1c"))
-	var filled := t.size.y * flight.throttle
-	draw_rect(Rect2(t.position.x, t.end.y - filled, t.size.x, filled), Color(CYAN, 0.35))
-	draw_rect(Rect2(t.position.x - 8, t.end.y - filled - 10, t.size.x + 16, 20), CYAN)
-	draw_rect(t, DIM, false, 4)
-	_text(Vector2(t.get_center().x, t.end.y + 60), "%d%%" % roundi(flight.throttle * 100), 40, CYAN, true)
-
-	if _stick_finger >= 0:
-		var reach: float = tuning.values["thumb_range"]
-		draw_arc(_stick_origin, reach, 0, TAU, 48, DIM, 4)
-		draw_circle(_stick_origin + (_stick_at - _stick_origin).limit_length(reach), 60, Color(CYAN, 0.6))
-	else:
-		var s := steer_rect()
-		_text(s.get_center(), "drag to steer", 44, DIM, true)
-
-	var c := drift_center()
-	draw_circle(c, 160, Color(AMBER, 0.85 if flight.drifting else 0.15))
-	draw_arc(c, 160, 0, TAU, 48, AMBER, 6)
-	_text(c + Vector2(0, 18), "DRIFT", 52, PANEL if flight.drifting else AMBER, true)
+		draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 0.2, 0.15, flash * 0.5))
 
 
 func _draw_tuning() -> void:
-	var d := dash_rect()
-	_text(Vector2(30, d.position.y + 85), "TUNING (still flying)", 40, AMBER)
+	draw_rect(Rect2(10, 432, 340, 320), Color(Holo.GLASS, 0.96))
+	Pixel.text(self, Vector2(22, 440), "TUNING (STILL FLYING)", 1, Holo.ORANGE)
 	for i in Tuning.ITEMS.size():
 		var item: Array = Tuning.ITEMS[i]
 		var r := row_rect(i)
-		var baseline := r.get_center().y + 14
-		_text(Vector2(r.position.x, baseline), item[1], 40, Color("#e8ecff"))
-		_button(minus_rect(i), "-", CYAN)
-		_button(plus_rect(i), "+", CYAN)
-		_text(Vector2(minus_rect(i).end.x + 75, baseline), tuning.text(item[0]), 40, AMBER, true)
-	_button(reset_rect(), "RESET", DIM)
+		Pixel.text(self, Vector2(r.position.x + 2, r.get_center().y - 4), item[1], 1, Holo.CREAM)
+		_button(minus_rect(i), "-", Holo.BLUE)
+		_button(plus_rect(i), "+", Holo.BLUE)
+		Pixel.centred(self, Vector2(266, r.get_center().y), tuning.text(item[0]), 1, Holo.ORANGE)
+	_button(reset_rect(), "RESET", Holo.BLUE)

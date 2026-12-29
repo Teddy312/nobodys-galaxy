@@ -1,0 +1,212 @@
+## What the three monitors show. Each function draws in the monitor's own pixels.
+class_name Screens
+extends RefCounted
+
+const RADAR_RANGE := 500.0
+const PAGES := ["SHIP", "MAP", "COMMS", "TRADE", "FLEET"]
+const SYSTEMS := ["WPN", "SHD", "ENG"]
+
+
+static func clear(on: CanvasItem, size: Vector2) -> void:
+	on.draw_rect(Rect2(Vector2.ZERO, size), Holo.GLASS)
+	for y in range(1, int(size.y), 3):
+		on.draw_rect(Rect2(0, y, size.x, 1), Color(Holo.BLUE, 0.07))
+
+
+static func label(on: CanvasItem, y: float, left: String, right: String, size: Vector2,
+		a := Holo.ORANGE, b := Holo.BLUE) -> void:
+	Pixel.text(on, Vector2(3, y), left, 1, a)
+	Pixel.text(on, Vector2(size.x - 3 - Pixel.width(right, 1), y), right, 1, b)
+
+
+## Where a point in space lands on a radar this size: top down around the ship, nose up.
+## Returns the foot on the radar plane and the tip of its height stalk.
+static func radar_point(size: Vector2, flight: Flight, world: Vector3) -> Array:
+	var local := flight.basis.inverse() * (world - flight.position)
+	var flat := Vector2(local.x, local.z) / RADAR_RANGE
+	if flat.length() > 1.0:
+		flat = flat.normalized()
+	var half := size / 2.0 - Vector2(5, 14)
+	var foot := Vector2(size.x / 2.0, size.y / 2.0 - 5) + flat * half
+	var tip := foot - Vector2(0, clampf(local.y / RADAR_RANGE, -0.5, 0.5) * half.y)
+	return [foot.round(), tip.round()]
+
+
+static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, combat: Combat) -> void:
+	clear(on, size)
+	var c := Vector2(size.x / 2.0, size.y / 2.0 - 5)
+	var half := size / 2.0 - Vector2(5, 14)
+	for ring in [1.0, 0.55]:
+		var points := PackedVector2Array()
+		for i in 25:
+			points.append(c + Vector2.from_angle(TAU * i / 24.0) * half * ring)
+		on.draw_polyline(points, Color(Holo.GREEN, 0.55 if ring == 1.0 else 0.3), 1)
+	for x in [-1.0, 1.0]:
+		on.draw_line(c, c + Vector2(x * 0.45, -0.89) * half, Color(Holo.GREEN, 0.25), 1)
+	var blips := []
+	for rock in space.rocks:
+		if rock.position.distance_to(flight.position) < RADAR_RANGE:
+			blips.append([rock.position, Color(0.6, 0.6, 0.62), 2.0])
+	blips.append([space.beacon.position, Holo.CYAN, 4.0])
+	blips.append([Docking.mouth(), Holo.LIGHT, 6.0])
+	blips.append([space.rings[space.next_ring].position, Holo.ORANGE, 4.0])
+	for p in combat.pirates:
+		blips.append([p.position, Holo.RED, 5.0 if p == combat.target else 3.0])
+	for blip in blips:
+		var p := radar_point(size, flight, blip[0])
+		var dot: float = blip[2]
+		on.draw_line(p[0], p[1], Color(blip[1], 0.45), 1)
+		on.draw_rect(Rect2(p[1] - Vector2(dot, dot) / 2.0, Vector2(dot, dot)), blip[1])
+	on.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -4), c + Vector2(3, 3), c + Vector2(-3, 3)]), Holo.CREAM)
+	label(on, size.y - 9, "RADAR", "500M", size, Holo.GREEN, Holo.CREAM)
+
+
+## Where the course goes next.
+static func nav(on: CanvasItem, size: Vector2, flight: Flight, space: Space) -> void:
+	clear(on, size)
+	var ring := space.rings[space.next_ring]
+	label(on, 3, "NAV", "LAP %d" % (space.laps + 1), size)
+	label(on, 14, "RING", "%d/%d" % [space.next_ring + 1, space.rings.size()], size)
+	var c := Vector2(size.x / 2.0, 46)
+	on.draw_arc(c, 17, 0, TAU, 24, Holo.ORANGE, 2)
+	on.draw_arc(c, 12, 0, TAU, 20, Color(Holo.ORANGE, 0.4), 1)
+	label(on, size.y - 9, "DST", "%dM" % roundi(flight.position.distance_to(ring.position)), size, Holo.ORANGE, Holo.CREAM)
+
+
+## The way into the bay: the dot is where you are across the door; get it in the box.
+static func docking(on: CanvasItem, size: Vector2, flight: Flight) -> void:
+	clear(on, size)
+	var off := flight.position - Docking.mouth()
+	var lined := Docking.lined_up(flight)
+	var slow := flight.velocity.length() <= Docking.DOCK_SPEED
+	label(on, 3, "DOCK", "%dM" % roundi(off.length()), size, Holo.GREEN, Holo.CREAM)
+	var c := Vector2(size.x / 2.0, 42)
+	var door := Rect2(c - Vector2(16, 10), Vector2(32, 20))
+	on.draw_rect(door, Holo.GREEN if lined else Holo.BLUE, false, 1)
+	# Facing into the bay means facing +Z, so the station's left is on our right.
+	var dot := c + Vector2(-off.x / Docking.MOUTH.x * 16.0, -off.y / Docking.MOUTH.y * 10.0)
+	dot = dot.clamp(Vector2(4, 16), Vector2(size.x - 4, 64)).round()
+	on.draw_rect(Rect2(dot - Vector2(2, 2), Vector2(4, 4)), Holo.GREEN if lined else Holo.ORANGE)
+	if off.z > 0.0:
+		Pixel.centred(on, Vector2(c.x, 66), "WRONG SIDE", 1, Holo.ORANGE)
+	label(on, size.y - 9, "SPD", "OK" if slow else "FAST", size, Holo.ORANGE, Holo.GREEN if slow else Holo.RED)
+
+
+## The chosen pirate: a plan view with the part being aimed at lit up. Tap to change part.
+static func target(on: CanvasItem, size: Vector2, flight: Flight, combat: Combat) -> void:
+	clear(on, size)
+	var p := combat.target
+	if p == null:
+		label(on, 3, "TARGET", "", size)
+		Pixel.centred(on, size / 2.0, "NONE", 1, Holo.BLUE)
+		return
+	label(on, 3, "TARGET", "%dM" % roundi(flight.position.distance_to(p.position)), size, Holo.RED, Holo.CREAM)
+	var c := Vector2(size.x / 2.0, 36)
+	var aimed: String = Combat.PARTS[combat.part]
+	var tint := func(part: String) -> Color:
+		if p.parts[part] <= 0.0:
+			return Color("#3a3f52")
+		var base := Holo.GREEN.lerp(Holo.RED, 1.0 - p.health(part))
+		return base if part == aimed else base.darkened(0.55)
+	# Hull down the middle, guns at the wing tips, engines at the back.
+	on.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -20), c + Vector2(6, 8), c + Vector2(-6, 8)]), tint.call("HULL"))
+	on.draw_rect(Rect2(c.x - 22, c.y + 4, 44, 4), tint.call("HULL"))
+	for x in [-22.0, 19.0]:
+		on.draw_rect(Rect2(c.x + x, c.y - 9, 4, 18), tint.call("GUNS"))
+	for x in [-8.0, 2.0]:
+		on.draw_rect(Rect2(c.x + x, c.y + 10, 6, 8), tint.call("ENGINES"))
+	if p.shield > 0.0:
+		on.draw_arc(c, 27, 0, TAU, 32, Color(Holo.CYAN, 0.25 + 0.5 * p.shield / 40.0), 1)
+	Pixel.centred(on, Vector2(c.x, 68), "> %s <" % aimed, 1, Holo.ORANGE)
+	Pixel.centred(on, Vector2(c.x, size.y - 6), "TAP: PART", 1, Holo.BLUE)
+
+
+## A top down drawing of the player's ship.
+static func ship_art(on: CanvasItem, c: Vector2, engine: float) -> void:
+	for side in [1.0, -1.0]:
+		var half := func(points: Array, color: Color) -> void:
+			var out := PackedVector2Array()
+			for p in points:
+				out.append(c + Vector2(p[0] * side, p[1]))
+			on.draw_colored_polygon(out, Color(color.darkened(0.65), 1.0))
+			out.append(out[0])
+			on.draw_polyline(out, color, 1)
+		half.call([[0, -24], [4, -12], [5, 6], [4, 18], [0, 20]], Holo.BLUE)
+		half.call([[5, -2], [19, 9], [20, 16], [5, 12]], Holo.BLUE)
+		half.call([[16, -7], [19, -7], [19, 11], [16, 9]], Holo.ORANGE)
+		on.draw_rect(Rect2(c.x + side * 8 - 2, c.y + 14, 4, 3.0 + engine * 8.0), Holo.GREEN)
+	on.draw_rect(Rect2(c.x - 1, c.y - 13, 2, 7), Holo.LIGHT)
+
+
+static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool, combat: Combat, station: Docking) -> void:
+	clear(on, size)
+	var name: String = PAGES[index]
+	Pixel.centred(on, Vector2(size.x / 2.0, 7), "< %s >" % name, 1, Holo.LIGHT)
+	on.draw_rect(Rect2(3, 14, size.x - 6, 1), Holo.DIM)
+	for i in PAGES.size():
+		on.draw_rect(Rect2(size.x / 2.0 - 17 + i * 8, size.y - 5, 3, 3), Holo.LIGHT if i == index else Holo.DIM)
+	match name:
+		"SHIP":
+			ship_art(on, Vector2(size.x / 2.0, 46), flight.throttle)
+			label(on, 82, "HULL", "%d%%" % ceili(combat.hull), size)
+			label(on, 92, "SHIELD", "%d%%" % ceili(combat.shield), size)
+			Pixel.centred(on, Vector2(size.x / 2.0, 106), "WEAPONS %s" % ("HOT" if armed else "SAFE"), 1,
+				Holo.RED if armed else Holo.GREEN)
+		"MAP":
+			_map(on, Rect2(3, 18, size.x - 6, size.y - 26), flight, space)
+		"COMMS":
+			if station.cleared:
+				_lines(on, [["KESTREL:", Holo.CYAN], ["BAY IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
+					["DOOR FIRST.", Holo.CREAM], ["", Holo.BLUE], ["MAX %d M/S" % roundi(Docking.DOCK_SPEED), Holo.ORANGE]])
+			else:
+				_lines(on, [["KESTREL:", Holo.CYAN], ["SAFE FLIGHT,", Holo.CREAM], ["PILOT.", Holo.CREAM],
+					["", Holo.BLUE], ["CALL WHEN", Holo.BLUE], ["YOU'RE CLOSE.", Holo.BLUE]])
+		"TRADE":
+			_lines(on, [["CARGO 0/12", Holo.ORANGE], ["CREDITS 0", Holo.ORANGE], ["", Holo.BLUE],
+				["TRADING", Holo.BLUE], ["COMES LATER.", Holo.BLUE]])
+		"FLEET":
+			_lines(on, [["FLEET: 1", Holo.ORANGE], ["> THIS SHIP", Holo.CREAM], ["", Holo.BLUE],
+				["CAPTAINS", Holo.BLUE], ["COME LATER.", Holo.BLUE]])
+
+
+static func _lines(on: CanvasItem, rows: Array) -> void:
+	for i in rows.size():
+		Pixel.text(on, Vector2(4, 22 + i * 12), rows[i][0], 1, rows[i][1])
+
+
+## The whole system seen from above.
+static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> void:
+	var low := Vector2(-140, -450)
+	var high := Vector2(330, 420)
+	var scale := minf(area.size.x / (high.x - low.x), area.size.y / (high.y - low.y))
+	var place := func(world: Vector3) -> Vector2:
+		var p := area.get_center() + (Vector2(world.x, world.z) - (low + high) / 2.0) * scale
+		return p.clamp(area.position + Vector2(2, 2), area.end - Vector2(2, 2)).round()
+	for i in space.rings.size():
+		var color := Holo.ORANGE if i == space.next_ring else Holo.DIM
+		on.draw_rect(Rect2(place.call(space.rings[i].position) - Vector2(2, 2), Vector2(4, 4)), color)
+	var beacon: Vector2 = place.call(space.beacon.position)
+	on.draw_rect(Rect2(beacon - Vector2(5, 1), Vector2(10, 2)), Holo.CYAN)
+	on.draw_rect(Rect2(beacon - Vector2(1, 4), Vector2(2, 8)), Holo.CYAN)
+	var port: Vector2 = place.call(Docking.POSITION)
+	on.draw_arc(port, 6, 0, TAU, 12, Holo.LIGHT, 1)
+	on.draw_rect(Rect2(port - Vector2(2, 2), Vector2(4, 4)), Holo.LIGHT)
+	var me: Vector2 = place.call(flight.position)
+	var nose := Vector2(flight.forward().x, flight.forward().z)
+	nose = nose.normalized() if nose.length() > 0.05 else Vector2.UP
+	var side := nose.orthogonal() * 3
+	on.draw_colored_polygon(PackedVector2Array([me + nose * 6, me - nose * 3 + side, me - nose * 3 - side]), Holo.GREEN)
+
+
+## Power to weapons, shields and engines, one column each.
+static func power_panel(on: CanvasItem, size: Vector2, power: Array) -> void:
+	clear(on, size)
+	Pixel.centred(on, Vector2(size.x / 2.0, 7), "POWER", 1, Holo.LIGHT)
+	on.draw_rect(Rect2(3, 14, size.x - 6, 1), Holo.DIM)
+	var colors := [Holo.RED, Holo.CYAN, Holo.ORANGE]
+	var w := size.x / 3.0
+	for i in 3:
+		for k in 4:
+			var color: Color = colors[i]
+			on.draw_rect(Rect2(w * i + 5, size.y - 30 - k * 19, w - 10, 15), color if k < power[i] else Color(color, 0.14))
+		Pixel.centred(on, Vector2(w * i + w / 2.0, size.y - 7), SYSTEMS[i], 1, colors[i])
