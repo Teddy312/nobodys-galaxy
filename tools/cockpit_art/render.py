@@ -1,5 +1,6 @@
 import bpy, sys, math, random, json
 from mathutils import Matrix, Vector
+DROP=106
 OUT=sys.argv[1]; SS=int(sys.argv[2]); SAMPLES=int(sys.argv[3])  # e.g. render.py /tmp/render.png 2 48
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc=bpy.context.scene
@@ -216,12 +217,8 @@ bolts(K,0,0,.34,.24,0,.006,.012,nx=3,ny=3)
 FL=frame((.8,1.2,-1.12),(-1,0,0),(0,-1,0)); block(FL,0,0,1.6,1.3,-.05,0,'dark')
 for i in range(26): block(FL,.3,.02+i*.045,1.0,.022,0,.012,'hull',.004)
 for x in (.60,.985): block(FL,x,0,.014,1.2,.012,.02,'strip',.003)
-# pedestal, stick
+# pedestal
 P=frame((.12,.80,-.90),(-1,0,0),(0,-1,-.25)); block(P,0,0,.24,.5,-.3,0,'dark',.02); greeble(P,.01,.01,.22,.3,0,r,.08,.5)
-tube([(0,.66,-.98),(0,.665,-.88),(0,.66,-.80)],.022,'rubber',12,ribs=3)
-G_=raw((0,.66,-.82),(1,0,0),(0,.96,-.28))
-cyl(G_,0,0,.034,0,.075,'dark',12,.2,.030); cyl(G_,0,.004,.034,.075,.105,'plate',12,.35)
-cyl(G_,-.012,.012,.008,.105,.114,'ledr',8); cyl(G_,.014,-.004,.007,.105,.112,'steel',8); block(G_,-.012,-.026,.024,.012,.105,.112,'amber',.003)
 # right console: ARM and DRIFT
 C=frame((.232,1.06,-.60),(-.085,-1,-.03),(1,-.085,.05),False)
 def key(M,name,x,y,w,hh,mat):
@@ -261,6 +258,9 @@ wd=bpy.data.worlds.new('w'); sc.world=wd; wd.use_nodes=True; wd.node_tree.nodes[
 
 cam=bpy.data.cameras.new('c'); cam.sensor_fit='VERTICAL'; cam.angle=math.radians(92); cam.clip_start=.01; co=bpy.data.objects.new('c',cam); sc.collection.objects.link(co); sc.camera=co
 co.rotation_euler=(math.radians(90-8),0,0)
+# Lens shift: the whole picture sits 106 rows lower than the eye would centre it,
+# so the console ends just under the keypads and the view above is taller.
+cam.shift_y=DROP/780
 sc.render.engine='CYCLES'; sc.cycles.samples=SAMPLES; sc.cycles.use_denoising=True; sc.cycles.max_bounces=5; sc.cycles.device='CPU'
 sc.render.film_transparent=True; sc.render.resolution_x=360*SS; sc.render.resolution_y=780*SS; sc.view_settings.view_transform='Standard'; sc.view_settings.exposure=.35
 sc.render.image_settings.file_format='PNG'; sc.render.image_settings.color_mode='RGBA'; sc.render.filepath=OUT
