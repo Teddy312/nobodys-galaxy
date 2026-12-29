@@ -248,6 +248,7 @@ func _run_all() -> void:
 	_test_traffic()
 	_test_economy()
 	await _test_loop(main, c)
+	await _test_cruise(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -619,3 +620,140 @@ func _test_loop(main: Node, c: Controls) -> void:
 	for i in 60 * 6:
 		main._physics_process(1.0 / 60.0)
 	check(main.docked and e.port == "kestrel" and main.combat.hull == 100.0, "losing the ship tows you home")
+
+
+func _tap_art(c: Controls, r: Rect2) -> void:
+	c.press(7, c.to_canvas(r.get_center()))
+	c.release(7)
+
+
+## Flies the drive until it stops or the time runs out; returns the seconds taken.
+func _cruise_for(main: Node, seconds: float) -> float:
+	for i in int(seconds * 60):
+		main._physics_process(1.0 / 60.0)
+		if not main.cruise.active():
+			return i / 60.0
+	return seconds
+
+
+func _free_at(main: Node, at: Vector3, facing: Vector3) -> void:
+	main.docked = false
+	main.hangar.close()
+	main.docking.phase = Docking.Phase.FREE
+	main.docking.inside = false
+	main.docking.leaving = false
+	main.docking.cleared = false
+	main.combat.leave()
+	main.controls.active = true
+	main.controls.set_armed(false)
+	main.cruise.stop()
+	main._ambush_due = false
+	main.flight.position = at
+	main.flight.basis = Basis.looking_at((facing - at).normalized())
+	main.flight.velocity = Vector3.ZERO
+	main.flight.throttle = 0.0
+
+
+func _test_cruise(main: Node, c: Controls) -> void:
+	main.restart()
+	await process_frame
+	main.docking.traffic.ships.clear()
+	var far := Docking.PICKET_AT.distance_to(Docking.mouth())
+	check(far > 55000.0, "the stations are far apart (%dKM)" % roundi(far / 1000.0))
+
+	_free_at(main, Docking.mouth() + Vector3(0, 0, -200), Docking.PICKET_AT)
+	_tap_art(c, Cockpit.CRUISE_HIT)
+	check(not main.cruise.active(), "no cruising right by a station")
+
+	_free_at(main, Docking.mouth() + Vector3(0, 0, -900), Docking.PICKET_AT)
+	main.economy.port = "kestrel"
+	_tap_art(c, Cockpit.CRUISE_HIT)
+	check(main.cruise.state == Cruise.State.SPOOL and main.cruise.target == "picket", "CRUISE spools the drive up")
+	_tap_art(c, Cockpit.ARM_HIT)
+	check(not c.armed, "no arming in cruise")
+	_tap_art(c, Cockpit.DOCK_HIT)
+	check(main.cruise.autopilot, "AUTOPILOT takes the stick")
+	var took: float = _cruise_for(main, 120.0)
+	print("autopilot to Picket: %.0fs" % took)
+	check(not main.cruise.active() and took < 60.0, "and gets there quickly")
+	var short: float = main.flight.position.distance_to(Docking.PICKET_AT)
+	check(absf(short - 500.0) < 5.0 and main.flight.velocity.length() <= Docking.DOCK_SPEED, "dropping out short of it, slow enough to dock")
+	check(main.flight.forward().angle_to(Docking.PICKET_AT - main.flight.position) < 0.2, "facing the outpost")
+
+	# Home again: the autopilot lines up with the door.
+	_free_at(main, Docking.PICKET_AT + Vector3(0, 100, 600), Docking.mouth())
+	main.economy.port = "picket"
+	_tap_art(c, Cockpit.CRUISE_HIT)
+	_tap_art(c, Cockpit.DOCK_HIT)
+	took = _cruise_for(main, 120.0)
+	print("autopilot to Kestrel: %.0fs" % took)
+	var off: Vector3 = main.flight.position - Docking.mouth()
+	print("arrived at ", off, " facing ", main.flight.forward())
+	check(took < 60.0 and off.z < -400.0 and main.flight.forward().z > 0.85, "arriving in front of Kestrel's door")
+
+	# Even from behind the station it goes round, not through.
+	_free_at(main, Docking.mouth() + Vector3(0, 50, 4000), Docking.PICKET_AT)
+	main.cruise.engage(main.flight, "kestrel")
+	main.cruise.target = "kestrel"
+	main.cruise.autopilot = true
+	_cruise_for(main, 120.0)
+	off = main.flight.position - Docking.mouth()
+	print("from behind ended at ", off, main.cruise.active())
+	check(off.z < -400.0, "from behind, the autopilot goes round to the front")
+
+	# By hand, a station in the way stops the drive rather than being flown through.
+	_free_at(main, Docking.mouth() + Vector3(0, 0, -20000), Docking.mouth())
+	main.cruise.engage(main.flight, "kestrel")
+	_cruise_for(main, 120.0)
+	check(absf(Cruise.clear_of("kestrel", main.flight.position)) < 5.0, "flying by hand, the drive stops at the station")
+
+	_free_at(main, Vector3(0, 0, -5000), Docking.PICKET_AT)
+	main.cruise.engage(main.flight, "picket")
+	main.cruise.autopilot = true
+	_cruise_for(main, 4.0)
+	c.press(0, c.to_canvas(Vector2(110, 720)))
+	c.drag(0, c.to_canvas(Vector2(110, 720)) + Vector2(150, 0))
+	main._physics_process(1.0 / 60.0)
+	check(main.cruise.cruising() and not main.cruise.autopilot, "a drag takes the ship back from the autopilot")
+	c.release(0)
+	_tap_art(c, Cockpit.CRUISE_HIT)
+	check(not main.cruise.active() and main.flight.velocity.length() <= Docking.DOCK_SPEED, "DROP OUT returns to ordinary flight")
+
+	# Pirates on the way pull the ship out.
+	_free_at(main, Vector3(0, 0, -5000), Docking.PICKET_AT)
+	main.cruise.engage(main.flight, "picket")
+	main.cruise.autopilot = true
+	main._ambush_due = true
+	main._ambush_at = 12000.0
+	for s in range(1, 200):
+		main.rng.seed = s
+		if main.rng.randf() < main.ambush_chance(main.economy.cargo_value()):
+			main.rng.seed = s
+			break
+	_cruise_for(main, 60.0)
+	check(not main.cruise.active() and main.combat.ambush > 0 and main.flight.velocity.length() < 100.0, "pirates pull you out of cruise")
+	_tap_art(c, Cockpit.CRUISE_HIT)
+	check(not main.cruise.active(), "and the drive stays off while they are close")
+	main.combat.leave()
+
+	# A whole run from the pad to the outpost's deck, on autopilot.
+	main.restart()
+	await process_frame
+	main.docking.traffic.ships.clear()
+	main.launch()
+	var time := 0.0
+	var engaged := false
+	main._ambush_due = false
+	while time < 240.0 and not (main.docked and main.economy.port == "picket"):
+		main._physics_process(1.0 / 60.0)
+		time += 1.0 / 60.0
+		if main.docking.phase == Docking.Phase.FREE and not main.cruise.active():
+			main.flight.throttle = 1.0 if not engaged else 0.35
+			if not engaged and c.cruise_blocked() == "" and not main.docking.inside:
+				engaged = true
+				_tap_art(c, Cockpit.CRUISE_HIT)
+				_tap_art(c, Cockpit.DOCK_HIT)
+			elif engaged and main.docking.can_hail(main.flight):
+				main.docking.hail(main.flight)
+	print("pad to pad: %.0fs" % time)
+	check(main.docked and time < 120.0, "a whole run to Picket Rock takes under two minutes")

@@ -15,6 +15,7 @@ var next_ring := 0
 var laps := 0
 var beacon := Node3D.new()
 var docking: Docking
+var cruise := Cruise.new()
 var station := StationView.new()
 var bulk: Array[Node3D] = []    ## the station as something that stops shots and pirates
 var _dust_view := MultiMeshInstance3D.new()
@@ -31,7 +32,7 @@ func _ready() -> void:
 	# Same width of view on every phone, so turning feels the same.
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = 68.0
-	camera.far = 4000.0
+	camera.far = 12000.0
 	# Far walls and the lamps on them stay apart with the near plane this far out.
 	camera.near = 0.5
 	add_child(camera)
@@ -129,6 +130,8 @@ func _instance(mesh: Mesh, material: Material, parent: Node3D) -> MeshInstance3D
 
 func _build_sky() -> void:
 	add_child(_sky)
+	# Pushed out so that a station you are coming up on is never behind the planet.
+	_sky.scale = Vector3.ONE * 3.0
 	var cube := BoxMesh.new()
 	cube.size = Vector3.ONE
 	var tints := [Color("#e8ecff"), Color("#9fb4ff"), Color("#ffd9a0"), Color("#8890b0")]
@@ -321,8 +324,9 @@ func advance(flight: Flight, previous: Vector3, delta: float) -> bool:
 	_sky.position = flight.position
 	# No space dust indoors.
 	_dust_view.visible = not Docking.within_hangar(flight.position - Docking.MOUTH_AT)
-	_update_dust(flight)
-	_check_ring(previous, flight.position)
+	_update_dust(flight, delta)
+	if not cruise.cruising():
+		_check_ring(previous, flight.position)
 
 	var hit := false
 	for i in rocks.size():
@@ -333,7 +337,8 @@ func advance(flight: Flight, previous: Vector3, delta: float) -> bool:
 		var wrapped := Vector3(wrapf(offset.x, -FIELD, FIELD), wrapf(offset.y, -FIELD, FIELD), wrapf(offset.z, -FIELD, FIELD))
 		if not wrapped.is_equal_approx(offset):
 			rock.position = flight.position + wrapped
-		rock.visible = not _near_station(rock.position, size)
+		# At cruise speed the rocks would only flicker past.
+		rock.visible = not cruise.cruising() and not _near_station(rock.position, size)
 		if not rock.visible:
 			continue
 		var reach := size * 0.95 + 2.0
@@ -361,14 +366,17 @@ func _check_ring(from: Vector3, to: Vector3) -> void:
 		_color_rings()
 
 
-func _update_dust(flight: Flight) -> void:
+func _update_dust(flight: Flight, delta: float) -> void:
 	var speed := flight.velocity.length()
 	var dir := flight.velocity / speed if speed > 0.5 else flight.forward()
+	# In cruise the dust streams past no faster than the eye can follow.
+	var carried := dir * maxf(speed - 320.0, 0.0) * delta if cruise.cruising() else Vector3.ZERO
+	speed = minf(speed, 300.0)
 	var up := Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT
 	var look := Basis.looking_at(dir, up)
 	var stretch := look * Basis.from_scale(Vector3(1.0, 1.0, 0.3 + speed * 0.035))
 	for i in _dust_pos.size():
-		var o := _dust_pos[i] - flight.position
+		var o := _dust_pos[i] + carried - flight.position
 		o = Vector3(wrapf(o.x, -DUST, DUST), wrapf(o.y, -DUST, DUST), wrapf(o.z, -DUST, DUST))
 		_dust_pos[i] = flight.position + o
 		_dust.set_instance_transform(i, Transform3D(stretch, _dust_pos[i]))

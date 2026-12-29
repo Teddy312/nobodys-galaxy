@@ -34,10 +34,19 @@ paid, upgrade.
 
 Green circle: where the ship is really going. Amber arrow: your course.
 
+## Super cruise
+
+- Get clear of the station and tap CRUISE. The drive takes 3 seconds to catch.
+  DROP OUT ends it at any time.
+- AUTOPILOT flies to the place and lines you up. Drag to take the ship back.
+- The drive will not run close to a station or while pirates are near, and
+  pirates can pull you out of it. Guns are locked in cruise.
+- The rules are in `scripts/cruise.gd`.
+
 ## Trading, jobs and upgrades
 
-- Two places: Kestrel Station and the small outpost Picket Rock, about 2.5 km
-  apart. At Picket Rock, request docking and come close slowly.
+- Two places: Kestrel Station and the small outpost Picket Rock, 60 km apart.
+  Super cruise between them. At Picket Rock, request docking and come close slowly.
 - MARKET: six goods whose prices follow stock, four units a tap. Medicine
   spoils, crystals crack when hit, stims are illegal at Kestrel.
 - JOB BOARD: hauling, timed medicine runs and pirate hunts, three at most.
