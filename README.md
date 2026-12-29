@@ -2,8 +2,9 @@
 
 A retro space sandbox for Android, played in portrait. Made with Godot 4.8.
 
-Stage 1 (flying, fighting, docking and feel) is done. This version is a test of
-one gigantic, busy station hangar.
+Stage 1 (flying, fighting, docking and feel) is done. This version is a rough
+test of the core loop: trade or take a job, fly, deal with pirates, dock, get
+paid, upgrade.
 
 ## Controls
 
@@ -23,7 +24,7 @@ one gigantic, busy station hangar.
 ## Docking
 
 - A new game starts parked in the hangar of Kestrel Station, with the station
-  menu open over the console. The mechanic repairs and rearms for free.
+  menu open over the console.
 - LAUNCH releases the pad and lifts the ship. Then fly out through the entrance.
 - Near the station, tap REQUEST DOCK. Line up and fly into the entrance at
   35 m/s or less; once you are in, the station parks you on a free pad.
@@ -31,7 +32,23 @@ one gigantic, busy station hangar.
 - The station is built by `scripts/station_view.gd`, the other ships are run by
   `scripts/traffic.gd`, and the rules are in `scripts/docking.gd`.
 
-Green circle: where the ship is really going. Amber ring or arrow: the next ring.
+Green circle: where the ship is really going. Amber arrow: your course.
+
+## Trading, jobs and upgrades
+
+- Two places: Kestrel Station and the small outpost Picket Rock, about 2.5 km
+  apart. At Picket Rock, request docking and come close slowly.
+- MARKET: six goods whose prices follow stock, four units a tap. Medicine
+  spoils, crystals crack when hit, stims are illegal at Kestrel.
+- JOB BOARD: hauling, timed medicine runs and pirate hunts, three at most.
+- BAR: a price tip about the other place. YOUR SHIP: upgrades and START OVER.
+- Pirates may lie in wait between the two, more likely the richer the hold. Arm
+  and fight, or outrun them.
+- Repairs and missiles cost money. Losing the ship loses the cargo.
+- Progress is saved on the phone.
+
+The rules are in `scripts/economy.gd`. `tools/loop/run.gd` plays the loop and
+the ambushes 500 times each to balance them.
 
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
