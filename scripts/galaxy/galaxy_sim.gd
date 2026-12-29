@@ -1,0 +1,864 @@
+## The galaxy running itself, as numbers: no ships on screen and no player.
+## One step() is one game month. Everything follows from the seed.
+##
+## The player is left out on purpose: the design says the galaxy changes whether
+## they act or not.
+class_name GalaxySim
+extends RefCounted
+
+const C := Faction.Culture
+
+const BUBBLE := 60             ## settled systems at the start
+const MAX_POWERS := 12         ## breakaways stop founding new states past this
+const TRUCE_MONTHS := 72
+const THARN_WARNING := 28.0    ## clues can be found this close to the nest
+const THARN_WAKES := 13.0      ## and this close they wake
+
+## Ships on their way somewhere. The game can turn one of these into real ships
+## when the player is there to see it; until then it is this.
+class Fleet:
+	var faction: int
+	var target: int          ## star id
+	var from: int            ## star id it left from
+	var left: int            ## month
+	var arrives: int         ## month
+	var ships: float
+
+class War:
+	var a: int                 ## who started it
+	var b: int
+	var since: int
+	var taken_by_a := 0
+	var taken_by_b := 0
+	var cause: String
+	var prize: String          ## first system fought over
+
+	func other(id: int) -> int:
+		return b if id == a else a
+
+
+var seed_value: int
+var rng := RandomNumberGenerator.new()
+var map := GalaxyMap.new()
+var factions: Array[Faction] = []
+var fleets: Array[Fleet] = []
+var month := 0
+## Each entry: {month, weight, kind, text}. Weight says how much it matters.
+var events: Array[Dictionary] = []
+
+var nest := Vector2.ZERO
+var tharn_awake := false
+var tharn_ships := 0.0
+var tharn_woken := 0           ## times they have risen
+var tharn_won := false
+var tharn_queen_at := -1       ## month a surviving queen comes back, or -1
+var _tharn_alarm := {}         ## faction id -> month the news reaches it
+var _warned := {}              ## faction id -> it knows to stay away
+var changed_hands := 0
+
+
+func _init(new_seed: int) -> void:
+	seed_value = new_seed
+	rng.seed = hash("nobodys-galaxy %d" % new_seed)
+	map.generate(rng)
+	_settle_bubble()
+	nest = Vector2.from_angle(rng.randf() * TAU) * GalaxyMap.RADIUS * 0.92
+
+
+func year() -> int:
+	return month / 12
+
+
+func _settle_bubble() -> void:
+	var turn := rng.randf() * TAU
+	# Which faction gets which side of Sol changes from game to game.
+	var sides := [1, 2, 3, 4]
+	for i in range(sides.size() - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var keep: int = sides[i]
+		sides[i] = sides[j]
+		sides[j] = keep
+	var reach := map.stars[BUBBLE - 1].pos.length()
+	var homes: Array[Vector2] = [Vector2.ZERO]
+	for i in 4:
+		homes.append(Vector2.from_angle(turn + TAU * i / 4.0) * reach * 0.7)
+	for c in 5:
+		var f := Faction.new()
+		f.id = c
+		f.culture = c as Faction.Culture
+		f.name = Faction.NAMES[c]
+		var home: Vector2 = homes[0] if c == C.MANDATE else homes[sides[c - 1]]
+		var best := -1
+		for s in BUBBLE:
+			if best < 0 or map.stars[s].pos.distance_to(home) < map.stars[best].pos.distance_to(home):
+				best = s
+		f.capital = best
+		factions.append(f)
+	# Factions take turns claiming the nearest free system, so each starts with
+	# the same number in one piece.
+	for f in factions:
+		_claim(map.stars[f.capital], f.id, 6.0)
+		map.stars[f.capital].food = 2.5
+		map.stars[f.capital].ore = 2.0
+	for round in BUBBLE / 5 - 1:
+		for f in factions:
+			var home_pos := map.stars[f.capital].pos
+			var best: GalaxyMap.Star = null
+			for s in map.stars:
+				if s.id < BUBBLE and s.owner == -1 and (best == null \
+						or s.pos.distance_to(home_pos) < best.pos.distance_to(home_pos)):
+					best = s
+			_claim(best, f.id, 3.0)
+	for f in factions:
+		f.peak = map.owned_by(f.id).size()
+
+
+func _claim(s: GalaxyMap.Star, id: int, pop: float) -> void:
+	s.owner = id
+	s.pop = pop
+	s.loyalty = 1.0
+	s.explored = true
+
+
+func _log(weight: int, kind: String, text: String) -> void:
+	events.append({month = month, weight = weight, kind = kind, text = text})
+
+
+## -- one month --------------------------------------------------------------
+
+func step() -> void:
+	month += 1
+	var held := _holdings()
+	for f in factions:
+		if f.alive:
+			_economy(f, held[f.id])
+	held = _holdings()
+	for f in factions:
+		if f.alive and not held[f.id].is_empty():
+			_act(f, held[f.id])
+	_launch_attacks()
+	_arrivals()
+	_unrest()
+	_tharn_turn()
+	_bury()
+
+
+func run(years: int) -> void:
+	for i in years * 12:
+		step()
+
+
+func _holdings() -> Array:
+	var out: Array = []
+	for f in factions:
+		out.append([] as Array[GalaxyMap.Star])
+	for s in map.stars:
+		if s.owner >= 0 and s.owner < factions.size():
+			out[s.owner].append(s)
+	return out
+
+
+func _economy(f: Faction, own: Array) -> void:
+	if own.is_empty():
+		return
+	var grown := 0.0
+	var mined := 0.0
+	var people := 0.0
+	for s: GalaxyMap.Star in own:
+		var work := minf(1.0, 0.3 + s.pop / 6.0)
+		grown += (0.4 + s.food) * work * 3.0
+		mined += s.ore * work
+		people += s.pop
+	var eaten := people * 0.9
+	f.hunger = clampf(1.0 - grown / maxf(eaten, 1.0), 0.0, 1.0)
+	f.money += people * 0.12 * (1.05 if f.culture == C.COMBINE else 1.0)
+
+	# Room to grow shrinks as a system fills, and hunger kills.
+	var growth := f.trait_of("growth") * 0.006
+	for s: GalaxyMap.Star in own:
+		var room := 2.0 + s.food * 3.0 + (2.0 if s.id == f.capital else 0.0)
+		if f.hunger > 0.15:
+			s.pop = maxf(0.5, s.pop * (1.0 - f.hunger * 0.01))
+		elif s.pop < room:
+			s.pop += growth * (1.0 + s.pop) * (1.0 - s.pop / room)
+
+	# Fleets cost money to keep and ore to build. The limit comes from both, so
+	# size alone does not turn into an unbeatable navy: each extra ship is dearer.
+	var limit := 8.0 + 9.0 * pow(mined, 0.7) + 1.5 * pow(people, 0.6)
+	var upkeep := (f.ships + f.away) * 0.10 + f.hired * 0.45
+	f.money -= upkeep
+	var fleet := f.ships + f.away
+	if fleet < limit and f.money > 20.0:
+		var build := minf(limit - fleet, 0.25 + mined * 0.035)
+		f.ships += build
+		f.money -= build * 1.5
+	elif fleet > limit:
+		f.ships = maxf(0.0, f.ships - (fleet - limit) * 0.03)
+	if f.hired > 0.0 and f.money < 0.0:
+		_log(2, "desert", "%s runs out of money and its hired fleets go home." % _the(f))
+		f.hired = 0.0
+	if f.money < 0.0:
+		f.ships *= 0.985
+		f.money = 0.0
+	f.money = minf(f.money, 1500.0)
+	f.peak = maxi(f.peak, own.size())
+
+
+## The faction's name at the start of a sentence, and in the middle of one.
+func _the(f: Faction) -> String:
+	if f.name.begins_with("Free ") or f.name.begins_with("New "):
+		return f.name
+	if f.name.begins_with("the "):
+		return "The " + f.name.substr(4)
+	return "The " + f.name
+
+
+func _mid(f: Faction) -> String:
+	var bare := f.name.begins_with("the ") or f.name.begins_with("Free ") or f.name.begins_with("New ")
+	return f.name if bare else "the " + f.name
+
+
+## -- what a faction decides ---------------------------------------------------
+
+func _act(f: Faction, own: Array) -> void:
+	_listen(f)
+	var frontier: Array[GalaxyMap.Star] = []   ## free systems next door
+	var rivals: Array[GalaxyMap.Star] = []     ## other people's systems next door
+	var seen := {}
+	for s: GalaxyMap.Star in own:
+		for l in s.links:
+			var t := map.stars[l]
+			if seen.has(l) or t.owner == f.id:
+				continue
+			seen[l] = true
+			if t.owner == -1 and not t.consumed:
+				frontier.append(t)
+			elif t.owner >= 0:
+				rivals.append(t)
+
+	if rng.randf() < f.trait_of("explore"):
+		_expedition(f, own)
+	_colonise(f, own, frontier)
+	match f.culture:
+		C.COMBINE:
+			_buy(f, rivals)
+			_hire(f)
+		C.CLANS:
+			_move_on(f, own, frontier)
+		C.CHOIR:
+			_absorb(f, rivals)
+		C.ACCORD:
+			_bloom(f, own, frontier)
+	_maybe_war(f, own, rivals)
+	_maybe_peace(f)
+
+
+## News is late and rough, so a faction can be wrong about who is weak.
+func _listen(f: Faction) -> void:
+	for o in factions:
+		if o.id != f.id and o.alive and (not f.believed.has(o.id) or rng.randf() < 0.08):
+			f.believed[o.id] = o.strength() * rng.randf_range(0.7, 1.3)
+
+
+func _worth(f: Faction, s: GalaxyMap.Star) -> float:
+	var v := 0.5 + s.food * (1.0 + 4.0 * f.hunger) + s.ore
+	return v - map.stars[f.capital].pos.distance_to(s.pos) * 0.03
+
+
+func _best(f: Faction, list: Array[GalaxyMap.Star]) -> GalaxyMap.Star:
+	var best: GalaxyMap.Star = null
+	var score := -1e9
+	for s in list:
+		var v := _worth(f, s) + rng.randf()
+		if v > score:
+			score = v
+			best = s
+	return best
+
+
+func _colonise(f: Faction, own: Array, frontier: Array[GalaxyMap.Star]) -> void:
+	if frontier.is_empty() or f.money < 60.0:
+		return
+	var eager := 0.035 + f.hunger * 0.12
+	if rng.randf() >= eager:
+		return
+	var s := _best(f, frontier)
+	if _warned.has(f.id) and s.pos.distance_to(nest) < THARN_WARNING:
+		return
+	f.money -= 50.0
+	_claim(s, f.id, 1.0)
+	changed_hands += 1
+	_near_nest(f, s)
+
+
+## The Combine's way: pay the owner. A poor or unhappy system sells.
+func _buy(f: Faction, rivals: Array[GalaxyMap.Star]) -> void:
+	if f.money < 100.0 or rivals.is_empty() or rng.randf() > 0.08:
+		return
+	var offers: Array[GalaxyMap.Star] = []
+	for s in rivals:
+		var seller := factions[s.owner]
+		var price := _price(s)
+		var keen := seller.money < price * 1.5 or s.loyalty < 0.75
+		if keen and f.money >= price and not f.wars.has(seller.id) and s.id != seller.capital:
+			offers.append(s)
+	if offers.is_empty():
+		return
+	var s := _best(f, offers)
+	var seller := factions[s.owner]
+	var price := _price(s)
+	f.money -= price
+	seller.money += price
+	s.owner = f.id
+	s.loyalty = 0.7
+	changed_hands += 1
+	_log(1, "buy", "%s buys %s from %s." % [_the(f), s.name, _mid(seller)])
+
+
+func _price(s: GalaxyMap.Star) -> float:
+	return (30.0 + s.pop * 15.0) * (0.4 + s.loyalty)
+
+
+func _hire(f: Faction) -> void:
+	if not f.wars.is_empty() and f.money > 250.0 and f.hired < f.ships:
+		f.money -= 120.0
+		f.hired += 8.0
+	elif f.wars.is_empty() and f.hired > 0.0:
+		f.hired = maxf(0.0, f.hired - 2.0)
+
+
+## The Clans would rather leave a poor system than settle it.
+func _move_on(f: Faction, own: Array, frontier: Array[GalaxyMap.Star]) -> void:
+	if frontier.is_empty() or own.size() < 3 or rng.randf() > 0.015 + f.hunger * 0.06:
+		return
+	var to := _best(f, frontier)
+	var from: GalaxyMap.Star = null
+	for s: GalaxyMap.Star in own:
+		if s.id != f.capital and (from == null or s.food + s.ore < from.food + from.ore):
+			from = s
+	if from == null or to.food + to.ore < from.food + from.ore + 1.0:
+		return
+	if _warned.has(f.id) and to.pos.distance_to(nest) < THARN_WARNING:
+		return
+	var people := from.pop
+	from.owner = -1
+	from.pop = 0.0
+	_claim(to, f.id, people)
+	_near_nest(f, to)
+
+
+## The Choir takes unhappy neighbours quietly. Sometimes it is caught.
+func _absorb(f: Faction, rivals: Array[GalaxyMap.Star]) -> void:
+	if rivals.is_empty() or rng.randf() > 0.014 + f.hunger * 0.05:
+		return
+	var s := _best(f, rivals)
+	var victim := factions[s.owner]
+	if s.id == victim.capital or s.loyalty > 0.8 or f.wars.has(victim.id):
+		return
+	s.owner = f.id
+	s.loyalty = 0.75
+	changed_hands += 1
+	_log(1, "absorb", "%s goes quiet. It now answers to %s." % [s.name, _mid(f)])
+	if rng.randf() < 0.3 and not victim.truce.has(f.id):
+		_declare(victim, f, s, "after finding the Choir inside %s" % s.name)
+
+
+## The Accord makes dead worlds bloom, which everyone then wants.
+func _bloom(f: Faction, own: Array, frontier: Array[GalaxyMap.Star]) -> void:
+	if rng.randf() > 0.03 or f.money < 40.0:
+		return
+	var poorest: GalaxyMap.Star = null
+	for s: GalaxyMap.Star in own + frontier:
+		if s.food < 1.5 and (poorest == null or s.food < poorest.food):
+			poorest = s
+	if poorest == null:
+		return
+	f.money -= 30.0
+	if poorest.food < 0.4:
+		_log(1, "bloom", "A dead world at %s blooms under %s." % [poorest.name, _mid(f)])
+	poorest.food = minf(3.0, poorest.food + 1.2)
+
+
+func _maybe_war(f: Faction, own: Array, rivals: Array[GalaxyMap.Star]) -> void:
+	if rivals.is_empty() or f.wars.size() >= (2 if f.culture == C.MANDATE else 1) or tharn_awake:
+		return
+	var keen := f.trait_of("war") * (1.0 + 3.0 * f.hunger)
+	# Hunger is met each culture's own way: the Combine buys, the Clans move,
+	# the Accord grows more. Only the desperate among them fight for food.
+	if rng.randf() > keen:
+		return
+	var s := _best(f, rivals)
+	var target := factions[s.owner]
+	if f.wars.has(target.id) or f.truce.get(target.id, 0) > month or not target.alive:
+		return
+	# Nobody attacks someone they think is stronger, and a strong neighbour
+	# already at war elsewhere looks tempting.
+	var theirs: float = f.believed.get(target.id, target.strength())
+	if not target.wars.is_empty():
+		theirs *= 0.7
+	if f.strength() < theirs * 1.05:
+		return
+	var cause := "for the farms of %s" % s.name if f.hunger > 0.15 else "over %s" % s.name
+	_declare(f, target, s, cause)
+
+
+func _declare(a: Faction, b: Faction, over: GalaxyMap.Star, cause: String) -> void:
+	if a.wars.has(b.id) or not a.alive or not b.alive:
+		return
+	# Nobody opens a new war once the news of the Tharn has reached them.
+	if tharn_awake and month >= _tharn_alarm.get(a.id, month + 1):
+		return
+	var w := War.new()
+	w.a = a.id
+	w.b = b.id
+	w.since = month
+	w.cause = cause
+	w.prize = over.name
+	a.wars[b.id] = w
+	b.wars[a.id] = w
+	_log(2, "war", "%s go%s to war with %s %s." % [_the(a), "" if _s(a) == "" else "es", _mid(b), cause])
+
+
+func _maybe_peace(f: Faction) -> void:
+	for other_id: int in f.wars.keys():
+		var w: War = f.wars[other_id]
+		var age := month - w.since
+		var tired := f.ships < 8.0 or age > 60
+		if age > 6 and (tired and rng.randf() < 0.15 or rng.randf() < 0.01):
+			_end_war(w)
+
+
+func _end_war(w: War, quiet := false) -> void:
+	var a := factions[w.a]
+	var b := factions[w.b]
+	a.wars.erase(b.id)
+	b.wars.erase(a.id)
+	a.truce[b.id] = month + TRUCE_MONTHS
+	b.truce[a.id] = month + TRUCE_MONTHS
+	if quiet:
+		return
+	var years := maxi(1, roundi((month - w.since) / 12.0))
+	var net := w.taken_by_a - w.taken_by_b
+	var total := w.taken_by_a + w.taken_by_b
+	var result := "Neither side gains anything."
+	if net > 0:
+		result = "%s come%s out %d system%s ahead." % [_the(a), _s(a), net, "" if net == 1 else "s"]
+	elif net < 0:
+		result = "%s come%s out %d system%s ahead." % [_the(b), _s(b), -net, "" if net == -1 else "s"]
+	var weight := 1 + mini(3, absi(net) / 2 + total / 8)
+	_log(weight, "peace", "Peace between %s and %s after %d year%s. %s" % [
+		_mid(a), _mid(b), years, "" if years == 1 else "s", result])
+
+
+func _s(f: Faction) -> String:
+	return "" if f.name.ends_with("Clans") else "s"
+
+
+## -- fighting -----------------------------------------------------------------
+
+func _launch_attacks() -> void:
+	var seen := {}
+	for f in factions:
+		for w: War in f.wars.values():
+			if not seen.has(w):
+				seen[w] = true
+				_launch(w)
+
+
+func _launch(w: War) -> void:
+	if not factions[w.a].wars.has(w.b) or rng.randf() > 0.45:
+		return
+	# Whoever is stronger presses harder.
+	var a := factions[w.a]
+	var b := factions[w.b]
+	var a_attacks := rng.randf() < a.strength() / maxf(1.0, a.strength() + b.strength())
+	var att := a if a_attacks else b
+	var def := b if a_attacks else a
+	if att.ships < 3.0:
+		return
+	var targets: Array[GalaxyMap.Star] = []
+	var bases := {}          ## target id -> the attacker's star next to it
+	for s in map.stars:
+		if s.owner != def.id:
+			continue
+		for l in s.links:
+			if map.stars[l].owner == att.id:
+				targets.append(s)
+				bases[s.id] = l
+				break
+	if targets.is_empty():
+		# The two no longer touch.
+		if month - w.since > 12:
+			_end_war(w)
+		return
+	var fleet := Fleet.new()
+	var target: GalaxyMap.Star = _best(att, targets)
+	fleet.faction = att.id
+	fleet.target = target.id
+	fleet.from = bases[target.id]
+	fleet.left = month
+	fleet.arrives = month + 1 + int(map.stars[fleet.from].pos.distance_to(target.pos) / 8.0)
+	fleet.ships = att.ships * 0.7 / att.wars.size()
+	att.ships -= fleet.ships
+	att.away += fleet.ships
+	fleets.append(fleet)
+
+
+func _arrivals() -> void:
+	var waiting: Array[Fleet] = []
+	for fleet in fleets:
+		if fleet.arrives > month:
+			waiting.append(fleet)
+		else:
+			_battle(fleet)
+	fleets = waiting
+
+
+func _battle(fleet: Fleet) -> void:
+	var att := factions[fleet.faction]
+	var s := map.stars[fleet.target]
+	att.away = maxf(0.0, att.away - fleet.ships)
+	# The war may be over, or the system may have changed hands on the way.
+	if not att.alive or s.owner < 0 or not att.wars.has(s.owner):
+		att.ships += fleet.ships
+		return
+	var def := factions[s.owner]
+	var w: War = att.wars[def.id]
+
+	# A fleet fighting far from home arrives weaker.
+	var far := 1.0 / (1.0 + map.stars[att.capital].pos.distance_to(s.pos) / 90.0)
+	var near := 1.0 / (1.0 + map.stars[def.capital].pos.distance_to(s.pos) / 180.0)
+	var agree_a := 1.0
+	var agree_d := 1.0
+	# The clans rarely agree: often only some of them turn up.
+	if att.culture == C.CLANS:
+		agree_a = rng.randf_range(0.55, 1.0)
+	if def.culture == C.CLANS:
+		agree_d = rng.randf_range(0.55, 1.0)
+	var hired := att.hired * 0.7 / att.wars.size()
+	var push := (fleet.ships + hired) * att.trait_of("attack") * far * agree_a
+	var guard := (def.ships + def.hired) * 0.7 / maxi(1, def.wars.size())
+	var hold := guard * def.trait_of("defence") * near * agree_d \
+			+ s.pop * 2.0 + (25.0 if s.id == def.capital else 0.0)
+	var odds := pow(push, 2) / maxf(1.0, pow(push, 2) + pow(hold, 2))
+	var won := rng.randf() < odds
+	var size := minf(push, hold)
+	att.ships += fleet.ships
+	_lose(att, size * (0.08 if won else 0.18))
+	_lose(def, size * (0.14 if won else 0.08))
+	if not won:
+		return
+	s.owner = att.id
+	s.pop = maxf(0.5, s.pop * 0.75)
+	s.loyalty = 0.35
+	changed_hands += 1
+	if att.id == w.a:
+		w.taken_by_a += 1
+	else:
+		w.taken_by_b += 1
+	if s.id == def.capital:
+		if def.id < 5:
+			_log(4, "capital", "%s take%s %s, the capital of %s." % [_the(att), _s(att), s.name, _mid(def)])
+		_new_capital(def)
+
+
+func _lose(f: Faction, amount: float) -> void:
+	var from_hired := minf(f.hired, amount * 0.6)
+	f.hired -= from_hired
+	f.ships = maxf(0.0, f.ships - (amount - from_hired))
+
+
+func _new_capital(f: Faction) -> void:
+	var best := -1
+	var pop := -1.0
+	for s in map.stars:
+		if s.owner == f.id and s.pop > pop:
+			pop = s.pop
+			best = s.id
+	if best >= 0:
+		f.capital = best
+
+
+## -- empires come apart -------------------------------------------------------
+
+func _unrest() -> void:
+	var held := _holdings()
+	# Breakaways born this month are not in the table yet.
+	for f: Faction in factions.slice(0, held.size()):
+		if not f.alive or held[f.id].is_empty():
+			continue
+		var over := maxf(0.0, held[f.id].size() / f.trait_of("reach") - 1.0)
+		var home := map.stars[f.capital].pos
+		var angry: Array[GalaxyMap.Star] = []
+		for s: GalaxyMap.Star in held[f.id]:
+			var far := maxf(0.0, s.pos.distance_to(home) - 25.0) / 100.0
+			var target := 1.0 - over * (0.5 + far * 2.0) - far * 0.6 - f.hunger * 0.7 \
+					- 0.06 * f.wars.size()
+			s.loyalty += (clampf(target, 0.0, 1.0) - s.loyalty) * 0.02
+			if s.loyalty < 0.4 and s.id != f.capital:
+				angry.append(s)
+		if angry.size() >= 3 and rng.randf() < 0.012 * angry.size() / 3.0:
+			_revolt(f, angry)
+
+
+func _revolt(f: Faction, angry: Array[GalaxyMap.Star]) -> void:
+	var lead := angry[rng.randi() % angry.size()]
+	var group: Array[GalaxyMap.Star] = [lead]
+	var i := 0
+	while i < group.size():
+		for l in group[i].links:
+			var t := map.stars[l]
+			if t.owner == f.id and t.loyalty < 0.55 and t.id != f.capital and not group.has(t):
+				group.append(t)
+		i += 1
+	if group.size() < 3:
+		return
+	var alive := 0
+	for o in factions:
+		if o.alive:
+			alive += 1
+	if alive >= MAX_POWERS:
+		return
+	var n := Faction.new()
+	n.id = factions.size()
+	n.culture = f.culture
+	n.parent = f.id
+	n.founded = month
+	n.capital = lead.id
+	n.name = _state_name(lead)
+	n.ships = f.ships * 0.8 * group.size() / maxi(1, map.owned_by(f.id).size()) + group.size() * 2.0
+	n.money = 80.0
+	f.ships *= 1.0 - 0.8 * group.size() / maxi(1, map.owned_by(f.id).size())
+	factions.append(n)
+	if tharn_awake and _tharn_alarm.has(f.id):
+		_tharn_alarm[n.id] = _tharn_alarm[f.id]
+	for s in group:
+		s.owner = n.id
+		s.loyalty = 1.0
+	n.peak = group.size()
+	changed_hands += group.size()
+	_log(4 if group.size() >= 8 else 3, "split", "%s breaks away from %s, taking %d systems. They call themselves %s." % [
+		lead.name, _mid(f), group.size(), _mid(n)])
+	_declare(f, n, lead, "to bring %s back" % lead.name)
+
+
+func _state_name(s: GalaxyMap.Star) -> String:
+	var forms := ["%s League", "Free %s", "%s Republic", "%s Compact", "Kingdom of %s", "%s Union"]
+	var n: String = forms[rng.randi() % forms.size()] % s.name
+	for o in factions:
+		if o.name == n:
+			return "New " + n
+	return n
+
+
+func _bury() -> void:
+	var count := PackedInt32Array()
+	count.resize(factions.size())
+	for s in map.stars:
+		if s.owner >= 0 and s.owner < factions.size():
+			count[s.owner] += 1
+	for f in factions:
+		if f.alive and count[f.id] == 0:
+			f.alive = false
+			for w: War in f.wars.values():
+				_end_war(w, true)
+			_log(5 if f.id < 5 else 2, "fall", "%s %s no more. At their height they held %d systems." % [
+				_the(f), "are" if f.name.ends_with("Clans") else "is", f.peak])
+		elif f.alive and f.capital >= 0 and map.stars[f.capital].owner != f.id:
+			_new_capital(f)
+
+
+## -- the dark beyond the bubble, and the Tharn --------------------------------
+
+## A ship sent far past the last settled system. It may find nothing, or a
+## warning, or the thing the warnings are about.
+func _expedition(f: Faction, own: Array) -> void:
+	if f.money < 80.0:
+		return
+	f.money -= 40.0
+	var from: GalaxyMap.Star = own[rng.randi() % own.size()]
+	var reach := 15.0 + month / 12.0 * 0.5     # ships range further as years pass
+	var to := from.pos + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(10.0, reach)
+	if to.length() > GalaxyMap.RADIUS:
+		return
+	var found: GalaxyMap.Star = null
+	for s in map.stars:
+		if found == null or s.pos.distance_squared_to(to) < found.pos.distance_squared_to(to):
+			found = s
+	if _warned.has(f.id) and found.pos.distance_to(nest) < THARN_WARNING:
+		return
+	found.explored = true
+	_near_nest(f, found)
+
+
+func _near_nest(f: Faction, s: GalaxyMap.Star) -> void:
+	if tharn_awake or tharn_queen_at >= 0 or tharn_won:
+		return
+	var d := s.pos.distance_to(nest)
+	if d < THARN_WAKES:
+		_wake(f, s)
+	elif d < THARN_WARNING and not _warned.has(f.id):
+		if rng.randf() < f.trait_of("heed"):
+			_warned[f.id] = true
+			_log(3, "warning", "A crew from %s finds old warnings near %s. They turn back and mark the region closed." % [_mid(f), s.name])
+		else:
+			_log(2, "ignored", "A crew from %s finds strange carvings near %s and thinks nothing of them." % [_mid(f), s.name])
+
+
+func _wake(f: Faction, s: GalaxyMap.Star) -> void:
+	tharn_awake = true
+	tharn_woken += 1
+	tharn_ships = 60.0
+	_log(5, "tharn", "A crew from %s disturbs something at %s. THE THARN ARE AWAKE." % [_mid(f), s.name])
+	_tharn_take(s)
+	_tharn_alarm.clear()
+	# News travels: those far away hear later.
+	for o in factions:
+		_tharn_alarm[o.id] = month + 3 + int(map.stars[o.capital].pos.distance_to(s.pos) / 6.0)
+
+
+const THARN := -2
+
+
+func _tharn_take(s: GalaxyMap.Star) -> void:
+	s.owner = THARN
+	s.pop = 0.0
+	s.consumed = true
+
+
+func _tharn_turn() -> void:
+	if tharn_won:
+		return
+	if not tharn_awake:
+		if tharn_queen_at >= 0 and month >= tharn_queen_at:
+			_queen_returns()
+		return
+	var lair: Array[GalaxyMap.Star] = []
+	var edge: Array[GalaxyMap.Star] = []
+	for s in map.stars:
+		if s.owner == THARN:
+			lair.append(s)
+	var seen := {}
+	for s in lair:
+		for l in s.links:
+			var t := map.stars[l]
+			if t.owner != THARN and not t.consumed and not seen.has(l):
+				seen[l] = true
+				edge.append(t)
+	tharn_ships += 2.7 + lair.size() * 0.23
+
+	# They eat outward, mostly toward where the people are.
+	for bite in 1 + lair.size() / 25:
+		if edge.is_empty() or rng.randf() > 0.46:
+			continue
+		edge.sort_custom(func(x: GalaxyMap.Star, y: GalaxyMap.Star) -> bool:
+			return x.pos.length_squared() < y.pos.length_squared())
+		var s: GalaxyMap.Star = edge.pop_at(rng.randi() % mini(6, edge.size()))
+		if s.owner == -1:
+			_tharn_take(s)
+		else:
+			var def := factions[s.owner]
+			var hold := def.strength() * def.trait_of("defence") * 0.5 + s.pop * 3.0
+			var push := tharn_ships * 0.6
+			if rng.randf() < pow(push, 2) / maxf(1.0, pow(push, 2) + pow(hold, 2)):
+				_lose(def, hold * 0.12)
+				_log(2 if s.id < GalaxyMap.REAL_STARS.size() else 1, "consumed", "The Tharn consume %s. %d million people are gone." % [s.name, maxi(1, roundi(s.pop * 40))])
+				_tharn_take(s)
+			else:
+				tharn_ships = maxf(5.0, tharn_ships - hold * 0.12)
+
+	# Everyone who has heard stops their own wars and sends what they dare.
+	for f in factions:
+		if not f.alive or month < _tharn_alarm.get(f.id, month + 6):
+			if not _tharn_alarm.has(f.id):
+				_tharn_alarm[f.id] = month + 6
+			continue
+		for w: War in f.wars.values():
+			_end_war(w, true)
+		if rng.randf() > 0.16:
+			continue
+		var front: Array[GalaxyMap.Star] = []
+		for s in map.stars:
+			if s.owner != THARN:
+				continue
+			for l in s.links:
+				var o := map.stars[l].owner
+				if o != THARN:
+					front.append(s)
+					break
+		if front.is_empty():
+			break
+		var t := front[rng.randi() % front.size()]
+		var far := 1.0 / (1.0 + map.stars[f.capital].pos.distance_to(t.pos) / 120.0)
+		var push := f.strength() * f.trait_of("attack") * far * 0.8
+		var hold := tharn_ships * 0.5
+		var won := rng.randf() < pow(push, 2) / maxf(1.0, pow(push, 2) + pow(hold, 2))
+		_lose(f, minf(push, hold) * (0.08 if won else 0.16))
+		tharn_ships = maxf(0.0, tharn_ships - minf(push, hold) * (0.20 if won else 0.06))
+		if won:
+			t.owner = -1     # retaken, but dead
+
+	_tharn_outcome()
+
+
+func _tharn_outcome() -> void:
+	var lair := 0
+	var living := 0
+	for s in map.stars:
+		if s.owner == THARN:
+			lair += 1
+		elif s.owner >= 0:
+			living += 1
+	if living == 0:
+		tharn_won = true
+		tharn_awake = false
+		_log(5, "tharn_won", "The last world falls. The Tharn hold the galaxy, and what is left of humanity hides.")
+	elif lair == 0:
+		tharn_awake = false
+		# One queen is enough. The bigger the war, the likelier one slipped away.
+		if rng.randf() < 0.5 / tharn_woken:
+			tharn_queen_at = month + rng.randi_range(96, 240)
+			_log(4, "tharn_beaten", "The last Tharn hive burns. The alliance declares victory.")
+		else:
+			_log(5, "tharn_ended", "The last Tharn queen is found and killed. It is over.")
+
+
+func _queen_returns() -> void:
+	var dead: Array[GalaxyMap.Star] = []
+	for s in map.stars:
+		if s.consumed and s.owner == -1:
+			dead.append(s)
+	tharn_queen_at = -1
+	if dead.is_empty():
+		return
+	var s := dead[rng.randi() % dead.size()]
+	tharn_awake = true
+	tharn_woken += 1
+	tharn_ships = 50.0 + 20.0 * tharn_woken
+	_log(5, "tharn", "A queen survived. THE THARN RISE AGAIN at %s." % s.name)
+	_tharn_take(s)
+	_tharn_alarm.clear()
+	for o in factions:
+		_tharn_alarm[o.id] = month + 3 + int(map.stars[o.capital].pos.distance_to(s.pos) / 6.0)
+
+
+## -- reading the galaxy -------------------------------------------------------
+
+## Systems held by each living faction, biggest first: [[faction, count], ...].
+func standings() -> Array:
+	var held := _holdings()
+	var out: Array = []
+	for f in factions:
+		if f.alive:
+			out.append([f, held[f.id].size()])
+	out.sort_custom(func(a: Array, b: Array) -> bool: return a[1] > b[1])
+	return out
+
+
+## Share of all settled systems held by the biggest power.
+func top_share() -> float:
+	var table := standings()
+	var total := 0
+	for row in table:
+		total += row[1]
+	return 0.0 if total == 0 else float(table[0][1]) / total
