@@ -1,6 +1,6 @@
 import bpy, sys, math, random, json
 from mathutils import Matrix, Vector
-DROP=106
+DROP=0
 OUT=sys.argv[1]; SS=int(sys.argv[2]); SAMPLES=int(sys.argv[3])  # e.g. render.py /tmp/render.png 2 48
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc=bpy.context.scene
@@ -258,8 +258,7 @@ wd=bpy.data.worlds.new('w'); sc.world=wd; wd.use_nodes=True; wd.node_tree.nodes[
 
 cam=bpy.data.cameras.new('c'); cam.sensor_fit='VERTICAL'; cam.angle=math.radians(92); cam.clip_start=.01; co=bpy.data.objects.new('c',cam); sc.collection.objects.link(co); sc.camera=co
 co.rotation_euler=(math.radians(90-8),0,0)
-# Lens shift: the whole picture sits 106 rows lower than the eye would centre it,
-# so the console ends just under the keypads and the view above is taller.
+# Lens shift: DROP rows the whole picture sits lower than the eye would centre it.
 cam.shift_y=DROP/780
 sc.render.engine='CYCLES'; sc.cycles.samples=SAMPLES; sc.cycles.use_denoising=True; sc.cycles.max_bounces=5; sc.cycles.device='CPU'
 sc.render.film_transparent=True; sc.render.resolution_x=360*SS; sc.render.resolution_y=780*SS; sc.view_settings.view_transform='Standard'; sc.view_settings.exposure=.35
