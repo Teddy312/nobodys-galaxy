@@ -377,6 +377,8 @@ func _test_feel(main: Node, c: Controls) -> void:
 	var sound: Sound = main.sound
 	main.combat.leave()
 	main.combat.repair()
+	main.combat.lost = 0.0
+	main.flight.velocity = Vector3.ZERO
 	main.combat.wave = 0
 	c.damage.clear()
 	main.flight.position = Vector3.ZERO
