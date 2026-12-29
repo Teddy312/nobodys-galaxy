@@ -22,6 +22,9 @@ const FIRE_RADIUS := 35.0
 const MISSILE_AT := Vector2(256, 690)
 const MISSILE_RADIUS := 21.0
 
+## Asks the station to let you in; shown when one is near.
+const DOCK_HIT := Rect2(206, 354, 80, 22)
+
 const THROTTLE_LOW := Vector2(49, 655)
 const THROTTLE_HIGH := Vector2(76, 567)
 const THROTTLE_HIT := Rect2(0, 548, 98, 132)

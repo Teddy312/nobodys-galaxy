@@ -97,8 +97,29 @@ func say(text: String, seconds := 3.0) -> void:
 
 ## Arming the first time draws the pirates in.
 func provoke() -> void:
-	if wave == 0 and countdown < 0.0:
+	if countdown < 0.0 and pirates.is_empty() and lost <= 0.0:
 		countdown = ARRIVE_AFTER
+
+
+## The ship has docked: pirates give up, and the same wave waits for the next time you arm.
+func leave() -> void:
+	if not pirates.is_empty():
+		wave -= 1
+	pirates.clear()
+	shots.clear()
+	missiles.clear()
+	events.clear()
+	target = null
+	countdown = -1.0
+	message = ""
+
+
+## The hangar crew put the ship back as new.
+func repair() -> void:
+	shield = 100.0
+	hull = 100.0
+	energy = 100.0
+	ammo = MISSILES
 
 
 func fighting() -> bool:

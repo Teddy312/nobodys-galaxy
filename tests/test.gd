@@ -70,6 +70,28 @@ func _run_all() -> void:
 	main.tuning.reset()
 	main.tuning.apply(main.flight)
 
+	# A new game starts in the hangar.
+	var h: Hangar = main.hangar
+	check(main.docked and h.visible and not c.visible, "a new game starts docked")
+	var before: Vector3 = main.flight.position
+	main._physics_process(1.0)
+	check(main.flight.position == before, "nothing flies while docked")
+	main.combat.hull = 40.0
+	main.combat.ammo = 1
+	h.press(h.to_canvas(Hangar.SHIP_HIT.get_center()))
+	check(h.speaker == "YOUR SHIP" and h.lines[0].begins_with("HULL 40"), "tapping the ship shows its state")
+	h.press(h.to_canvas(Hangar.CHIEF_HIT.get_center()))
+	check(h.speaker == Hangar.CHIEF, "tapping the dock chief talks")
+	h.press(h.to_canvas(Hangar.MECHANIC_HIT.get_center()))
+	check(main.combat.hull == 100.0 and main.combat.ammo == Combat.MISSILES, "the mechanic repairs and rearms")
+	await process_frame
+	h.press(h.to_canvas(Hangar.LAUNCH_HIT.get_center()))
+	check(not main.docked and c.visible and not h.visible, "LAUNCH leaves the hangar")
+	for i in 60:
+		main._physics_process(1.0 / 60.0)
+	check(main.flight.position.z < Docking.mouth().z - 40.0, "launching flies clear of the station")
+	await _test_docking(main, c)
+
 	var art := func(p: Vector2) -> Vector2: return c.to_canvas(p)
 	var drift: Vector2 = art.call(Cockpit.DRIFT_HIT.get_center())
 	var arm: Vector2 = art.call(Cockpit.ARM_HIT.get_center())
@@ -207,6 +229,7 @@ func _run_all() -> void:
 	check(hurt_them, "holding FIRE in the scene damages pirates")
 
 	_test_combat()
+	_test_station_shape()
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	print("%d failed" % _failed)
 	quit(1 if _failed else 0)
@@ -300,3 +323,50 @@ func _test_combat() -> void:
 	check(k.lost > 0.0 and k.pirates.is_empty(), "losing the ship ends the fight")
 	fight(k, f, Combat.RESPAWN_AFTER + Combat.NEXT_WAVE_AFTER + 0.2)
 	check(k.hull == 100.0 and k.wave == 1 and k.pirates.size() == 2, "you get a new ship and the same wave again")
+
+
+## Flies at the bay for up to the given time; returns true if the ship ends up docked.
+func approach(main: Node, from: Vector3, throttle: float, seconds: float) -> bool:
+	main.flight.position = from
+	main.flight.basis = Basis(Vector3.UP, PI)
+	main.flight.velocity = Vector3(0, 0, throttle * main.flight.top_speed)
+	main.flight.throttle = throttle
+	for i in int(seconds * 60):
+		main._physics_process(1.0 / 60.0)
+		if main.docked:
+			return true
+	return false
+
+
+func _test_docking(main: Node, c: Controls) -> void:
+	var front: Vector3 = Docking.mouth() + Vector3(0, 0, -60)
+	check(not approach(main, front, 0.3, 4.0), "the bay stays shut without clearance")
+	check(main.flight.position.z < Docking.mouth().z, "and the ship bounces off it")
+	main.flight.position = front
+	c.press(5, c.to_canvas(Cockpit.DOCK_HIT.get_center()))
+	c.release(5)
+	check(main.docking.cleared, "REQUEST DOCK gives clearance")
+	check(not approach(main, front, 1.0, 1.0), "coming in too fast does not dock")
+	main.combat.spawn_wave(main.flight)
+	var wave: int = main.combat.wave
+	c.set_armed(true)
+	check(approach(main, front, 0.3, 6.0), "a slow approach into the bay docks")
+	check(not c.armed and main.combat.pirates.is_empty() and main.combat.wave == wave - 1, "docking ends the fight and disarms")
+	main.launch()
+	c.set_armed(true)
+	check(main.combat.countdown > 0.0, "arming after launch brings pirates again")
+	c.set_armed(false)
+	main.combat.leave()
+	main.combat.wave = 0
+	await process_frame
+
+
+func _test_station_shape() -> void:
+	var d := Docking.new()
+	var f := Flight.new()
+	f.position = Docking.POSITION + Vector3(Docking.RADIUS, 0, 0)
+	check(d.step(0.0, f) == "bumped" and f.position.distance_to(Docking.POSITION) >= Docking.RADIUS + 2.9, "the hull of the station is solid")
+	f.position = Docking.POSITION + Vector3(Docking.RING_RADIUS, 0, Docking.RING_AT)
+	check(d.step(0.0, f) == "bumped", "so is the ring")
+	f.position = Docking.mouth() + Vector3(0, 0, -Docking.HAIL_RANGE - 10.0)
+	check(not d.hail(f), "too far away to ask for docking")

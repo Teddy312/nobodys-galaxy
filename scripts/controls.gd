@@ -12,6 +12,8 @@ var flight: Flight
 var tuning: Tuning
 var space: Space
 var combat: Combat
+var docking: Docking
+var active := true          ## false while docked, when the hangar has the screen
 var flash := 0.0            ## red flash after a bump
 var tuning_open := false
 var armed := false          ## only the ARM button changes this
@@ -95,7 +97,7 @@ func reset_rect() -> Rect2:
 
 
 func _input(event: InputEvent) -> void:
-	if flight == null:
+	if flight == null or not active:
 		return
 	if event is InputEventScreenTouch:
 		# Our _input gets window coordinates; bring them into canvas units.
@@ -125,6 +127,11 @@ func press(finger: int, at: Vector2) -> void:
 		return
 	if Cockpit.ARM_HIT.has_point(art):
 		set_armed(not armed)
+		return
+	if docking.can_hail(flight) and Cockpit.DOCK_HIT.has_point(art):
+		docking.hail(flight)
+		combat.say("CLEARED TO DOCK")
+		Input.vibrate_handheld(30)
 		return
 	if armed and _fire_finger < 0 and art.distance_to(Cockpit.FIRE_AT) < Cockpit.FIRE_RADIUS + 6:
 		_fire_finger = finger
@@ -310,12 +317,14 @@ func _draw_monitors() -> void:
 		elif screen == Cockpit.LEFT:
 			if armed:
 				Screens.target(self, glass, flight, combat)
+			elif docking.cleared:
+				Screens.docking(self, glass, flight)
 			else:
 				Screens.nav(self, glass, flight, space)
 		elif armed:
 			Screens.power_panel(self, glass, power)
 		else:
-			Screens.page(self, glass, page, flight, space, armed, combat)
+			Screens.page(self, glass, page, flight, space, armed, combat, docking)
 
 
 ## A word on a button cap, outlined so it reads on any colour.
@@ -376,6 +385,12 @@ func _draw_hud() -> void:
 	if armed or combat.fighting() or combat.shield < 100.0 or combat.hull < 100.0:
 		_bar(Vector2(96, 424), "SHD", combat.shield / 100.0, Holo.CYAN)
 		_bar(Vector2(188, 424), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
+	if docking.can_hail(flight) and not tuning_open:
+		_button(Cockpit.DOCK_HIT, "REQUEST DOCK", Holo.CYAN)
+	elif docking.cleared:
+		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
+		var advice := "BAY HAS YOU" if docking.gliding >= 0.0 else ("FLY INTO THE BAY" if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED))
+		Pixel.centred(self, Vector2(180, 366), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
 	var readouts := [[96.0, "M/S", flight.velocity.length()], [222.0, "SET", flight.throttle * flight.top_speed]]
 	for r in readouts:
 		var box := Rect2(r[0], Cockpit.AIM.y - 7, 42, 13)
@@ -483,8 +498,13 @@ func _draw_window_marks() -> void:
 			draw_arc(going, 24, 0, TAU, 20, Holo.GREEN, 6)
 		else:
 			_pointer(ahead, Color(Holo.GREEN, 0.7))
-	# The ring course steps aside during a fight.
-	if not combat.fighting():
+	# Cleared to dock, the arrow leads to the front of the bay, then into it.
+	if docking.cleared and docking.gliding < 0.0:
+		var off := flight.position - Docking.mouth()
+		var straight := off.z < 0.0 and Vector2(off.x, off.y).length() < maxf(20.0, -off.z * 0.3)
+		_pointer(Docking.mouth() if straight else Docking.mouth() + Vector3(0, 0, -150), Holo.GREEN)
+	# The ring course steps aside during a fight and while docking.
+	elif not combat.fighting() and docking.gliding < 0.0:
 		_pointer(space.rings[space.next_ring].global_position, Holo.ORANGE)
 	_draw_pirates()
 	if flash > 0.0:

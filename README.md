@@ -2,7 +2,7 @@
 
 A retro space sandbox for Android, played in portrait. Made with Godot 4.8.
 
-This is stage 1, step 3: flying and fighting from inside one ship's cockpit.
+This is stage 1, step 4: flying, fighting and docking at one station.
 
 ## Controls
 
@@ -18,10 +18,20 @@ This is stage 1, step 3: flying and fighting from inside one ship's cockpit.
 - Middle monitor when armed: tap a column to move power to weapons, shields or engines.
 - TUNE: change how the ship handles while flying. Settings are saved.
 
+## Docking
+
+- A new game starts in the hangar of Kestrel Station. Tap the people and your
+  ship, then LAUNCH.
+- Near the station, tap REQUEST DOCK. Fly through the green frames into the bay,
+  door first, at 35 m/s or less. The left monitor shows how you are lined up.
+- Docking ends a fight; the pirates come back the next time you arm.
+- The mechanic repairs and rearms for free.
+
 Green circle: where the ship is really going. Amber ring or arrow: the next ring.
 
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
-`tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
+`tools/cockpit_art` rebuilds it. `tools/hangar_art`
+does the same for the hangar (`art/hangar.png`). `scripts/cockpit.gd` holds where things are on it.
 
 ## Working on it
 

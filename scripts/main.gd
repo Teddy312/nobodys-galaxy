@@ -9,6 +9,9 @@ var space := Space.new()
 var combat := Combat.new()
 var combat_view := CombatView.new()
 var controls := Controls.new()
+var docking := Docking.new()
+var hangar := Hangar.new()
+var docked := false
 
 var _view := SubViewport.new()
 var _screen := TextureRect.new()
@@ -38,15 +41,49 @@ func _ready() -> void:
 	controls.tuning = tuning
 	controls.space = space
 	controls.combat = combat
+	controls.docking = docking
 	layer.add_child(controls)
+	hangar.combat = combat
+	hangar.launch_pressed.connect(launch)
+	layer.add_child(hangar)
 
 	get_viewport().size_changed.connect(_layout)
 	_layout()
+	# A new game starts in the hangar.
+	dock()
+
+
+func dock() -> void:
+	controls.release_all()
+	controls.set_armed(false)
+	combat.leave()
+	controls.flash = 0.0
+	docked = true
+	controls.active = false
+	controls.visible = false
+	_screen.visible = false
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	hangar.open()
+
+
+func launch() -> void:
+	docked = false
+	docking.launch(flight)
+	controls.active = true
+	controls.visible = true
+	controls.tuning_open = false
+	_screen.visible = true
+	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	hangar.close()
+	space.turn_station(docking)
+	space.advance(flight, flight.position, 0.0)
+	combat.say("CLEAR OF %s" % Docking.NAME)
 
 
 func _layout() -> void:
 	var size := get_viewport().get_visible_rect().size
 	controls.size = size
+	hangar.size = size
 	var view := controls.view_rect()
 	_screen.position = view.position
 	_screen.size = view.size
@@ -57,21 +94,43 @@ func _layout() -> void:
 	var inset: float = safe.position.y * size.y / screen.y if OS.has_feature("mobile") and screen.y > 0 else 0.0
 	if not is_equal_approx(inset, controls.top_inset):
 		controls.top_inset = inset
+		hangar.top_inset = inset
 
 
 func _physics_process(delta: float) -> void:
+	if docked:
+		hangar.tick(delta)
+		return
 	controls.tick(delta)
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = 0.7 + 0.15 * controls.power[2]
 	var before := flight.position
-	flight.step(delta)
+	if docking.gliding < 0.0:
+		flight.step(delta)
+	var bump := docking.step(delta, flight)
+	space.turn_station(docking)
+	match bump:
+		"docked":
+			dock()
+			return
+		"bumped", "shut", "fast":
+			if controls.flash <= 0.0:
+				Input.vibrate_handheld(60)
+				if bump == "shut":
+					combat.say("REQUEST DOCK FIRST")
+				elif bump == "fast":
+					combat.say("TOO FAST TO DOCK")
+			controls.flash = maxf(controls.flash, 0.6)
+	# The view dims as the bay swallows the ship.
+	_screen.modulate = Color.WHITE.darkened(clampf(docking.gliding / Docking.GLIDE_TIME * 1.6 - 0.6, 0.0, 1.0))
+	controls.modulate = _screen.modulate
 	if space.advance(flight, before, delta):
 		if controls.flash <= 0.0:
 			Input.vibrate_handheld(60)
 		controls.flash = 1.0
 	# The fight waits while the tuning panel is open.
-	if not controls.tuning_open:
-		combat.step(delta, flight, controls.firing, controls.power, space.rocks)
+	if not controls.tuning_open and docking.gliding < 0.0:
+		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())
 		combat_view.advance(combat, delta)
 		_feel()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
