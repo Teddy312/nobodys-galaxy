@@ -11,6 +11,7 @@ var combat_view := CombatView.new()
 var controls := Controls.new()
 var docking := Docking.new()
 var hangar := Hangar.new()
+var sound := Sound.new()
 var docked := false
 
 var _view := SubViewport.new()
@@ -18,7 +19,11 @@ var _screen := TextureRect.new()
 
 
 func _ready() -> void:
+	add_child(sound)
 	tuning.apply(flight)
+	_volumes()
+	controls.sound = sound
+	hangar.sound = sound
 	_view.add_child(space)
 	space.add_child(combat_view)
 	add_child(_view)
@@ -53,11 +58,19 @@ func _ready() -> void:
 	dock()
 
 
+func _volumes() -> void:
+	sound.effects_volume = tuning.values["sound"] / 10.0
+	sound.music_volume = tuning.values["music"] / 10.0
+
+
 func dock() -> void:
 	controls.release_all()
 	controls.set_armed(false)
 	combat.leave()
 	controls.flash = 0.0
+	controls.damage.clear()
+	sound.engine(false, 0.0, 0.0, false)
+	sound.mood = "hangar"
 	docked = true
 	controls.active = false
 	controls.visible = false
@@ -68,6 +81,8 @@ func dock() -> void:
 
 func launch() -> void:
 	docked = false
+	sound.play("launch")
+	sound.mood = "flight"
 	docking.launch(flight)
 	controls.active = true
 	controls.visible = true
@@ -102,6 +117,7 @@ func _physics_process(delta: float) -> void:
 		hangar.tick(delta)
 		return
 	controls.tick(delta)
+	_volumes()
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = 0.7 + 0.15 * controls.power[2]
 	var before := flight.position
@@ -111,11 +127,15 @@ func _physics_process(delta: float) -> void:
 	space.turn_station(docking)
 	match bump:
 		"docked":
+			sound.play("dock")
 			dock()
 			return
 		"bumped", "shut", "fast":
 			if controls.flash <= 0.0:
 				Input.vibrate_handheld(60)
+				sound.play("bump")
+				if bump != "bumped":
+					sound.play("deny")
 				if bump == "shut":
 					combat.say("REQUEST DOCK FIRST")
 				elif bump == "fast":
@@ -124,32 +144,67 @@ func _physics_process(delta: float) -> void:
 	# The view dims as the bay swallows the ship.
 	_screen.modulate = Color.WHITE.darkened(clampf(docking.gliding / Docking.GLIDE_TIME * 1.6 - 0.6, 0.0, 1.0))
 	controls.modulate = _screen.modulate
+	var ring := space.next_ring
 	if space.advance(flight, before, delta):
 		if controls.flash <= 0.0:
 			Input.vibrate_handheld(60)
+			sound.play("bump")
+			controls.damage.shake(5.0)
 		controls.flash = 1.0
 	# The fight waits while the tuning panel is open.
 	if not controls.tuning_open and docking.gliding < 0.0:
 		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())
-		combat_view.advance(combat, delta)
+		combat_view.advance(combat, delta, flight.position)
 		_feel()
+	if space.next_ring != ring:
+		sound.play("ring")
+	sound.mood = "fight" if combat.fighting() else "flight"
+	sound.engine(not controls.tuning_open, flight.velocity.length() / flight.top_speed, flight.throttle, flight.drifting)
+	controls.damage.tick(delta, combat, sound)
+	space.camera.transform.basis *= controls.damage.camera_shake()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
 	controls.queue_redraw()
 
 
-## The phone and the screen react to what happened in the fight.
+## The phone, the speakers and the cockpit react to what happened in the fight.
 func _feel() -> void:
 	for event in combat.events:
+		# Things further off sound quieter.
+		var near := clampf(1.0 - event[1].distance_to(flight.position) / 700.0, 0.15, 1.0)
 		match event[0]:
+			"shot":
+				sound.play("gun", 1.0, randf_range(0.94, 1.06))
+				controls.damage.muzzle = 1.0
+			"pirate_shot":
+				sound.play("enemy_gun", near * near, randf_range(0.9, 1.1))
+			"missile":
+				sound.play("missile")
+				controls.damage.shake(2.0)
+			"spark":
+				sound.play("spark", near, randf_range(0.85, 1.15))
+			"blast":
+				sound.play("blast", near)
+			"boom":
+				sound.play("boom", maxf(near, 0.4))
+				controls.damage.shake(7.0 * near * near)
+				Input.vibrate_handheld(80)
+			"wave":
+				sound.play("warning")
 			"hit":
-				controls.flash = maxf(controls.flash, 0.5)
-				Input.vibrate_handheld(25)
+				var through: bool = event[2]
+				controls.damage.hit(event[1], through)
+				sound.play("hull_hit" if through else "shield_hit", 1.0, randf_range(0.92, 1.08))
+				if through:
+					controls.flash = maxf(controls.flash, 0.55)
+				Input.vibrate_handheld(45 if through else 25)
+			"shield_down":
+				sound.play("shield_down")
 			"lost":
+				sound.play("lost")
+				controls.damage.lose()
 				controls.flash = 1.5
 				Input.vibrate_handheld(400)
 				flight.velocity = Vector3.ZERO
-			"boom":
-				Input.vibrate_handheld(80)
 	combat.events.clear()
 
 

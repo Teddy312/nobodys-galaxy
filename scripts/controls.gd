@@ -13,6 +13,8 @@ var tuning: Tuning
 var space: Space
 var combat: Combat
 var docking: Docking
+var sound: Sound
+var damage := Damage.new()
 var active := true          ## false while docked, when the hangar has the screen
 var flash := 0.0            ## red flash after a bump
 var tuning_open := false
@@ -79,7 +81,7 @@ func tune_rect() -> Rect2:
 
 
 func row_rect(i: int) -> Rect2:
-	return Rect2(20, 458 + i * 40, 320, 34)
+	return Rect2(20, 456 + i * 32, 320, 27)
 
 
 func minus_rect(i: int) -> Rect2:
@@ -93,7 +95,7 @@ func plus_rect(i: int) -> Rect2:
 
 
 func reset_rect() -> Rect2:
-	return Rect2(24, 710, 70, 30)
+	return Rect2(24, 718, 70, 28)
 
 
 func _input(event: InputEvent) -> void:
@@ -119,6 +121,7 @@ func tick(delta: float) -> void:
 func press(finger: int, at: Vector2) -> void:
 	var art := to_art(at)
 	if tune_rect().grow(5).has_point(art):
+		sound.play("click")
 		tuning_open = not tuning_open
 		release_all()
 		return
@@ -131,6 +134,7 @@ func press(finger: int, at: Vector2) -> void:
 	if docking.can_hail(flight) and Cockpit.DOCK_HIT.has_point(art):
 		docking.hail(flight)
 		combat.say("CLEARED TO DOCK")
+		sound.play("cleared")
 		Input.vibrate_handheld(30)
 		return
 	if armed and _fire_finger < 0 and art.distance_to(Cockpit.FIRE_AT) < Cockpit.FIRE_RADIUS + 6:
@@ -151,6 +155,7 @@ func press(finger: int, at: Vector2) -> void:
 		_set_throttle(art.y)
 	elif armed and _on_monitor(Cockpit.LEFT, art):
 		combat.next_part()
+		sound.play("target")
 	elif _on_monitor(Cockpit.CENTRE, art):
 		if armed:
 			_press_power(Cockpit.in_screen(Cockpit.CENTRE, art).x)
@@ -181,6 +186,7 @@ func _press_power(x: float) -> void:
 	if from >= 0 and power[i] < 4:
 		power[from] -= 1
 		power[i] += 1
+		sound.play("click")
 
 
 func set_armed(value: bool) -> void:
@@ -193,6 +199,7 @@ func set_armed(value: bool) -> void:
 	armed = value
 	if armed:
 		combat.provoke()
+	sound.play("arm" if armed else "disarm")
 	Input.vibrate_handheld(30)
 
 
@@ -207,6 +214,7 @@ func _tap(at: Vector2) -> void:
 			best_distance = at.distance_to(seen)
 	if best != null:
 		combat.target = best
+		sound.play("target")
 
 
 func drag(finger: int, at: Vector2) -> void:
@@ -227,6 +235,7 @@ func drag(finger: int, at: Vector2) -> void:
 		page = posmod(page - int(signf(at.x - _swipe_from)), Screens.PAGES.size())
 		_swipe_from = at.x
 		_swipe_finger = -1
+		sound.play("click")
 
 
 func release(finger: int) -> void:
@@ -272,8 +281,10 @@ func _press_tuning(art: Vector2) -> void:
 		var key: String = Tuning.ITEMS[i][0]
 		if minus_rect(i).has_point(art):
 			tuning.nudge(key, -1)
+			sound.play("click")
 		elif plus_rect(i).has_point(art):
 			tuning.nudge(key, 1)
+			sound.play("click")
 	if reset_rect().has_point(art):
 		tuning.reset()
 	tuning.apply(flight)
@@ -282,7 +293,12 @@ func _press_tuning(art: Vector2) -> void:
 ## Draws in art pixels from here on.
 func _art_space(extra := Transform2D.IDENTITY) -> void:
 	var s := art_scale()
-	draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, art_origin()) * extra)
+	var jolt := Transform2D.IDENTITY
+	if damage.jolt != Vector2.ZERO:
+		# Grown a touch while it shakes, so no gap opens at the sides.
+		var middle := Cockpit.ART / 2.0
+		jolt = Transform2D(0.0, Vector2.ONE * 1.025, 0.0, middle * -0.025 + damage.jolt)
+	draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, art_origin()) * jolt * extra)
 
 
 func _draw() -> void:
@@ -295,9 +311,14 @@ func _draw() -> void:
 	_art_space()
 	draw_texture(_art, Vector2.ZERO)
 	_draw_monitors()
+	for screen in [Cockpit.LEFT, Cockpit.CENTRE, Cockpit.RIGHT]:
+		_art_space(Cockpit.on_screen(screen))
+		damage.draw_static(self, Vector2(screen.w, screen.h))
 	_art_space()
+	damage.draw_console(self)
 	_draw_controls()
 	_draw_hud()
+	damage.draw_alarm(self, combat, top_row())
 	_button(tune_rect(), "BACK" if tuning_open else "TUNE", Holo.BLUE)
 	if tuning_open:
 		_draw_tuning()
@@ -506,7 +527,14 @@ func _draw_window_marks() -> void:
 	# The ring course steps aside during a fight and while docking.
 	elif not combat.fighting() and docking.gliding < 0.0:
 		_pointer(space.rings[space.next_ring].global_position, Holo.ORANGE)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_art_space()
+	damage.draw_glass(self, combat, firing)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_draw_pirates()
+	damage.draw_hits(self, c, space.camera, art_scale())
+	if damage.blackout > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 0.95, 0.9, minf(damage.blackout, 1.0)))
 	if flash > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 0.2, 0.15, flash * 0.5))
 

@@ -22,6 +22,7 @@ const CHIEF_LINES := [
 ]
 
 var combat: Combat
+var sound: Sound
 var top_inset := 0.0
 var speaker := ""
 var lines: Array = []
@@ -82,14 +83,18 @@ func press(at: Vector2) -> void:
 	elif MECHANIC_HIT.has_point(art):
 		if combat.hull < 100.0 or combat.shield < 100.0 or combat.ammo < Combat.MISSILES:
 			combat.repair()
+			sound.play("repair")
 			_say(MECHANIC, ["HULL PATCHED, SHIELDS UP,", "MISSILES RACKED. NO CHARGE,", "THIS TIME."])
 			Input.vibrate_handheld(120)
 		else:
+			sound.play("click")
 			_say(MECHANIC, ["NOTHING TO FIX. SHE'S IN", "BETTER SHAPE THAN I AM."])
 	elif CHIEF_HIT.has_point(art):
+		sound.play("click")
 		_say(CHIEF, CHIEF_LINES[_chief_line % CHIEF_LINES.size()])
 		_chief_line += 1
 	elif SHIP_HIT.has_point(art):
+		sound.play("click")
 		_say("YOUR SHIP", ["HULL %d%%   SHIELD %d%%" % [ceili(combat.hull), ceili(combat.shield)],
 			"MISSILES %d/%d" % [combat.ammo, Combat.MISSILES]])
 	queue_redraw()

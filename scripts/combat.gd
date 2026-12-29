@@ -77,7 +77,9 @@ var wave := 0
 var countdown := -1.0         ## seconds until pirates arrive; below zero means none on the way
 var lost := 0.0               ## seconds left after losing the ship
 var message := ""
-var events: Array = []        ## [name, position] for the view and the phone to react to
+## [name, position, ...] for the view, the speakers and the phone to react to.
+## "hit" gives the direction the shot came from and whether it reached the hull.
+var events: Array = []
 
 var _shot_wait := 0.0
 var _missile_wait := 0.0
@@ -144,6 +146,7 @@ func spawn_wave(flight: Flight) -> void:
 	target = pirates[0]
 	part = 0
 	say("%d PIRATES!" % count)
+	events.append(["wave", flight.position])
 
 
 ## Where to shoot so a shot of this speed meets something that keeps moving.
@@ -203,6 +206,7 @@ func launch(flight: Flight) -> bool:
 	missiles.append(m)
 	ammo -= 1
 	_missile_wait = MISSILE_EVERY
+	events.append(["missile", m.position])
 	return true
 
 
@@ -297,6 +301,7 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 		s.velocity = (spot - s.position).normalized() * PIRATE_SHOT_SPEED
 		s.life = 2.0
 		shots.append(s)
+		events.append(["pirate_shot", s.position])
 		# Three quick shots, then a pause.
 		p.burst = (p.burst + 1) % 3
 		p.cooldown = 0.25 if p.burst != 0 else _rng.randf_range(1.0, 1.8)
@@ -319,11 +324,11 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 				if p.alive() and _crosses(from, s.position, p.position, PIRATE_RADIUS):
 					var damage: float = SHOT_DAMAGE * (0.5 + 0.25 * power[0])
 					hurt(p, damage, PARTS[part] if p == target else "HULL")
-					events.append(["spark", s.position])
+					events.append(["spark", s.position, p])
 					spent = true
 					break
 		elif _crosses(from - flight.velocity * delta, s.position, flight.position, 5.0):
-			hurt_player(PIRATE_SHOT_DAMAGE)
+			hurt_player(PIRATE_SHOT_DAMAGE, -s.velocity.normalized())
 			spent = true
 		if not spent:
 			for rock in rocks:
@@ -368,14 +373,17 @@ func hurt(p: Pirate, damage: float, where: String) -> void:
 	p.parts["HULL"] = maxf(p.parts["HULL"] - damage, 0.0)
 
 
-func hurt_player(damage: float) -> void:
+func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 	if lost > 0.0:
 		return
 	_since_hit = 0.0
 	var soaked := minf(shield, damage)
+	var had_shield := shield > 0.0
 	shield -= soaked
 	hull = maxf(hull - (damage - soaked), 0.0)
-	events.append(["hit", Vector3.ZERO])
+	events.append(["hit", from, damage > soaked])
+	if had_shield and shield <= 0.0:
+		events.append(["shield_down", from])
 	if hull <= 0.0:
 		lost = RESPAWN_AFTER
 		events.append(["lost", Vector3.ZERO])

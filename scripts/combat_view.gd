@@ -5,6 +5,11 @@ extends Node3D
 var _ships := {}                ## Combat.Pirate -> Node3D
 var _shots: Array[MeshInstance3D] = []
 var _bits: Array = []           ## explosion pieces: [mesh, velocity, life, full life]
+var _flashes: Array = []        ## halos and shock waves: [mesh, start size, end size, life, full life]
+var _halos: Array[MeshInstance3D] = []   ## one for each bolt
+var _smoke := 0.0
+var _ring := TorusMesh.new()
+var _shock := _flat(Color("#ffb060"))
 var _mine := _flat(Color("#8ff0ff"))
 var _theirs := _flat(Color("#ff7a30"))
 var _missile := _flat(Color("#ffffff"))
@@ -17,6 +22,12 @@ var _rng := RandomNumberGenerator.new()
 func _init() -> void:
 	_bolt.size = Vector3(0.7, 0.7, 9.0)
 	_cube.size = Vector3.ONE
+	_ring.inner_radius = 0.46
+	_ring.outer_radius = 0.5
+	_ring.rings = 24
+	_ring.ring_segments = 4
+	_shock.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shock.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 
 
 static func _flat(color: Color) -> StandardMaterial3D:
@@ -40,6 +51,20 @@ func _part(mesh: Mesh, material: Material, parent: Node3D, at := Vector3.ZERO) -
 	mi.position = at
 	parent.add_child(mi)
 	return mi
+
+
+## A halo that shrinks or grows away.
+func _flash(at: Vector3, color: Color, from: float, to: float, life: float) -> void:
+	var mi := Glow.add(self, color, from, at)
+	_flashes.append([mi, from, to, life, life])
+
+
+## A thin ring racing out from an explosion, tipped at random.
+func _wave(at: Vector3, size: float, life: float) -> void:
+	var mi := _part(_ring, _shock, self, at)
+	mi.rotation = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-3, 3), _rng.randf_range(-1, 1))
+	mi.scale = Vector3.ONE * 4.0
+	_flashes.append([mi, 4.0, size, life, life])
 
 
 ## A small, mean, low-poly raider, nose towards -Z, about 16 wide.
@@ -67,7 +92,9 @@ func _build_ship() -> Node3D:
 	glow.size = Vector3(2.4, 1.6, 1.0)
 	var flame := _flat(Color("#ffb340"))
 	for x in [-2.0, 2.0]:
-		_part(glow, flame, model, Vector3(x, 0, 7.4)).name = "Flame%d" % int(x)
+		var exhaust := _part(glow, flame, model, Vector3(x, 0, 7.4))
+		exhaust.name = "Flame%d" % int(x)
+		Glow.add(exhaust, Color(1.0, 0.55, 0.15, 0.9), 7.0, Vector3(0, 0, 1.0))
 	add_child(ship)
 	return ship
 
@@ -80,15 +107,23 @@ func _burst(at: Vector3, count: int, speed: float, size: float, life: float) -> 
 		_bits.append([mi, dir * speed * _rng.randf_range(0.3, 1.0), life, life])
 
 
-func advance(combat: Combat, delta: float) -> void:
+func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 	for event in combat.events:
 		match event[0]:
 			"spark":
 				_burst(event[1], 3, 14.0, 0.7, 0.25)
+				_flash(event[1], Color(1.0, 0.75, 0.35, 0.8), 9.0, 2.0, 0.14)
+				# A shield still up lights right round the ship.
+				if event.size() > 2 and event[2].shield > 0.0:
+					_flash(event[2].position, Color(0.3, 0.8, 1.0, 0.45), 30.0, 36.0, 0.16)
 			"blast":
 				_burst(event[1], 12, 30.0, 1.5, 0.5)
+				_flash(event[1], Color(1.0, 0.8, 0.5, 1.0), 40.0, 4.0, 0.35)
 			"boom":
 				_burst(event[1], 40, 45.0, 2.6, 1.3)
+				_flash(event[1], Color(1.0, 1.0, 0.9, 1.0), 50.0, 10.0, 0.25)
+				_flash(event[1], Color(1.0, 0.45, 0.1, 0.9), 70.0, 8.0, 0.9)
+				_wave(event[1], 130.0, 0.7)
 
 	for p in _ships.keys():
 		if not combat.pirates.has(p):
@@ -103,6 +138,16 @@ func advance(combat: Combat, delta: float) -> void:
 		for flame in ["Flame-2", "Flame2"]:
 			ship.get_child(0).get_node(flame).visible = p.parts["ENGINES"] > 0.0
 
+	# Badly hurt ships leave a trail of fire.
+	_smoke -= delta
+	if _smoke <= 0.0:
+		_smoke = 0.07
+		for p in combat.pirates:
+			if p.health("HULL") < 0.5:
+				_burst(p.position - p.forward * 8.0, 1, 6.0, 1.4, 0.8)
+				if _rng.randf() < 0.25:
+					_flash(p.position, Color(1.0, 0.4, 0.1, 0.8), 12.0, 2.0, 0.25)
+
 	var bolts := []
 	for s in combat.shots:
 		bolts.append([s.position, s.velocity, _mine if s.mine else _theirs, 1.0])
@@ -111,14 +156,22 @@ func advance(combat: Combat, delta: float) -> void:
 		_burst(m.position, 1, 2.0, 0.8, 0.4)
 	while _shots.size() < bolts.size():
 		_shots.append(_part(_bolt, _mine, self))
+		_halos.append(Glow.add(self, Color.WHITE, 1.0))
 	for i in _shots.size():
 		var mi := _shots[i]
 		mi.visible = i < bolts.size()
+		_halos[i].visible = mi.visible
 		if mi.visible:
 			var dir: Vector3 = bolts[i][1].normalized()
 			var up := Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT
 			mi.transform = Transform3D(Basis.looking_at(dir, up) * Basis.from_scale(Vector3.ONE * bolts[i][3]), bolts[i][0])
 			mi.material_override = bolts[i][2]
+			var tint: Color = bolts[i][2].albedo_color
+			# Ours start right by the canopy, so their halo grows as they leave.
+			var size: float = 8.0 * bolts[i][3] * clampf(camera_at.distance_to(bolts[i][0]) / 40.0, 0.15, 1.0)
+			_halos[i].material_override = Glow.material(Color(tint, 0.75))
+			_halos[i].position = bolts[i][0]
+			_halos[i].scale = Vector3.ONE * size
 
 	var alive := []
 	for bit in _bits:
@@ -130,3 +183,13 @@ func advance(combat: Combat, delta: float) -> void:
 		bit[0].scale *= exp(-delta / bit[3])
 		alive.append(bit)
 	_bits = alive
+
+	var glowing := []
+	for f in _flashes:
+		f[3] -= delta
+		if f[3] <= 0.0:
+			f[0].queue_free()
+			continue
+		f[0].scale = Vector3.ONE * lerpf(f[2], f[1], f[3] / f[4])
+		glowing.append(f)
+	_flashes = glowing
