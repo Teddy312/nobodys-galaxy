@@ -157,7 +157,7 @@ func press(finger: int, at: Vector2) -> void:
 		elif _swipe_finger < 0:
 			_swipe_finger = finger
 			_swipe_from = at.x
-	elif art.y < 556.0 and (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE):
+	elif art.y < 450.0 and (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE):
 		_taps[finger] = [at, 0.0]
 	elif _stick_finger < 0 and art.x < Cockpit.STEER_EDGE:
 		_taps[finger] = [at, 0.0]
@@ -264,7 +264,7 @@ func release_all() -> void:
 
 
 func _set_throttle(y: float) -> void:
-	flight.throttle = clampf((774.0 - y) / THROTTLE_TRAVEL, 0.0, 1.0)
+	flight.throttle = clampf((668.0 - y) / THROTTLE_TRAVEL, 0.0, 1.0)
 
 
 func _press_tuning(art: Vector2) -> void:
@@ -360,12 +360,12 @@ func _draw_controls() -> void:
 
 	if flight.drifting:
 		draw_colored_polygon(PackedVector2Array(Cockpit.DRIFT_CAP), Color(1, 1, 1, 0.45))
-	_cap_label(Vector2(313, 726), "DRIFT", 2, Holo.ORANGE)
+	_cap_label(Vector2(313, 620), "DRIFT", 2, Holo.ORANGE)
 	if drift_locked:
-		Pixel.centred(self, Vector2(313, 740), "LOCKED", 1, Holo.LIGHT)
+		Pixel.centred(self, Vector2(313, 634), "LOCKED", 1, Holo.LIGHT)
 	if armed:
 		draw_colored_polygon(PackedVector2Array(Cockpit.ARM_CAP), Color(1, 1, 1, 0.25))
-		_cap_label(Vector2(297, 680), "DISARM", 1, Holo.RED)
+		_cap_label(Vector2(297, 574), "DISARM", 1, Holo.RED)
 		_round_button(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS, "FIRE", firing)
 		_round_button(Cockpit.MISSILE_AT, Cockpit.MISSILE_RADIUS, "MSL", missile_held)
 		Pixel.centred(self, Cockpit.MISSILE_AT + Vector2(0, 11), str(combat.ammo), 1, Holo.CREAM)
@@ -373,7 +373,7 @@ func _draw_controls() -> void:
 		draw_arc(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS + 6, -PI / 2.0, -PI / 2.0 + TAU * combat.energy / 100.0,
 			40, Holo.CYAN, 3)
 	else:
-		_cap_label(Vector2(297, 680), "ARM", 2, Holo.RED)
+		_cap_label(Vector2(297, 574), "ARM", 2, Holo.RED)
 
 
 func _draw_hud() -> void:
@@ -383,14 +383,14 @@ func _draw_hud() -> void:
 	if combat.message != "":
 		Pixel.centred(self, Vector2(180, top_row() + 70), combat.message, 2 if combat.message.length() < 18 else 1, Holo.CREAM)
 	if armed or combat.fighting() or combat.shield < 100.0 or combat.hull < 100.0:
-		_bar(Vector2(96, 530), "SHD", combat.shield / 100.0, Holo.CYAN)
-		_bar(Vector2(96, 546), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
+		_bar(Vector2(96, 424), "SHD", combat.shield / 100.0, Holo.CYAN)
+		_bar(Vector2(188, 424), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
 	if docking.can_hail(flight) and not tuning_open:
 		_button(Cockpit.DOCK_HIT, "REQUEST DOCK", Holo.CYAN)
 	elif docking.cleared:
 		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
 		var advice := "BAY HAS YOU" if docking.gliding >= 0.0 else ("FLY INTO THE BAY" if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED))
-		Pixel.centred(self, Vector2(180, 472), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
+		Pixel.centred(self, Vector2(180, 366), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
 	var readouts := [[96.0, "M/S", flight.velocity.length()], [222.0, "SET", flight.throttle * flight.top_speed]]
 	for r in readouts:
 		var box := Rect2(r[0], Cockpit.AIM.y - 7, 42, 13)
@@ -404,7 +404,7 @@ func _draw_hud() -> void:
 		draw_arc(origin, reach, 0, TAU, 48, Color(Holo.BLUE, 0.7), 1)
 		Pixel.disc(self, origin + (to_art(_stick_at) - origin).limit_length(reach), 18, Color(Holo.CYAN, 0.55))
 	elif not (tuning_open or firing or missile_held):
-		Pixel.centred(self, Vector2(180, 498), "DRAG TO STEER", 1, Color(Holo.LIGHT, 0.75))
+		Pixel.centred(self, Vector2(180, 392), "DRAG TO STEER", 1, Color(Holo.LIGHT, 0.75))
 
 
 func _bar(at: Vector2, text: String, amount: float, color: Color) -> void:
@@ -455,7 +455,7 @@ func _project(world: Vector3) -> Variant:
 ## The part of the screen that looks out through the front window.
 func sight_rect() -> Rect2:
 	var top := to_canvas(Vector2(70, maxf(top_row() + 66, 66)))
-	return Rect2(top, to_canvas(Vector2(290, 546)) - top)
+	return Rect2(top, to_canvas(Vector2(290, 440)) - top)
 
 
 ## Arrow at the edge of the window pointing to something that is out of view.
