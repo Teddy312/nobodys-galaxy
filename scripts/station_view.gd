@@ -10,6 +10,7 @@ const FAR_LIGHTS := 220
 
 var field := MeshInstance3D.new()      ## the glow across the entrance
 var guides := Node3D.new()             ## frames to fly through on the way in
+var ring := Node3D.new()
 var ship_nodes: Array[Node3D] = []
 
 var _docking: Docking
@@ -82,55 +83,212 @@ func _holed(kit: MeshKit, z: float, low: Vector2, high: Vector2, hole: Vector2, 
 		kit.quad(Vector3(a.x, a.y, z), Vector3(b.x, a.y, z), Vector3(b.x, b.y, z), Vector3(a.x, b.y, z), color, normal)
 
 
+## A patchwork of hull plates, mostly grey with the odd green or rust one.
+func _patchwork(size: int = 128) -> ImageTexture:
+	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
+	var paints := [Color("#aab0bc"), Color("#aab0bc"), Color("#aab0bc"), Color("#9aa1b0"), Color("#9aa1b0"),
+		Color("#9aa1b0"), Color("#c2c4c8"), Color("#c2c4c8"), Color("#769082"), Color("#98594e"), Color("#5a6072")]
+	img.fill(paints[0])
+	for i in 260:
+		var w := _rng.randi_range(2, 8) * 4
+		var h := _rng.randi_range(2, 5) * 4
+		var at := Vector2i(_rng.randi_range(0, size / 4 - 1) * 4, _rng.randi_range(0, size / 4 - 1) * 4)
+		var paint: Color = paints[_rng.randi() % paints.size()]
+		for y in h:
+			for x in w:
+				var seam := x == 0 or y == 0
+				img.set_pixel((at.x + x) % size, (at.y + y) % size, paint.darkened(0.45) if seam else paint * _rng.randf_range(0.92, 1.05))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## A point on the round hull: how far round from the front, and round the axis.
+static func _on_hull(tilt: float, turn: float, lift := 0.0) -> Vector3:
+	var r := Docking.HULL_RADIUS + lift
+	return Docking.HULL_AT + Vector3(sin(tilt) * cos(turn), sin(tilt) * sin(turn), -cos(tilt)) * r
+
+
+## A belt of faces round the hull between two angles from the front.
+func _belt(kit: MeshKit, from: float, to: float, color: Color, lift := 0.0, sides := 32, first := 0, step := 1) -> void:
+	for i in range(first, sides, step):
+		var a := TAU * i / sides
+		var b := TAU * (i + 1) / sides
+		var p := [_on_hull(from, a, lift), _on_hull(from, b, lift), _on_hull(to, b, lift), _on_hull(to, a, lift)]
+		var normal: Vector3 = ((p[0] + p[2]) / 2.0 - Docking.HULL_AT).normalized()
+		kit.quad(p[0], p[1], p[2], p[3], color, normal)
+
+
+## A flat or tubular band about the axis, between two radii and depths.
+func _band(kit: MeshKit, r0: float, z0: float, r1: float, z1: float, color: Color, normal_out: float, sides := 32) -> void:
+	for i in sides:
+		var a := Vector3(cos(TAU * i / sides), sin(TAU * i / sides), 0)
+		var b := Vector3(cos(TAU * (i + 1) / sides), sin(TAU * (i + 1) / sides), 0)
+		var mid := (a + b).normalized()
+		var normal := (mid * normal_out + Vector3.FORWARD * (1.0 - absf(normal_out))).normalized()
+		kit.quad(a * r0 + Vector3(0, 0, z0), b * r0 + Vector3(0, 0, z0), b * r1 + Vector3(0, 0, z1), a * r1 + Vector3(0, 0, z1), color, normal)
+
+
 func _build_hull() -> void:
-	var skin := MeshKit.new(56.0)
+	var skin := MeshKit.new(170.0)
 	var trim := MeshKit.new(24.0)
 	var glow := MeshKit.new()
-	var grey := Color("#c3cbe0")
-	var blue := Color("#5f8fd0")
-	var low := Docking.BODY.position
-	var high := Docking.BODY.end
-	_holed(skin, 0.0, Vector2(low.x, low.y), Vector2(high.x, high.y), Docking.MOUTH, grey, Vector3.FORWARD)
-	for x in [low.x, high.x]:
-		skin.quad(Vector3(x, low.y, 0), Vector3(x, high.y, 0), Vector3(x, high.y, high.z), Vector3(x, low.y, high.z),
-			grey, Vector3(signf(x), 0, 0))
-	for y in [low.y, high.y]:
-		skin.quad(Vector3(low.x, y, 0), Vector3(high.x, y, 0), Vector3(high.x, y, high.z), Vector3(low.x, y, high.z),
-			grey, Vector3(0, signf(y), 0))
-	skin.quad(Vector3(low.x, low.y, high.z), Vector3(high.x, low.y, high.z), Vector3(high.x, high.y, high.z),
-		Vector3(low.x, high.y, high.z), grey, Vector3.BACK)
-	for box: AABB in Docking.TOWERS:
-		skin.box(box.get_center(), box.size, grey)
-		trim.box(box.get_center(), box.size * Vector3(1.04, 0.12, 0.7), blue)
-		if box.position.z < 0.0:
-			for i in int(box.size.x * box.size.y / 500.0):
-				var at := Vector3(_rng.randf_range(box.position.x + 5, box.end.x - 5), _rng.randf_range(box.position.y + 4, box.end.y - 4), box.position.z - 0.6)
-				glow.box(at, Vector3(_rng.randf_range(3, 9), 1.4, 0.4), [Color("#ffd58a"), Color("#9fe4ff")][i % 2])
-	# Ribs and ledges across the front, which give the eye something to measure by.
-	for x in [-330.0, -220.0, -110.0, 110.0, 220.0, 330.0]:
-		trim.box(Vector3(x, 0, -4), Vector3(10, 600, 8), blue)
-	for y in [-210.0, -120.0, 120.0, 210.0]:
-		trim.box(Vector3(0, y, -3), Vector3(840, 7, 6), blue.darkened(0.25))
-	for y in [-210.0, 210.0]:
-		for i in 40:
-			glow.box(Vector3(-400 + i * 20.5, y, -7), Vector3(2.5, 2.5, 1), Color("#ffd58a"))
-	# Aerials and tanks.
-	for i in 26:
-		var x := _rng.randf_range(-400, 400)
-		var z := _rng.randf_range(30, 970)
-		var tall := _rng.randf_range(20, 90)
-		if absf(x) < 180.0 and z > 150.0 and z < 700.0:
-			continue
-		trim.box(Vector3(x, high.y + tall / 2.0, z), Vector3(4, tall, 4), grey)
-		glow.box(Vector3(x, high.y + tall + 2.0, z), Vector3(5, 5, 5), Color("#ff6a5c"))
-	skin.add_to(self, MeshKit.material(_windows(Color("#626b88"), [Color("#ffe8ac"), Color("#aaeaff")], 0.4)))
-	trim.add_to(self, MeshKit.material(_plates(Color("#c8d0e0"))))
+	var grey := Color("#e4e8f0")
+	var steel := Color("#8a94ac")
+	var dark := Color("#40465a")
+	var amber := Color("#ff8a2c")
+	var red := Color("#ff4038")
+	var white := Color("#eef4ff")
+	var radius := Docking.HULL_RADIUS
+	var cut := asin(sqrt(radius * radius - pow(Docking.HULL_AT.z - Docking.HULL_CUT, 2.0)) / radius)
+	var front := Docking.HULL_CUT
+
+	# The round hull, in belts from the front to the back, with a dark waist.
+	var tilts := [cut, 0.72, 0.9, 1.08, 1.27, 1.45, 1.54, 1.72, 1.81, 2.0, 2.2, 2.45, 2.75, PI]
+	for i in tilts.size() - 1:
+		var waist := i == 6
+		_belt(skin, tilts[i], tilts[i + 1], dark if waist else grey, -10.0 if waist else 0.0)
+	# Big dark panels, as on a hull that has been patched for a century.
+	_belt(trim, 0.95, 1.24, dark, 1.5, 32, 1, 4)
+	_belt(trim, 1.86, 2.14, dark, 1.5, 32, 3, 4)
+	# Lit bands either side of the waist, and machinery in it.
+	for tilt in [1.45, 1.81]:
+		_belt(trim, tilt - 0.05, tilt + 0.01, steel, 5.0)
+		_belt(glow, tilt - 0.035, tilt - 0.005, amber, 7.0, 64, 0, 2)
+		_belt(glow, tilt - 0.035, tilt - 0.005, Color("#ffb350"), 7.0, 64, 1, 2)
+	for i in 110:
+		var turn := _rng.randf() * TAU
+		var tilt := _rng.randf_range(1.56, 1.70)
+		var out := (_on_hull(tilt, turn) - Docking.HULL_AT).normalized()
+		var basis := Basis(Quaternion(Vector3.UP, out))
+		trim.box(_on_hull(tilt, turn, -4.0), Vector3(_rng.randf_range(10, 30), _rng.randf_range(6, 16), _rng.randf_range(10, 30)), steel, basis)
+		if i % 3 == 0:
+			glow.box(_on_hull(tilt, turn, 8.0), Vector3(3, 3, 3), white if i % 2 else amber, basis)
+	# Rows of windows: what makes it read as a town.
+	for tilt in [0.66, 0.8, 1.0, 1.16, 1.36, 1.92, 2.08, 2.3]:
+		for i in 150:
+			if _rng.randf() < 0.45:
+				continue
+			var turn := TAU * i / 150.0
+			var out := (_on_hull(tilt, turn) - Docking.HULL_AT).normalized()
+			glow.box(_on_hull(tilt, turn, 1.5), Vector3(7, 2, 3.5), Color("#ffd58a") if i % 5 else Color("#9fe4ff"),
+				Basis(Quaternion(Vector3.UP, out)))
+
+	# The docking collar: stepped rings round the way in, as in a great iris.
+	var rim := Docking.COLLAR
+	_band(skin, rim, front + 6.0, rim, 0.0, grey, 1.0)
+	_band(trim, rim + 14.0, 30.0, rim + 14.0, 14.0, steel, 1.0)
+	_band(trim, rim, 14.0, rim + 14.0, 14.0, steel, 0.0)
+	var steps := [[rim, 176.0, 0.0, steel], [176.0, 150.0, -12.0, dark], [150.0, 126.0, -3.0, steel], [126.0, 104.0, -9.0, dark]]
+	for s in steps:
+		_band(trim, s[0], s[2], s[1], s[2], s[3], 0.0)
+		_band(trim, s[0], 0.0, s[0], s[2], s[3].darkened(0.2), 1.0)
+		_band(trim, s[1], s[2], s[1], 0.0, s[3].darkened(0.2), -1.0)
+	_entrance_face(skin, 104.0, grey)
+	for i in 36:
+		var a := TAU * (i + 0.5) / 36.0
+		var out := Vector3(cos(a), sin(a), 0)
+		var basis := Basis(Vector3.BACK, a)
+		glow.box(out * 163.0 + Vector3(0, 0, -13), Vector3(9, 4, 2), white, basis)
+		glow.box(out * 115.0 + Vector3(0, 0, -10), Vector3(5, 9, 2), red, basis)
+		# Struts across the steps.
+		trim.box(out * 193.0 + Vector3(0, 0, -5), Vector3(34, 5, 6), steel.darkened(0.15), basis)
+		if i % 3 == 0:
+			trim.box(out * (rim + 30.0) + Vector3(0, 0, 4), Vector3(34, 9, 9), steel, basis)
+			glow.box(out * (rim + 49.0) + Vector3(0, 0, 4), Vector3(5, 5, 5), red, basis)
+	for a in [0.6, 2.5, 3.8, 5.7]:
+		var at := Vector3(cos(a), sin(a), 0) * 190.0
+		trim.box(at + Vector3(0, 0, -45), Vector3(3, 3, 90), steel)
+		glow.box(at + Vector3(0, 0, -91), Vector3(5, 5, 5), red)
+		Glow.add(self, Color(1.0, 0.25, 0.2, 0.8), 24.0, at + Vector3(0, 0, -93))
+
+	# The shaft out of the back, its works, masts and dark solar vanes.
+	var back := Docking.HULL_AT.z + radius
+	trim.box(Vector3(0, 0, (back - 20.0 + Docking.SHAFT_END) / 2.0), Vector3(46, 46, Docking.SHAFT_END - back + 20.0), steel)
+	for i in 7:
+		var z := back + 20.0 + i * 78.0
+		_band(trim, 46.0, z, 46.0, z + 16.0, steel, 1.0, 12)
+		_band(glow, 47.0, z + 6.0, 47.0, z + 9.0, amber, 1.0, 12)
+	var pod := Docking.POD_AT
+	for i in 3:
+		_band(skin, 80.0 - i * 6.0, pod.z - 90.0 + i * 62.0, 80.0 - i * 6.0, pod.z - 40.0 + i * 62.0, grey, 1.0, 12)
+		_band(trim, 0.0, pod.z - 90.0 + i * 62.0, 80.0 - i * 6.0, pod.z - 90.0 + i * 62.0, dark, 0.0, 12)
+		_band(trim, 0.0, pod.z - 40.0 + i * 62.0, 80.0 - i * 6.0, pod.z - 40.0 + i * 62.0, dark, 0.0, 12)
+	for i in 4:
+		var a := PI / 4.0 + PI / 2.0 * i
+		var out := Vector3(cos(a), sin(a), 0)
+		var basis := Basis(Vector3.BACK, a)
+		trim.box(out * 250.0 + Vector3(0, 0, 1470), Vector3(380, 5, 5), steel, basis)
+		for k in 3:
+			trim.box(out * (190.0 + k * 100.0) + Vector3(0, 0, 1470), Vector3(84, 56, 2), Color("#27324c"), basis)
+		glow.box(out * 442.0 + Vector3(0, 0, 1470), Vector3(8, 8, 8), red, basis)
+
+	skin.add_to(self, MeshKit.material(_patchwork()))
+	trim.add_to(self, MeshKit.material(_plates(Color("#d8deea"))))
 	glow.add_to(self, MeshKit.material())
-	for at in [Vector3(0, 635, 450), Vector3(-520, 120, 260), Vector3(520, 120, 260)]:
-		Glow.add(self, Color(1.0, 0.3, 0.25, 0.8), 45.0, at)
-	var sign := _painted(Docking.NAME, Color("#60d6ff"), 2.4)
-	sign.position = Vector3(0, Docking.MOUTH.y + 34.0, -9)
+	_build_ring()
+	var sign := _painted(Docking.NAME, Color("#60d6ff"), 1.5)
+	sign.position = Vector3(0, 64.0, -5)
 	sign.rotation.y = PI
+
+
+## The face with the way in cut through it: from the rectangle out to the circle.
+func _entrance_face(kit: MeshKit, radius: float, color: Color) -> void:
+	var door := Docking.MOUTH
+	var turns := []
+	for i in 40:
+		turns.append(TAU * i / 40.0)
+	for corner in [door, Vector2(-door.x, door.y), -door, Vector2(door.x, -door.y)]:
+		turns.append(fposmod(corner.angle(), TAU))
+	turns.sort()
+	var edge := func(a: float) -> Vector3:
+		var d := Vector2.from_angle(a)
+		var reach := minf(door.x / maxf(absf(d.x), 0.0001), door.y / maxf(absf(d.y), 0.0001))
+		return Vector3(d.x * reach, d.y * reach, 0)
+	for i in turns.size():
+		var a: float = turns[i]
+		var b: float = turns[(i + 1) % turns.size()]
+		kit.quad(edge.call(a), edge.call(b), Vector3(cos(b), sin(b), 0) * radius, Vector3(cos(a), sin(a), 0) * radius,
+			color, Vector3.FORWARD)
+
+
+## The great ring and its spokes, built about its own middle so it can turn.
+func _build_ring() -> void:
+	var skin := MeshKit.new(170.0)
+	var trim := MeshKit.new(24.0)
+	var glow := MeshKit.new()
+	var steel := Color("#8a94ac")
+	var radius := Docking.RING_RADIUS
+	var tube := Docking.RING_TUBE
+	var sides := 48
+	for i in sides:
+		var a := TAU * (i + 0.5) / sides
+		var out := Vector3(cos(a), sin(a), 0)
+		var basis := Basis(Vector3.BACK, a)
+		var chord := TAU * radius / sides + 3.0
+		skin.box(out * radius, Vector3(tube * 1.5, chord, tube * 1.5), Color("#dfe3ec"), basis)
+		trim.box(out * radius, Vector3(tube * 1.7, chord * 0.14, tube * 1.7), steel, basis)
+		# A green belt under glass on the inside, and lights on the outside.
+		glow.box(out * (radius - tube * 0.77), Vector3(2, chord - 8.0, tube * 0.7), Color("#4f9a66") if i % 4 else Color("#9fe4ff"), basis)
+		glow.box(out * (radius + tube * 0.87), Vector3(4, 6, 10), Color("#ff8a2c") if i % 2 else Color("#eef4ff"), basis)
+		for side in [-1.0, 1.0]:
+			for k in [-1, 0, 1]:
+				var turned: float = a + k * 0.035
+				glow.box(Vector3(cos(turned), sin(turned), 0) * radius + Vector3(0, 0, side * (tube * 0.75 + 0.8)),
+					Vector3(14, 8, 1), Color("#ffd58a") if (i + k) % 3 else Color("#9fe4ff"), Basis(Vector3.BACK, turned))
+	for i in Docking.SPOKES:
+		var a := TAU * i / Docking.SPOKES
+		var out := Vector3(cos(a), sin(a), 0)
+		var basis := Basis(Vector3.BACK, a)
+		trim.box(out * radius / 2.0, Vector3(radius - tube, 20, 20), steel, basis)
+		for k in 8:
+			trim.box(out * (80.0 + k * 58.0), Vector3(12, 28, 28), steel.darkened(0.25), basis)
+			glow.box(out * (100.0 + k * 58.0) + Vector3(0, 0, -11), Vector3(5, 3, 2), Color("#ffd58a"), basis)
+	trim.box(Vector3.ZERO, Vector3(96, 96, 60), steel)
+	ring.position = Vector3(0, 0, Docking.RING_Z)
+	add_child(ring)
+	skin.add_to(ring, MeshKit.material(_patchwork()))
+	trim.add_to(ring, MeshKit.material(_plates(Color("#d8deea"))))
+	glow.add_to(ring, MeshKit.material())
 
 
 func _build_hangar() -> void:
@@ -433,7 +591,7 @@ func _build_life() -> void:
 			span = Docking.HALL_END - Docking.TUNNEL - 20.0
 		else:
 			var lane := i % 3
-			from = [Vector3(-640, 120, -90), Vector3(520, -340, -160), Vector3(-80, 340, -120)][lane]
+			from = [Vector3(-700, 120, -90), Vector3(600, -420, -160), Vector3(-80, 480, -120)][lane]
 			from += Vector3(_rng.randf_range(-30, 30), _rng.randf_range(-20, 20), _rng.randf_range(-30, 30))
 			span = 1400.0
 		_streams.append([from, span, _rng.randf() * span, _rng.randf_range(14, 45), indoors, i % 2 == 0])
@@ -464,6 +622,7 @@ func _painted(words: String, color: Color, scale: float) -> MeshInstance3D:
 
 func update(delta: float) -> void:
 	_time += delta
+	ring.rotation.z = _docking.spin
 	guides.visible = _docking.cleared and not _docking.inside
 	var open := _docking.cleared or _docking.leaving or _docking.inside
 	var tint := Color("#40e070") if open else Color("#4070ff")

@@ -283,19 +283,21 @@ func _build_station() -> void:
 	add_child(station)
 	station.setup(docking)
 	# Big round stand-ins: cheap for shots and pirates to test against.
-	for z in [260.0, 520.0, 780.0]:
-		for x in [-200.0, 200.0]:
-			var ball := Node3D.new()
-			add_child(ball)
-			ball.position = Docking.MOUTH_AT + Vector3(x, 0, z)
-			ball.scale = Vector3.ONE * 240.0
-			bulk.append(ball)
+	for part in [[Docking.HULL_AT, Docking.HULL_RADIUS], [Docking.POD_AT, Docking.POD]]:
+		var ball := Node3D.new()
+		add_child(ball)
+		ball.position = Docking.MOUTH_AT + part[0]
+		ball.scale = Vector3.ONE * part[1]
+		bulk.append(ball)
 
 
 ## Rocks that would sit in the station or its way in are taken out of the game.
 func _near_station(at: Vector3, size: float) -> bool:
 	var local := at - Docking.MOUTH_AT
-	if Docking.BODY.grow(130.0 + size).has_point(local):
+	if local.distance_to(Docking.HULL_AT) < Docking.HULL_RADIUS + 130.0 + size:
+		return true
+	# Nor among the shaft, the ring and the vanes behind.
+	if local.z > Docking.HALL_END and local.z < 1600.0 + size and Vector2(local.x, local.y).length() < Docking.RING_RADIUS + 90.0 + size:
 		return true
 	if at.distance_to(Docking.PICKET_AT) < 150.0 + size:
 		return true
