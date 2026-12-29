@@ -2,8 +2,8 @@
 
 A retro space sandbox for Android, played in portrait. Made with Godot 4.8.
 
-This is stage 1, step 5: flying, fighting and docking at one station, with sound,
-glow and damage effects.
+Stage 1 (flying, fighting, docking and feel) is done. This version is a test of
+one gigantic, busy station hangar.
 
 ## Controls
 
@@ -22,18 +22,19 @@ glow and damage effects.
 
 ## Docking
 
-- A new game starts in the hangar of Kestrel Station. Tap the people and your
-  ship, then LAUNCH.
-- Near the station, tap REQUEST DOCK. Fly through the green frames into the bay,
-  door first, at 35 m/s or less. The left monitor shows how you are lined up.
-- Docking ends a fight; the pirates come back the next time you arm.
-- The mechanic repairs and rearms for free.
+- A new game starts parked in the hangar of Kestrel Station, with the station
+  menu open over the console. The mechanic repairs and rearms for free.
+- LAUNCH releases the pad and lifts the ship. Then fly out through the entrance.
+- Near the station, tap REQUEST DOCK. Line up and fly into the entrance at
+  35 m/s or less; once you are in, the station parks you on a free pad.
+- Docking ends a fight; weapons are locked indoors.
+- The station is built by `scripts/station_view.gd`, the other ships are run by
+  `scripts/traffic.gd`, and the rules are in `scripts/docking.gd`.
 
 Green circle: where the ship is really going. Amber ring or arrow: the next ring.
 
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
-`tools/cockpit_art` rebuilds it. `tools/hangar_art`
-does the same for the hangar (`art/hangar.png`). `scripts/cockpit.gd` holds where things are on it.
+`tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
 
 ## Sound and effects
 

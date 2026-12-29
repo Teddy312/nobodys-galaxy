@@ -73,23 +73,33 @@ static func nav(on: CanvasItem, size: Vector2, flight: Flight, space: Space) -> 
 	label(on, size.y - 9, "DST", "%dM" % roundi(flight.position.distance_to(ring.position)), size, Holo.ORANGE, Holo.CREAM)
 
 
-## The way into the bay: the dot is where you are across the door; get it in the box.
+## The way in: the dot is where you are across the entrance; get it in the box.
 static func docking(on: CanvasItem, size: Vector2, flight: Flight) -> void:
 	clear(on, size)
 	var off := flight.position - Docking.mouth()
-	var lined := Docking.lined_up(flight)
+	if Docking.within_hangar(off):
+		label(on, 3, "DOCK", "", size, Holo.GREEN)
+		Pixel.centred(on, Vector2(size.x / 2.0, 34), "AUTO", 2, Holo.GREEN)
+		Pixel.centred(on, Vector2(size.x / 2.0, 54), "PILOT", 2, Holo.GREEN)
+		return
+	var lined := lined_up(flight)
 	var slow := flight.velocity.length() <= Docking.DOCK_SPEED
 	label(on, 3, "DOCK", "%dM" % roundi(off.length()), size, Holo.GREEN, Holo.CREAM)
 	var c := Vector2(size.x / 2.0, 42)
-	var door := Rect2(c - Vector2(16, 10), Vector2(32, 20))
+	var door := Rect2(c - Vector2(20, 10), Vector2(40, 20))
 	on.draw_rect(door, Holo.GREEN if lined else Holo.BLUE, false, 1)
-	# Facing into the bay means facing +Z, so the station's left is on our right.
-	var dot := c + Vector2(-off.x / Docking.MOUTH.x * 16.0, -off.y / Docking.MOUTH.y * 10.0)
+	# Facing into the station means facing +Z, so its left is on our right.
+	var dot := c + Vector2(-off.x / Docking.MOUTH.x * 20.0, -off.y / Docking.MOUTH.y * 10.0)
 	dot = dot.clamp(Vector2(4, 16), Vector2(size.x - 4, 64)).round()
 	on.draw_rect(Rect2(dot - Vector2(2, 2), Vector2(4, 4)), Holo.GREEN if lined else Holo.ORANGE)
-	if off.z > 0.0:
+	if off.z > 0.0 and not Docking.within_hangar(off):
 		Pixel.centred(on, Vector2(c.x, 66), "WRONG SIDE", 1, Holo.ORANGE)
 	label(on, size.y - 9, "SPD", "OK" if slow else "FAST", size, Holo.ORANGE, Holo.GREEN if slow else Holo.RED)
+
+
+static func lined_up(flight: Flight) -> bool:
+	var off := flight.position - Docking.mouth()
+	return absf(off.x) < Docking.MOUTH.x and absf(off.y) < Docking.MOUTH.y and flight.forward().z > 0.6
 
 
 ## The chosen pirate: a plan view with the part being aimed at lit up. Tap to change part.
@@ -156,8 +166,8 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			_map(on, Rect2(3, 18, size.x - 6, size.y - 26), flight, space)
 		"COMMS":
 			if station.cleared:
-				_lines(on, [["KESTREL:", Holo.CYAN], ["BAY IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
-					["DOOR FIRST.", Holo.CREAM], ["", Holo.BLUE], ["MAX %d M/S" % roundi(Docking.DOCK_SPEED), Holo.ORANGE]])
+				_lines(on, [["KESTREL:", Holo.CYAN], ["DOOR IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
+					["WE DO THE REST.", Holo.CREAM], ["", Holo.BLUE], ["MAX %d M/S" % roundi(Docking.DOCK_SPEED), Holo.ORANGE]])
 			else:
 				_lines(on, [["KESTREL:", Holo.CYAN], ["SAFE FLIGHT,", Holo.CREAM], ["PILOT.", Holo.CREAM],
 					["", Holo.BLUE], ["CALL WHEN", Holo.BLUE], ["YOU'RE CLOSE.", Holo.BLUE]])
@@ -188,7 +198,7 @@ static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> v
 	var beacon: Vector2 = place.call(space.beacon.position)
 	on.draw_rect(Rect2(beacon - Vector2(5, 1), Vector2(10, 2)), Holo.CYAN)
 	on.draw_rect(Rect2(beacon - Vector2(1, 4), Vector2(2, 8)), Holo.CYAN)
-	var port: Vector2 = place.call(Docking.POSITION)
+	var port: Vector2 = place.call(Docking.mouth())
 	on.draw_arc(port, 6, 0, TAU, 12, Holo.LIGHT, 1)
 	on.draw_rect(Rect2(port - Vector2(2, 2), Vector2(4, 4)), Holo.LIGHT)
 	var me: Vector2 = place.call(flight.position)
