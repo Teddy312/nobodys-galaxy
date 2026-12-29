@@ -228,6 +228,7 @@ func _run_all() -> void:
 	var hurt_them: bool = main.combat.pirates.size() < 2 or main.combat.pirates.any(func(p: Combat.Pirate) -> bool: return p.shield < 40.0)
 	check(hurt_them, "holding FIRE in the scene damages pirates")
 
+	await _test_feel(main, c)
 	_test_combat()
 	_test_station_shape()
 	DirAccess.remove_absolute("user://test_tuning.cfg")
@@ -370,3 +371,58 @@ func _test_station_shape() -> void:
 	check(d.step(0.0, f) == "bumped", "so is the ring")
 	f.position = Docking.mouth() + Vector3(0, 0, -Docking.HAIL_RANGE - 10.0)
 	check(not d.hail(f), "too far away to ask for docking")
+
+
+func _test_feel(main: Node, c: Controls) -> void:
+	var sound: Sound = main.sound
+	main.combat.leave()
+	main.combat.repair()
+	main.combat.lost = 0.0
+	main.flight.velocity = Vector3.ZERO
+	main.combat.wave = 0
+	c.damage.clear()
+	main.flight.position = Vector3.ZERO
+	main.flight.throttle = 0.0
+	sound.played.clear()
+	sound._last.clear()
+	c.set_armed(false)
+	c.set_armed(true)
+	check(sound.played.has("arm"), "arming makes a sound")
+	main.combat.spawn_wave(main.flight)
+	for p in main.combat.pirates:
+		p.cooldown = 1000.0
+	main._physics_process(1.0 / 60.0)
+	check(sound.mood == "fight" and sound.played.has("warning"), "pirates arriving change the music")
+	c.firing = true
+	main._physics_process(0.2)
+	c.firing = false
+	check(sound.played.has("gun"), "the guns are heard")
+	main.combat.hurt_player(10.0, Vector3.RIGHT)
+	main._physics_process(1.0 / 60.0)
+	check(sound.played.has("shield_hit") and c.damage.shield_glow > 0.0 and c.damage.hits.size() == 1,
+		"a hit on the shield shows and sounds")
+	check(c.damage.trauma > 0.0 and c.to_canvas(Cockpit.ARM_HIT.position) == c.art_origin() + Cockpit.ARM_HIT.position * c.art_scale(),
+		"the cockpit shakes but the buttons stay put")
+	main.combat.hurt_player(160.0, Vector3.LEFT)
+	main._physics_process(1.0 / 60.0)
+	check(sound.played.has("hull_hit") and sound.played.has("shield_down") and c.damage.sparks.size() > 0,
+		"a hit on the hull throws sparks")
+	check(c.damage.low(main.combat) and c.damage.cracks == 1 and sound.played.has("alarm"), "low hull cracks the glass and sounds the alarm")
+	main.combat.hurt_player(500.0)
+	main._physics_process(1.0 / 60.0)
+	check(sound.played.has("lost") and c.damage.blackout > 0.5, "losing the ship whites out")
+	main.tuning.values["sound"] = 0.0
+	main._physics_process(1.0 / 60.0)
+	var guns: int = sound.played["gun"]
+	sound.play("gun")
+	check(sound.played["gun"] == guns, "sound can be turned off")
+	main.tuning.values["sound"] = 8.0
+	for i in 400:
+		main._physics_process(1.0 / 60.0)
+	check(c.damage.hits.is_empty() and c.damage.trauma == 0.0 and c.damage.cracks == 0, "the effects clear away")
+	main.dock()
+	check(sound.mood == "hangar", "the hangar has its own music")
+	main.launch()
+	c.set_armed(false)
+	main.combat.leave()
+	await process_frame

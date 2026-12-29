@@ -195,7 +195,9 @@ func _build_beacon() -> void:
 	lamp.size = Vector3(5, 5, 5)
 	for x in [-30.0, 30.0]:
 		_instance(lamp, _flat(Color("#ffb340")), beacon).position.x = x
+		Glow.add(beacon, Color(1.0, 0.65, 0.2, 0.8), 26.0, Vector3(x, 0, 0))
 	_instance(lamp, _flat(Color("#58d6ff")), beacon).position.y = 23.0
+	Glow.add(beacon, Color(0.3, 0.8, 1.0, 0.8), 26.0, Vector3(0, 23, 0))
 
 
 func _build_rings() -> void:
@@ -293,7 +295,9 @@ func _build_station() -> void:
 	for i in 8:
 		var x := -door.x + 2.5 + i * (door.x * 2.0 - 5.0) / 7.0
 		for s in [-1.0, 1.0]:
-			_instance(lamp, _flat(Color("#ffb340")), station).position = Vector3(x, s * (door.y + 2.0), front - 3.8)
+			var at := Vector3(x, s * (door.y + 2.0), front - 3.8)
+			_instance(lamp, _flat(Color("#ffb340")), station).position = at
+			Glow.add(station, Color(1.0, 0.65, 0.2, 0.55), 6.0, at + Vector3(0, 0, -1))
 	# A sign over the door.
 	var letters := _lettering(Docking.NAME, Color("#60d6ff"))
 	var sign := QuadMesh.new()
@@ -319,6 +323,7 @@ func _build_station() -> void:
 	var tip := BoxMesh.new()
 	tip.size = Vector3(5, 5, 5)
 	_instance(tip, _flat(Color("#ff484c")), station).position = Vector3(0, Docking.RADIUS + 43.0, 16)
+	Glow.add(station, Color(1.0, 0.25, 0.25, 0.8), 28.0, Vector3(0, Docking.RADIUS + 43.0, 16))
 
 	# The turning ring and its spokes.
 	station.add_child(_ring)

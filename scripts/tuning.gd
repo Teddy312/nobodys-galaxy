@@ -12,6 +12,8 @@ const ITEMS := [
 	["drift_turn_boost", "Drift turn boost", 1.5, 1.0, 3.0, 0.25],
 	["top_speed", "Top speed", 90.0, 40.0, 180.0, 10.0],
 	["invert", "Invert up/down", 0.0, 0.0, 1.0, 1.0],
+	["sound", "Sound volume", 8.0, 0.0, 10.0, 1.0],
+	["music", "Music volume", 6.0, 0.0, 10.0, 1.0],
 ]
 
 var values := {}
