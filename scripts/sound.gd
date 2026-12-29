@@ -33,6 +33,8 @@ var _clock := 0.0
 
 
 func _ready() -> void:
+	# Many sounds at once would otherwise clip into a harsh crackle.
+	AudioServer.add_bus_effect(0, AudioEffectHardLimiter.new())
 	for name in LEVELS:
 		_streams[name] = load("res://audio/%s.wav" % name)
 	for i in VOICES:

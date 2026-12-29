@@ -7,8 +7,6 @@ extends RefCounted
 const LOW_HULL := 35.0
 const MAX_JOLT := 7.0          ## art pixels
 const HIT_SHOWN := 0.9         ## seconds an incoming fire marker stays
-## Where sparks fly from: seams in the console, clear of the monitors' middles.
-const SPARK_AT := [Vector2(18, 462), Vector2(122, 455), Vector2(238, 455), Vector2(342, 462), Vector2(120, 590)]
 
 var jolt := Vector2.ZERO       ## how far the cockpit is knocked this frame
 var trauma := 0.0              ## strength of the shaking, in art pixels
@@ -20,6 +18,7 @@ var hits: Array = []           ## [world direction, seconds left, reached the hu
 var sparks: Array = []         ## [position, velocity, life]
 var cracks := 0                ## 0 none, 1 below half hull, 2 nearly gone
 
+var _spark_at: Array = _seams()
 var _clock := 0.0
 var _alarm := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -28,10 +27,11 @@ var _crack_lines: Array = []   ## two sets of polylines
 
 func _init() -> void:
 	_rng.seed = 3
-	# Cracks start in the top corners, away from the gunsight.
+	# Cracks start at the edges of the windows, away from the gunsight.
+	var aim := Cockpit.AIM
 	_crack_lines = [
-		_crack(Vector2(16, 120), Vector2(1.0, 0.75), 7) + _crack(Vector2(350, 250), Vector2(-1.0, 0.3), 4),
-		_crack(Vector2(344, 90), Vector2(-0.8, 1.0), 8) + _crack(Vector2(12, 330), Vector2(1.0, -0.25), 5),
+		_crack(aim + Vector2(-130, -245), Vector2(1.0, 0.75), 7) + _crack(aim + Vector2(125, -140), Vector2(-1.0, -0.3), 5),
+		_crack(aim + Vector2(128, -250), Vector2(-0.8, 1.0), 8) + _crack(aim + Vector2(-112, -85), Vector2(1.0, -0.25), 5),
 	]
 
 
@@ -49,6 +49,17 @@ func _crack(from: Vector2, heading: Vector2, steps: int) -> Array:
 			lines.append(PackedVector2Array([at.round(), (at + branch * _rng.randf_range(8, 20)).round()]))
 	lines.append(line)
 	return lines
+
+
+## Where sparks fly from: along the top of the monitors, so they follow the
+## cockpit if its picture is redrawn.
+static func _seams() -> Array:
+	var out := []
+	for screen in [Cockpit.LEFT, Cockpit.CENTRE, Cockpit.RIGHT]:
+		var top: float = minf(screen.left, screen.right) - screen.h / 2.0 - 6.0
+		out.append(Vector2(screen.x - 8.0, top))
+		out.append(Vector2(screen.x + screen.w + 8.0, top))
+	return out
 
 
 func clear() -> void:
@@ -74,7 +85,7 @@ func hit(from: Vector3, through: bool) -> void:
 		shake(6.0)
 		static_time = 0.3
 		for i in 12:
-			_spark(SPARK_AT[_rng.randi() % SPARK_AT.size()])
+			_spark(_spark_at[_rng.randi() % _spark_at.size()])
 	else:
 		shake(2.5)
 		shield_glow = 1.0
@@ -84,7 +95,7 @@ func lose() -> void:
 	shake(MAX_JOLT)
 	blackout = 1.4
 	static_time = 1.5
-	for at in SPARK_AT:
+	for at in _spark_at:
 		for i in 6:
 			_spark(at)
 
@@ -117,7 +128,7 @@ func tick(delta: float, combat: Combat, sound: Sound) -> void:
 	if low(combat):
 		if _rng.randf() < delta * 2.5:
 			for i in 4:
-				_spark(SPARK_AT[_rng.randi() % SPARK_AT.size()])
+				_spark(_spark_at[_rng.randi() % _spark_at.size()])
 		# The alarm sounds while there is a fight; afterwards the lamp is enough.
 		_alarm -= delta
 		if _alarm <= 0.0 and combat.fighting():
@@ -138,8 +149,8 @@ func camera_shake() -> Basis:
 func draw_glass(on: CanvasItem, combat: Combat, firing: bool) -> void:
 	for level in cracks:
 		for line in _crack_lines[level]:
-			on.draw_polyline(line, Color(0.0, 0.0, 0.05, 0.6), 2.0)
-			on.draw_polyline(Transform2D(0.0, Vector2(0, -1)) * line, Color(Holo.LIGHT, 0.55), 1.0)
+			on.draw_polyline(line, Color(0.0, 0.0, 0.05, 0.7), 3.0)
+			on.draw_polyline(Transform2D(0.0, Vector2(0, -1)) * line, Color(Holo.LIGHT, 0.8), 1.0)
 	if shield_glow > 0.0:
 		for i in 5:
 			on.draw_rect(Rect2(Vector2.ONE * i * 5.0, Vector2(360 - i * 10.0, Cockpit.VIEW_ROWS - i * 10.0)),
@@ -147,7 +158,7 @@ func draw_glass(on: CanvasItem, combat: Combat, firing: bool) -> void:
 	if muzzle > 0.0 and firing:
 		for x in [40.0, 320.0]:
 			for i in 4:
-				on.draw_circle(Vector2(x, 440), 10.0 + i * 9.0, Color(Holo.CYAN, 0.07 * muzzle))
+				on.draw_circle(Vector2(x, Cockpit.AIM.y + 80.0), 10.0 + i * 9.0, Color(Holo.CYAN, 0.07 * muzzle))
 
 
 ## Sparks jumping off the console.

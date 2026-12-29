@@ -22,7 +22,7 @@ var _rng := RandomNumberGenerator.new()
 func _init() -> void:
 	_bolt.size = Vector3(0.7, 0.7, 9.0)
 	_cube.size = Vector3.ONE
-	_ring.inner_radius = 0.46
+	_ring.inner_radius = 0.488
 	_ring.outer_radius = 0.5
 	_ring.rings = 24
 	_ring.ring_segments = 4
@@ -61,7 +61,8 @@ func _flash(at: Vector3, color: Color, from: float, to: float, life: float) -> v
 
 ## A thin ring racing out from an explosion, tipped at random.
 func _wave(at: Vector3, size: float, life: float) -> void:
-	var mi := _part(_ring, _shock, self, at)
+	# Its own material, so it can fade as it spreads.
+	var mi := _part(_ring, _shock.duplicate(), self, at)
 	mi.rotation = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-3, 3), _rng.randf_range(-1, 1))
 	mi.scale = Vector3.ONE * 4.0
 	_flashes.append([mi, 4.0, size, life, life])
@@ -123,7 +124,7 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 				_burst(event[1], 40, 45.0, 2.6, 1.3)
 				_flash(event[1], Color(1.0, 1.0, 0.9, 1.0), 50.0, 10.0, 0.25)
 				_flash(event[1], Color(1.0, 0.45, 0.1, 0.9), 70.0, 8.0, 0.9)
-				_wave(event[1], 130.0, 0.7)
+				_wave(event[1], 80.0, 0.55)
 
 	for p in _ships.keys():
 		if not combat.pirates.has(p):
@@ -191,5 +192,7 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 			f[0].queue_free()
 			continue
 		f[0].scale = Vector3.ONE * lerpf(f[2], f[1], f[3] / f[4])
+		if f[0].mesh == _ring:
+			(f[0].material_override as StandardMaterial3D).albedo_color.a = f[3] / f[4] * 0.6
 		glowing.append(f)
 	_flashes = glowing

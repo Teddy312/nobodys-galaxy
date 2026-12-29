@@ -2,7 +2,8 @@
 
 A retro space sandbox for Android, played in portrait. Made with Godot 4.8.
 
-This is stage 1, step 4: flying, fighting and docking at one station.
+This is stage 1, step 5: flying, fighting and docking at one station, with sound,
+glow and damage effects.
 
 ## Controls
 
@@ -16,7 +17,8 @@ This is stage 1, step 4: flying, fighting and docking at one station.
 - FIRE (hold) and MSL. Aim assist bends shots onto a pirate near the gunsight.
 - Tap a pirate to target it. Tap the left monitor to aim at hull, guns or engines.
 - Middle monitor when armed: tap a column to move power to weapons, shields or engines.
-- TUNE: change how the ship handles while flying. Settings are saved.
+- TUNE: change how the ship handles, and the sound and music volume, while
+  flying. Settings are saved.
 
 ## Docking
 
@@ -32,6 +34,13 @@ Green circle: where the ship is really going. Amber ring or arrow: the next ring
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `tools/hangar_art`
 does the same for the hangar (`art/hangar.png`). `scripts/cockpit.gd` holds where things are on it.
+
+## Sound and effects
+
+All sound and music is synthesised by `tools/sound/make.py` into `audio/`, so no
+samples or third-party licences are involved. `scripts/sound.gd` plays it,
+`scripts/damage.gd` is what being hit looks like, and `scripts/glow.gd` makes
+the halos on lasers, engines, lamps and explosions.
 
 ## Working on it
 
