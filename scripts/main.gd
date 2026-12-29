@@ -44,7 +44,9 @@ func _layout() -> void:
 	# Keep the readouts below a camera notch.
 	var screen := DisplayServer.screen_get_size()
 	var safe := DisplayServer.get_display_safe_area()
-	controls.top_inset = safe.position.y * size.y / screen.y if OS.has_feature("mobile") and screen.y > 0 else 0.0
+	var inset: float = safe.position.y * size.y / screen.y if OS.has_feature("mobile") and screen.y > 0 else 0.0
+	if not is_equal_approx(inset, controls.top_inset):
+		controls.top_inset = inset
 
 
 func _physics_process(delta: float) -> void:
