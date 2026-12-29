@@ -50,3 +50,18 @@ the halos on lasers, engines, lamps and explosions.
 
 Signing keys are never stored in this repository. Pass them with the
 `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `_USER` and `_PASSWORD` environment variables.
+
+## The living galaxy (side test)
+
+`scripts/galaxy/` runs the whole galaxy as numbers, with no graphics and no
+player: the five factions, their wars and breakaways, and the Tharn. One step is
+one game month, and a seed always gives the same history. The playable game does
+not use it yet; the living bubble (stage 2) is meant to build on it.
+
+    godot --headless --path . -s tools/galaxy/run.gd -- --from=40000 --count=500
+    godot --headless --path . -s tools/galaxy/run.gd -- --story=40050
+    godot --headless --path . -s tests/test_galaxy.gd
+
+Attack fleets are objects that travel between two stars, so the game can later
+show one as real ships. Trade and convoys are not modelled yet: each faction
+pools what its systems produce.
