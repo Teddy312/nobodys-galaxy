@@ -10,7 +10,7 @@ var combat := Combat.new()
 var combat_view := CombatView.new()
 var controls := Controls.new()
 var docking := Docking.new()
-var hangar := Hangar.new()
+var hangar := StationMenu.new()
 var sound := Sound.new()
 var docked := false
 
@@ -24,6 +24,7 @@ func _ready() -> void:
 	_volumes()
 	controls.sound = sound
 	hangar.sound = sound
+	space.docking = docking
 	_view.add_child(space)
 	space.add_child(combat_view)
 	add_child(_view)
@@ -49,12 +50,13 @@ func _ready() -> void:
 	controls.docking = docking
 	layer.add_child(controls)
 	hangar.combat = combat
+	hangar.docking = docking
 	hangar.launch_pressed.connect(launch)
 	layer.add_child(hangar)
 
 	get_viewport().size_changed.connect(_layout)
 	_layout()
-	# A new game starts in the hangar.
+	# A new game starts parked in the hangar.
 	dock()
 
 
@@ -63,36 +65,44 @@ func _volumes() -> void:
 	sound.music_volume = tuning.values["music"] / 10.0
 
 
+## Parked on a pad: the station menu opens, and the hangar carries on outside.
 func dock() -> void:
-	controls.release_all()
-	controls.set_armed(false)
-	combat.leave()
-	controls.flash = 0.0
-	controls.damage.clear()
-	sound.engine(false, 0.0, 0.0, false)
-	sound.mood = "hangar"
+	docking.park(flight)
+	_parked()
+
+
+func _parked() -> void:
+	_station_takes_over()
 	docked = true
-	controls.active = false
-	controls.visible = false
-	_screen.visible = false
-	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	hangar.open()
+	_look(0.0)
 
 
+## The pad lets go; the ship is yours again once it has lifted clear.
 func launch() -> void:
+	if docking.phase != Docking.Phase.PARKED:
+		return
 	docked = false
 	sound.play("launch")
-	sound.mood = "flight"
-	docking.launch(flight)
-	controls.active = true
-	controls.visible = true
-	controls.tuning_open = false
-	_screen.visible = true
-	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	docking.release(flight)
 	hangar.close()
-	space.turn_station(docking)
-	space.advance(flight, flight.position, 0.0)
-	combat.say("CLEAR OF %s" % Docking.NAME)
+	combat.say("PAD RELEASED")
+
+
+## Guns away and hands off: the station does not allow either.
+func _station_takes_over() -> void:
+	controls.release_all()
+	controls.tuning_open = false
+	controls.set_armed(false)
+	combat.leave()
+	controls.damage.clear()
+	controls.flash = 0.0
+
+
+func _look(delta: float) -> void:
+	space.station.update(delta)
+	space.advance(flight, flight.position, delta)
+	controls.queue_redraw()
 
 
 func _layout() -> void:
@@ -109,27 +119,27 @@ func _layout() -> void:
 	var inset: float = safe.position.y * size.y / screen.y if OS.has_feature("mobile") and screen.y > 0 else 0.0
 	if not is_equal_approx(inset, controls.top_inset):
 		controls.top_inset = inset
-		hangar.top_inset = inset
 
 
 func _physics_process(delta: float) -> void:
-	if docked:
-		hangar.tick(delta)
-		return
 	controls.tick(delta)
 	_volumes()
+	controls.active = docking.phase == Docking.Phase.FREE
+	if docking.phase != Docking.Phase.FREE:
+		_station_step(delta)
+		return
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = 0.7 + 0.15 * controls.power[2]
 	var before := flight.position
-	if docking.gliding < 0.0:
-		flight.step(delta)
+	flight.step(delta)
 	var bump := docking.step(delta, flight)
-	space.turn_station(docking)
 	match bump:
-		"docked":
-			sound.play("dock")
-			dock()
-			return
+		"taken":
+			_station_takes_over()
+			sound.play("cleared")
+			combat.say("STATION HAS CONTROL")
+		"exited":
+			combat.say("CLEAR OF %s" % Docking.NAME)
 		"bumped", "shut", "fast":
 			if controls.flash <= 0.0:
 				Input.vibrate_handheld(60)
@@ -141,9 +151,7 @@ func _physics_process(delta: float) -> void:
 				elif bump == "fast":
 					combat.say("TOO FAST TO DOCK")
 			controls.flash = maxf(controls.flash, 0.6)
-	# The view dims as the bay swallows the ship.
-	_screen.modulate = Color.WHITE.darkened(clampf(docking.gliding / Docking.GLIDE_TIME * 1.6 - 0.6, 0.0, 1.0))
-	controls.modulate = _screen.modulate
+	space.station.update(delta)
 	var ring := space.next_ring
 	if space.advance(flight, before, delta):
 		if controls.flash <= 0.0:
@@ -151,19 +159,45 @@ func _physics_process(delta: float) -> void:
 			sound.play("bump")
 			controls.damage.shake(5.0)
 		controls.flash = 1.0
-	# The fight waits while the tuning panel is open.
-	if not controls.tuning_open and docking.gliding < 0.0:
+	if docking.inside:
+		# No fighting indoors, and pirates do not follow you in.
+		if combat.fighting() or combat.countdown >= 0.0 or controls.armed:
+			controls.set_armed(false)
+			combat.leave()
+		combat.fade_message(delta)
+	elif not controls.tuning_open:
+		# The fight waits while the tuning panel is open.
 		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())
 		combat_view.advance(combat, delta, flight.position)
 		_feel()
 	if space.next_ring != ring:
 		sound.play("ring")
-	sound.mood = "fight" if combat.fighting() else "flight"
+	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
 	sound.engine(not controls.tuning_open, flight.velocity.length() / flight.top_speed, flight.throttle, flight.drifting)
 	controls.damage.tick(delta, combat, sound)
 	space.camera.transform.basis *= controls.damage.camera_shake()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
 	controls.queue_redraw()
+
+
+## Landing, parked and lifting off: the station is in charge.
+func _station_step(delta: float) -> void:
+	match docking.step(delta, flight):
+		"docked":
+			sound.play("dock")
+			Input.vibrate_handheld(150)
+			_parked()
+		"released":
+			sound.play("cleared")
+			combat.say("FLY OUT WHEN READY")
+	sound.mood = "hangar"
+	var moving := docking.phase != Docking.Phase.PARKED
+	sound.engine(moving, 0.25, 0.3, false)
+	combat.fade_message(delta)
+	combat_view.advance(combat, delta, flight.position)
+	if docking.phase == Docking.Phase.PARKED:
+		hangar.tick(delta)
+	_look(delta)
 
 
 ## The phone, the speakers and the cockpit react to what happened in the fight.

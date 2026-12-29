@@ -129,6 +129,10 @@ func press(finger: int, at: Vector2) -> void:
 		_press_tuning(art)
 		return
 	if Cockpit.ARM_HIT.has_point(art):
+		if docking.inside:
+			combat.say("GUNS LOCKED INDOORS")
+			sound.play("deny")
+			return
 		set_armed(not armed)
 		return
 	if docking.can_hail(flight) and Cockpit.DOCK_HIT.has_point(art):
@@ -319,7 +323,8 @@ func _draw() -> void:
 	_draw_controls()
 	_draw_hud()
 	damage.draw_alarm(self, combat, top_row())
-	_button(tune_rect(), "BACK" if tuning_open else "TUNE", Holo.BLUE)
+	if active:
+		_button(tune_rect(), "BACK" if tuning_open else "TUNE", Holo.BLUE)
 	if tuning_open:
 		_draw_tuning()
 
@@ -338,7 +343,7 @@ func _draw_monitors() -> void:
 		elif screen == Cockpit.LEFT:
 			if armed:
 				Screens.target(self, glass, flight, combat)
-			elif docking.cleared:
+			elif docking.cleared or docking.phase != Docking.Phase.FREE:
 				Screens.docking(self, glass, flight)
 			else:
 				Screens.nav(self, glass, flight, space)
@@ -398,6 +403,13 @@ func _draw_controls() -> void:
 
 
 func _draw_hud() -> void:
+	if not active:
+		# The station is flying, or the ship is parked.
+		if docking.phase != Docking.Phase.PARKED:
+			var doing := "LIFTING OFF" if docking.phase == Docking.Phase.LIFTING else "LANDING ON PAD %02d" % (docking.pad + 1)
+			Pixel.centred(self, Vector2(180, top_row() + 52), "STATION HAS CONTROL", 1, Holo.GREEN)
+			Pixel.centred(self, Vector2(180, top_row() + 70), doing, 1, Holo.CREAM)
+		return
 	var status := "DRIFT LOCKED" if drift_locked else ("DRIFTING" if flight.drifting else ("WEAPONS ARMED" if armed else ""))
 	if status != "":
 		Pixel.centred(self, Vector2(180, top_row() + 52), status, 1, Holo.RED if armed else Holo.ORANGE)
@@ -408,9 +420,9 @@ func _draw_hud() -> void:
 		_bar(Vector2(188, 424), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
 	if docking.can_hail(flight) and not tuning_open:
 		_button(Cockpit.DOCK_HIT, "REQUEST DOCK", Holo.CYAN)
-	elif docking.cleared:
+	elif docking.cleared and not docking.inside:
 		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
-		var advice := "BAY HAS YOU" if docking.gliding >= 0.0 else ("FLY INTO THE BAY" if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED))
+		var advice := "FLY INTO THE HANGAR" if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED)
 		Pixel.centred(self, Vector2(180, 366), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
 	var readouts := [[96.0, "M/S", flight.velocity.length()], [222.0, "SET", flight.throttle * flight.top_speed]]
 	for r in readouts:
@@ -503,6 +515,9 @@ func _pointer(world: Vector3, color: Color) -> void:
 ## Marks on the glass, drawn under the cockpit picture so its frame covers them.
 func _draw_window_marks() -> void:
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+	if not active:
+		_art_space()
+		return
 	var c := to_canvas(Cockpit.AIM)
 	# Where the nose points: a crosshair, or a gunsight once the weapons are armed.
 	var mark := Holo.RED if armed else Holo.LIGHT
@@ -519,13 +534,16 @@ func _draw_window_marks() -> void:
 			draw_arc(going, 24, 0, TAU, 20, Holo.GREEN, 6)
 		else:
 			_pointer(ahead, Color(Holo.GREEN, 0.7))
-	# Cleared to dock, the arrow leads to the front of the bay, then into it.
-	if docking.cleared and docking.gliding < 0.0:
-		var off := flight.position - Docking.mouth()
-		var straight := off.z < 0.0 and Vector2(off.x, off.y).length() < maxf(20.0, -off.z * 0.3)
-		_pointer(Docking.mouth() if straight else Docking.mouth() + Vector3(0, 0, -150), Holo.GREEN)
-	# The ring course steps aside during a fight and while docking.
-	elif not combat.fighting() and docking.gliding < 0.0:
+	# Cleared to dock, the arrow leads to the front of the entrance, then into it.
+	# Leaving, it leads back out. The ring course steps aside for both, and for a fight.
+	var off := flight.position - Docking.mouth()
+	if docking.leaving:
+		_pointer(Docking.mouth() + Vector3(0, 0, 60 if off.z > 100.0 else -200), Holo.GREEN)
+	elif docking.cleared:
+		var straight := off.z > -10.0 or (off.z < 0.0 and Vector2(off.x, off.y).length() < maxf(40.0, -off.z * 0.3))
+		var goal := Vector3(0, 0, Docking.TAKEOVER + 40.0) if straight else Vector3(0, 0, -180)
+		_pointer(Docking.mouth() + goal, Holo.GREEN)
+	elif not combat.fighting():
 		_pointer(space.rings[space.next_ring].global_position, Holo.ORANGE)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_art_space()

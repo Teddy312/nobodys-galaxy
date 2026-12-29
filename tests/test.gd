@@ -70,26 +70,37 @@ func _run_all() -> void:
 	main.tuning.reset()
 	main.tuning.apply(main.flight)
 
-	# A new game starts in the hangar.
-	var h: Hangar = main.hangar
-	check(main.docked and h.visible and not c.visible, "a new game starts docked")
+	# A new game starts parked in the hangar.
+	var h: StationMenu = main.hangar
+	check(main.docked and h.visible and c.visible and not c.active, "a new game starts docked, in the cockpit")
 	var before: Vector3 = main.flight.position
 	main._physics_process(1.0)
 	check(main.flight.position == before, "nothing flies while docked")
+	var tap := func(name: String) -> void:
+		h.press(h.to_canvas(StationMenu.button_rect(StationMenu.BUTTONS.find(name)).get_center()))
 	main.combat.hull = 40.0
 	main.combat.ammo = 1
-	h.press(h.to_canvas(Hangar.SHIP_HIT.get_center()))
-	check(h.speaker == "YOUR SHIP" and h.lines[0].begins_with("HULL 40"), "tapping the ship shows its state")
-	h.press(h.to_canvas(Hangar.CHIEF_HIT.get_center()))
-	check(h.speaker == Hangar.CHIEF, "tapping the dock chief talks")
-	h.press(h.to_canvas(Hangar.MECHANIC_HIT.get_center()))
+	tap.call("YOUR SHIP")
+	check(h.speaker == "YOUR SHIP" and h.lines[0].begins_with("HULL 40"), "the menu shows the ship's state")
+	tap.call("DOCK CHIEF")
+	check(h.speaker == StationMenu.CHIEF, "the dock chief talks")
+	tap.call("MECHANIC")
 	check(main.combat.hull == 100.0 and main.combat.ammo == Combat.MISSILES, "the mechanic repairs and rearms")
 	await process_frame
-	h.press(h.to_canvas(Hangar.LAUNCH_HIT.get_center()))
-	check(not main.docked and c.visible and not h.visible, "LAUNCH leaves the hangar")
-	for i in 60:
+	h.press(h.to_canvas(StationMenu.LAUNCH_HIT.get_center()))
+	check(not main.docked and not h.visible and main.docking.phase == Docking.Phase.LIFTING, "LAUNCH releases the pad")
+	for i in int(Docking.LIFT_TIME * 60) + 5:
 		main._physics_process(1.0 / 60.0)
-	check(main.flight.position.z < Docking.mouth().z - 40.0, "launching flies clear of the station")
+	check(main.docking.phase == Docking.Phase.FREE and main.docking.inside and c.active, "then the ship is yours, still indoors")
+	c.press(5, c.to_canvas(Cockpit.ARM_HIT.get_center()))
+	c.release(5)
+	check(not c.armed, "no arming indoors")
+	var bumps := 0
+	for i in 60 * 40:
+		main._physics_process(1.0 / 60.0)
+		if not main.docking.leaving:
+			break
+	check(not main.docking.inside and main.flight.position.z < Docking.mouth().z, "flying straight ahead takes you out of the door")
 	await _test_docking(main, c)
 
 	var art := func(p: Vector2) -> Vector2: return c.to_canvas(p)
@@ -231,6 +242,7 @@ func _run_all() -> void:
 	await _test_feel(main, c)
 	_test_combat()
 	_test_station_shape()
+	_test_traffic()
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	print("%d failed" % _failed)
 	quit(1 if _failed else 0)
@@ -326,7 +338,7 @@ func _test_combat() -> void:
 	check(k.hull == 100.0 and k.wave == 1 and k.pirates.size() == 2, "you get a new ship and the same wave again")
 
 
-## Flies at the bay for up to the given time; returns true if the ship ends up docked.
+## Flies at the entrance for up to the given time; returns true if the ship ends up docked.
 func approach(main: Node, from: Vector3, throttle: float, seconds: float) -> bool:
 	main.flight.position = from
 	main.flight.basis = Basis(Vector3.UP, PI)
@@ -341,21 +353,29 @@ func approach(main: Node, from: Vector3, throttle: float, seconds: float) -> boo
 
 func _test_docking(main: Node, c: Controls) -> void:
 	var front: Vector3 = Docking.mouth() + Vector3(0, 0, -60)
-	check(not approach(main, front, 0.3, 4.0), "the bay stays shut without clearance")
+	main.docking.traffic.ships.clear()
+	check(not approach(main, front, 0.3, 4.0), "the door stays shut without clearance")
 	check(main.flight.position.z < Docking.mouth().z, "and the ship bounces off it")
 	main.flight.position = front
 	c.press(5, c.to_canvas(Cockpit.DOCK_HIT.get_center()))
 	c.release(5)
 	check(main.docking.cleared, "REQUEST DOCK gives clearance")
-	check(not approach(main, front, 1.0, 1.0), "coming in too fast does not dock")
+	check(not approach(main, front, 1.0, 1.0) and main.flight.position.z < Docking.mouth().z, "coming in too fast is turned away")
 	main.combat.spawn_wave(main.flight)
 	var wave: int = main.combat.wave
 	c.set_armed(true)
-	check(approach(main, front, 0.3, 6.0), "a slow approach into the bay docks")
+	check(approach(main, front, 0.33, 30.0), "a slow approach ends parked on a pad")
+	var rest: Vector3 = Docking.mouth() + Docking.pad_at(main.docking.pad) + Vector3(0, Docking.PARK_HEIGHT, 0)
+	check(main.flight.position.is_equal_approx(rest) and main.docking.traffic.taken(main.docking.pad), "on a pad kept for you")
 	check(not c.armed and main.combat.pirates.is_empty() and main.combat.wave == wave - 1, "docking ends the fight and disarms")
 	main.launch()
+	check(main.docking.phase == Docking.Phase.LIFTING, "and you can launch again")
+	main.docking.phase = Docking.Phase.FREE
+	main.docking.inside = false
+	main.flight.position = Vector3.ZERO
+	main._physics_process(1.0 / 60.0)
 	c.set_armed(true)
-	check(main.combat.countdown > 0.0, "arming after launch brings pirates again")
+	check(main.combat.countdown > 0.0, "arming outside brings pirates again")
 	c.set_armed(false)
 	main.combat.leave()
 	main.combat.wave = 0
@@ -365,12 +385,43 @@ func _test_docking(main: Node, c: Controls) -> void:
 func _test_station_shape() -> void:
 	var d := Docking.new()
 	var f := Flight.new()
-	f.position = Docking.POSITION + Vector3(Docking.RADIUS, 0, 0)
-	check(d.step(0.0, f) == "bumped" and f.position.distance_to(Docking.POSITION) >= Docking.RADIUS + 2.9, "the hull of the station is solid")
-	f.position = Docking.POSITION + Vector3(Docking.RING_RADIUS, 0, Docking.RING_AT)
-	check(d.step(0.0, f) == "bumped", "so is the ring")
+	d.traffic.ships.clear()
+	f.position = Docking.mouth() + Vector3(350, 20, 2)
+	check(d.step(0.0, f) == "bumped" and f.position.z <= Docking.mouth().z - 2.9, "the face of the station is solid")
+	d.inside = true
+	f.position = Docking.mouth() + Vector3(Docking.HALL_HALF - 2.0, 0, 300)
+	check(d.step(0.0, f) == "bumped" and Docking.within_hangar(f.position - Docking.mouth()), "so are the hangar walls")
+	f.position = Docking.mouth() + Vector3(0, Docking.FLOOR - 1.0, 300)
+	d.step(0.0, f)
+	check(f.position.y - Docking.mouth().y >= Docking.FLOOR + 2.9, "and the deck")
+	d.inside = false
 	f.position = Docking.mouth() + Vector3(0, 0, -Docking.HAIL_RANGE - 10.0)
 	check(not d.hail(f), "too far away to ask for docking")
+
+
+## A long spell of station traffic: pads are never shared and ships keep moving.
+func _test_traffic() -> void:
+	var t := Traffic.new(3)
+	var shared := false
+	var lowest := 999
+	var highest := 0
+	var through := false
+	for i in 15 * 60 * 30:
+		t.step(1.0 / 15.0)
+		var used := {}
+		for ship in t.ships:
+			if ship.pad >= 0:
+				shared = shared or used.has(ship.pad)
+				used[ship.pad] = true
+			var p: Vector3 = ship.position
+			if ship.state != Traffic.State.AWAY and p.z > 0.0 and not Docking.within_hangar(p):
+				through = true
+		lowest = mini(lowest, t.moving())
+		highest = maxi(highest, t.moving())
+	print("ships moving: between %d and %d" % [lowest, highest])
+	check(not shared, "no two ships share a pad")
+	check(lowest >= 2, "something is always coming or going")
+	check(not through, "no ship flies through a wall")
 
 
 func _test_feel(main: Node, c: Controls) -> void:
@@ -421,8 +472,12 @@ func _test_feel(main: Node, c: Controls) -> void:
 		main._physics_process(1.0 / 60.0)
 	check(c.damage.hits.is_empty() and c.damage.trauma == 0.0 and c.damage.cracks == 0, "the effects clear away")
 	main.dock()
+	main._physics_process(1.0 / 60.0)
 	check(sound.mood == "hangar", "the hangar has its own music")
 	main.launch()
+	main.docking.phase = Docking.Phase.FREE
+	main.docking.inside = false
+	main.flight.position = Vector3.ZERO
 	c.set_armed(false)
 	main.combat.leave()
 	await process_frame

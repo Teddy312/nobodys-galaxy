@@ -212,6 +212,13 @@ func launch(flight: Flight) -> bool:
 
 ## power is [weapons, shields, engines], 0 to 4 pips each.
 ## rocks are anything with a position and a scale; they stop shots.
+## Lets a message run out while the fighting is paused.
+func fade_message(delta: float) -> void:
+	_message_time -= delta
+	if _message_time <= 0.0:
+		message = ""
+
+
 func step(delta: float, flight: Flight, firing: bool, power: Array, rocks: Array = []) -> void:
 	_message_time -= delta
 	if _message_time <= 0.0:
