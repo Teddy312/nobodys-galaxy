@@ -3,7 +3,9 @@ extends Node
 
 ## The 3D view is drawn small and scaled up, for chunky late-90s pixels.
 const RETRO_WIDTH := 360   ## the same pixel size as the cockpit picture
-const AMBUSH_CLEAR := 650.0 ## pirates wait this far from either place
+## Pirates wait somewhere in this stretch of space between the two places.
+const AMBUSH_NEAR := 8000.0
+const AMBUSH_FAR := 26000.0
 
 var flight := Flight.new()
 var tuning := Tuning.new()
@@ -14,11 +16,13 @@ var controls := Controls.new()
 var docking := Docking.new()
 var hangar := StationMenu.new()
 var sound := Sound.new()
+var cruise := Cruise.new()
 var docked := false
 var economy: Economy
 var save_path := Economy.SAVE_PATH
 var rng := RandomNumberGenerator.new()
 var _ambush_due := false       ## this trip has not been looked over by pirates yet
+var _ambush_at := AMBUSH_NEAR  ## how far out they are waiting
 var _towing := false
 
 var _view := SubViewport.new()
@@ -55,6 +59,8 @@ func _ready() -> void:
 	controls.space = space
 	controls.combat = combat
 	controls.docking = docking
+	controls.cruise = cruise
+	space.cruise = cruise
 	layer.add_child(controls)
 	hangar.combat = combat
 	hangar.docking = docking
@@ -129,6 +135,7 @@ func launch() -> void:
 		return
 	docked = false
 	_ambush_due = true
+	_ambush_at = rng.randf_range(AMBUSH_NEAR, AMBUSH_FAR)
 	economy.look()
 	save()
 	sound.play("launch")
@@ -139,6 +146,7 @@ func launch() -> void:
 
 ## Guns away and hands off: the station does not allow either.
 func _station_takes_over() -> void:
+	cruise.stop()
 	controls.release_all()
 	controls.tuning_open = false
 	controls.set_armed(false)
@@ -182,7 +190,17 @@ func _physics_process(delta: float) -> void:
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = (0.7 + 0.15 * controls.power[2]) * Economy.ENGINE_POWER[economy.levels["ENGINE"]]
 	var before := flight.position
-	flight.step(delta)
+	var drive := ""
+	if not controls.tuning_open or not cruise.cruising():
+		drive = cruise.step(delta, flight)
+	if drive == "engaged":
+		sound.play("launch")
+		controls.damage.shake(3.0)
+		Input.vibrate_handheld(80)
+	elif drive == "arrived":
+		_dropped("ARRIVING AT %s" % Economy.PORT_SHORT[cruise.target])
+	elif not cruise.cruising():
+		flight.step(delta)
 	var bump := docking.step(delta, flight)
 	match bump:
 		"taken":
@@ -216,6 +234,7 @@ func _physics_process(delta: float) -> void:
 			economy.jolt()
 		controls.flash = 1.0
 	if docking.inside:
+		cruise.stop()
 		# No fighting indoors, and pirates do not follow you in.
 		if combat.fighting() or combat.countdown >= 0.0 or controls.armed:
 			controls.set_armed(false)
@@ -232,11 +251,20 @@ func _physics_process(delta: float) -> void:
 	if space.next_ring != ring:
 		sound.play("ring")
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
-	sound.engine(not controls.tuning_open, flight.velocity.length() / flight.top_speed, flight.throttle, flight.drifting)
+	var pace := cruise.speed / Cruise.TOP + 0.6 if cruise.cruising() else flight.velocity.length() / flight.top_speed
+	sound.engine(not controls.tuning_open, pace, flight.throttle, flight.drifting)
 	controls.damage.tick(delta, combat, sound)
 	space.camera.transform.basis *= controls.damage.camera_shake()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
 	controls.queue_redraw()
+
+
+## Out of cruise and back to ordinary flying.
+func _dropped(message: String) -> void:
+	sound.play("cleared")
+	controls.damage.shake(4.0)
+	Input.vibrate_handheld(60)
+	combat.say(message)
 
 
 ## Pirates on the run between the two places, and what happens when they win.
@@ -246,6 +274,7 @@ func _trouble() -> void:
 		if combat.lost <= 0.0:
 			_towing = false
 			combat.leave()
+			cruise.stop()
 			docking.park(flight, "kestrel")
 			economy.port = "kestrel"
 			economy.look()
@@ -255,12 +284,17 @@ func _trouble() -> void:
 	if not controls.armed and not combat.fighting() and combat.ambush == 0:
 		combat.countdown = -1.0
 	var out := minf(flight.position.distance_to(Docking.mouth()), flight.position.distance_to(Docking.PICKET_AT))
-	if _ambush_due and out > AMBUSH_CLEAR:
+	if _ambush_due and out > _ambush_at:
 		_ambush_due = false
 		var value := economy.cargo_value()
 		if rng.randf() < ambush_chance(value):
 			if combat.lie_in_wait(ambush_size(value)):
 				sound.play("warning")
+				if cruise.active():
+					var was := cruise.cruising()
+					cruise.drop(flight)
+					if was:
+						_dropped("PULLED OUT! ARM OR RUN")
 
 
 static func ambush_chance(value: int) -> float:

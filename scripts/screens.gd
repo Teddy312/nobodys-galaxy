@@ -5,6 +5,7 @@ extends RefCounted
 const RADAR_RANGE := 500.0
 const PAGES := ["SHIP", "MAP", "COMMS", "TRADE", "FLEET"]
 const SYSTEMS := ["WPN", "SHD", "ENG"]
+const LOCAL_MAP := 2500.0     ## this close to Kestrel the map shows its surroundings
 
 
 static func clear(on: CanvasItem, size: Vector2) -> void:
@@ -45,7 +46,7 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 		on.draw_line(c, c + Vector2(x * 0.45, -0.89) * half, Color(Holo.GREEN, 0.25), 1)
 	var blips := []
 	for rock in space.rocks:
-		if rock.position.distance_to(flight.position) < RADAR_RANGE:
+		if rock.visible and rock.position.distance_to(flight.position) < RADAR_RANGE:
 			blips.append([rock.position, Color(0.6, 0.6, 0.62), 2.0])
 	blips.append([space.beacon.position, Holo.CYAN, 4.0])
 	blips.append([Docking.mouth(), Holo.LIGHT, 6.0])
@@ -63,16 +64,18 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 
 
 ## Where the course goes: the other place.
-static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy) -> void:
+static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy, cruise: Cruise) -> void:
 	clear(on, size)
-	var to := Economy.other(economy.port)
+	var to: String = cruise.target if cruise.active() else Economy.other(economy.port)
 	var at := Docking.PICKET_AT if to == "picket" else Docking.mouth()
 	label(on, 3, "NAV", "COURSE", size)
 	Pixel.centred(on, Vector2(size.x / 2.0, 22), Economy.PORT_SHORT[to], 1, Holo.LIGHT)
 	var c := Vector2(size.x / 2.0, 46)
 	on.draw_arc(c, 15, 0, TAU, 24, Holo.ORANGE, 2)
 	on.draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Holo.ORANGE)
-	label(on, size.y - 9, "DST", "%dM" % roundi(flight.position.distance_to(at)), size, Holo.ORANGE, Holo.CREAM)
+	label(on, size.y - 9, "DST", Controls.far(flight.position.distance_to(at)), size, Holo.ORANGE, Holo.CREAM)
+	if cruise.cruising():
+		Pixel.centred(on, Vector2(size.x / 2.0, 67), "ETA %dS" % ceili(Cruise.clear_of(to, flight.position) / maxf(cruise.speed, 1.0)), 1, Holo.CYAN)
 
 
 ## The way in: the dot is where you are across the entrance; get it in the box.
@@ -192,8 +195,11 @@ static func _lines(on: CanvasItem, rows: Array) -> void:
 		Pixel.text(on, Vector2(4, 22 + i * 12), rows[i][0], 1, rows[i][1])
 
 
-## The whole system seen from above.
+## The space around Kestrel seen from above.
 static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> void:
+	if flight.position.distance_to(Docking.mouth()) > LOCAL_MAP:
+		_system_map(on, area, flight)
+		return
 	var low := Vector2(-1000, -2000)
 	var high := Vector2(400, 420)
 	var scale := minf(area.size.x / (high.x - low.x), area.size.y / (high.y - low.y))
@@ -211,6 +217,27 @@ static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> v
 	on.draw_rect(Rect2(port - Vector2(2, 2), Vector2(4, 4)), Holo.LIGHT)
 	var picket: Vector2 = place.call(Docking.PICKET_AT)
 	on.draw_rect(Rect2(picket - Vector2(3, 3), Vector2(6, 6)), Color("#ffb340"))
+	var me: Vector2 = place.call(flight.position)
+	var nose := Vector2(flight.forward().x, flight.forward().z)
+	nose = nose.normalized() if nose.length() > 0.05 else Vector2.UP
+	var side := nose.orthogonal() * 3
+	on.draw_colored_polygon(PackedVector2Array([me + nose * 6, me - nose * 3 + side, me - nose * 3 - side]), Holo.GREEN)
+
+
+## Far from Kestrel the map draws back to show both places and you between them.
+static func _system_map(on: CanvasItem, area: Rect2, flight: Flight) -> void:
+	var far := Vector2(Docking.PICKET_AT.x, Docking.PICKET_AT.z)
+	var scale := (area.size.y - 16.0) / absf(far.y)
+	var place := func(world: Vector3) -> Vector2:
+		var p := area.get_center() + (Vector2(world.x, world.z) - far / 2.0) * scale
+		return p.clamp(area.position + Vector2(2, 2), area.end - Vector2(2, 2)).round()
+	var port: Vector2 = place.call(Docking.mouth())
+	var picket: Vector2 = place.call(Docking.PICKET_AT)
+	on.draw_line(port, picket, Holo.DIM, 1)
+	on.draw_arc(port, 5, 0, TAU, 12, Holo.LIGHT, 1)
+	on.draw_rect(Rect2(picket - Vector2(3, 3), Vector2(6, 6)), Color("#ffb340"))
+	Pixel.text(on, port + Vector2(8, -4), "KESTREL", 1, Holo.LIGHT)
+	Pixel.text(on, picket + Vector2(8, -2), "PICKET", 1, Holo.ORANGE)
 	var me: Vector2 = place.call(flight.position)
 	var nose := Vector2(flight.forward().x, flight.forward().z)
 	nose = nose.normalized() if nose.length() > 0.05 else Vector2.UP

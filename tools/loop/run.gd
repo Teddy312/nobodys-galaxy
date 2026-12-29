@@ -2,7 +2,7 @@
 ## Run with: godot --headless --path . -s tools/loop/run.gd -- [players] [fights]
 extends SceneTree
 
-const LEG := 65.0          ## seconds from one menu to the next: lift off, cross, land
+const LEG := 66.0          ## seconds from one menu to the next by cruise, as measured by tests/test.gd
 const MENU := 20.0         ## seconds a player spends shopping
 const DT := 1.0 / 30.0
 
@@ -15,6 +15,8 @@ func _initialize() -> void:
 	for upgrades in [0, 2]:
 		for size in [1, 2, 3]:
 			odds[[upgrades, size]] = _fights(fights, size, upgrades)
+	for size in [1, 2, 3]:
+		_escapes(fights, size)
 	for style in ["trader", "courier", "mixed", "careless"]:
 		_players(players, style, odds)
 	quit()
@@ -55,6 +57,50 @@ func _fight(seed_value: int, size: int, upgrades: int) -> Dictionary:
 		if k.countdown < 0.0 and k.pirates.is_empty():
 			return {"won": true, "hull": k.hull, "time": time, "missiles": Combat.MISSILES - k.ammo}
 	return {"won": false, "hull": k.hull, "time": time, "missiles": Combat.MISSILES - k.ammo}
+
+
+## Pulled out of cruise there is no station near, so running means turning tail at full
+## throttle until the pirates give up and the drive can be started again.
+func _escapes(count: int, size: int) -> void:
+	var away := 0
+	var hull := 0.0
+	var time := 0.0
+	for i in count:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = i + 1
+		var k := Combat.new(i + 1)
+		var f := Flight.new()
+		f.throttle = 0.35
+		k.lie_in_wait(size)
+		var t := 0.0
+		var ready := Combat.ARRIVE_AFTER + rng.randf_range(1.0, 5.0)
+		while t < 120.0:
+			t += DT
+			if t > ready:
+				f.throttle = 1.0
+				if not k.pirates.is_empty():
+					var middle := Vector3.ZERO
+					for p in k.pirates:
+						middle += p.position / k.pirates.size()
+					var local := f.basis.inverse() * (f.position - middle).normalized()
+					var stick := Vector2(local.x, local.y) * 1.6
+					if local.z > 0.0:
+						stick = Vector2(1.0 if local.x >= 0.0 else -1.0, local.y)
+					f.stick = stick.limit_length(1.0)
+			f.step(DT)
+			# Power to the engines and shields, as a fleeing pilot would set it.
+			f.boost = 0.7 + 0.15 * 3
+			k.step(DT, f, false, [0, 3, 3])
+			k.events.clear()
+			if k.lost > 0.0:
+				break
+			if k.countdown < 0.0 and k.pirates.is_empty():
+				away += 1
+				hull += k.hull
+				time += t
+				break
+	print("run: %d pirates: got away %d%%, hull left %d, %.0fs" % [size, roundi(away * 100.0 / count),
+		roundi(hull / maxi(away, 1)), time / maxi(away, 1)])
 
 
 func _fights(count: int, size: int, upgrades: int) -> Dictionary:

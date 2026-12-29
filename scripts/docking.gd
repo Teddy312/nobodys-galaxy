@@ -30,7 +30,8 @@ const POD_AT := Vector3(0, 0, 1380)     ## the works at the far end of the shaft
 const POD := 110.0
 const SHIP_SIZE := 3.0
 ## Picket Rock, the small outpost: the middle of its landing deck, and the rock under it.
-const PICKET_AT := Vector3(-900, 120, -1900)
+## It is 60 km out, so only super cruise gets there quickly.
+const PICKET_AT := Vector3(-25640, 3420, -54130)
 const PICKET_ROCK := 85.0               ## radius of the rock
 const PICKET_CATCH := 110.0             ## this close and slow, the outpost sets you down
 const WALL_GAP := 8.0                   ## room taken by the ledges on the hangar walls

@@ -247,7 +247,7 @@ func _offer(p: String, slot: int) -> Job:
 	elif roll < 0.77:
 		job.kind = "RUSH"
 		job.size = _rng.randi_range(2, 4)
-		job.left = 110.0
+		job.left = 135.0
 		job.pay = 60 + job.size * _rng.randi_range(18, 26)
 	else:
 		job.kind = "HUNT"
