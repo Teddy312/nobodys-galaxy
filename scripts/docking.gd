@@ -13,22 +13,21 @@ const HALL_HALF := 170.0                ## half width of the hangar
 const FLOOR := -60.0
 const CEILING := 90.0
 const HALL_END := 690.0
-## The station itself, far bigger than the hangar it holds.
-const BODY := AABB(Vector3(-420, -300, 0), Vector3(840, 600, 1000))
-## Blocks bolted to the outside, all solid.
-const TOWERS := [
-	AABB(Vector3(-520, -120, 260), Vector3(100, 240, 420)),
-	AABB(Vector3(420, -120, 260), Vector3(100, 240, 420)),
-	AABB(Vector3(-160, 300, 180), Vector3(320, 90, 500)),
-	AABB(Vector3(-30, 390, 420), Vector3(60, 240, 60)),
-	AABB(Vector3(-160, -390, 180), Vector3(320, 90, 500)),
-	# Stepped blocks on the face you arrive at, well clear of the way in.
-	AABB(Vector3(-400, -270, -55), Vector3(130, 190, 55)),
-	AABB(Vector3(-300, 90, -35), Vector3(150, 170, 35)),
-	AABB(Vector3(250, -250, -40), Vector3(140, 130, 40)),
-	AABB(Vector3(190, 60, -65), Vector3(120, 210, 65)),
-	AABB(Vector3(-130, -240, -25), Vector3(260, 100, 25)),
-]
+## The station itself: a great round hull, a docking collar on its front, and
+## behind it a shaft carrying a ring wider than the hull.
+const HULL_AT := Vector3(0, 0, 430)
+const HULL_RADIUS := 430.0
+const HULL_CUT := 60.0                  ## the front of the hull is sliced off here
+const COLLAR := 215.0                   ## radius of the collar, from z 0 to HULL_CUT
+const SHAFT_END := 1420.0
+const SHAFT := 34.0
+const RING_Z := 1130.0
+const RING_RADIUS := 580.0
+const RING_TUBE := 42.0
+const SPOKES := 6
+const SPOKE := 14.0
+const POD_AT := Vector3(0, 0, 1380)     ## the works at the far end of the shaft
+const POD := 110.0
 const SHIP_SIZE := 3.0
 const WALL_GAP := 8.0                   ## room taken by the ledges on the hangar walls
 
@@ -52,6 +51,7 @@ var phase := Phase.FREE
 var cleared := false
 var leaving := false            ## launched and not yet out of the door
 var inside := false             ## past the entrance
+var spin := 0.0                 ## the ring turns
 var pad := -1                   ## the player's pad
 var _time := 0.0
 var _path := PackedVector3Array()
@@ -125,6 +125,7 @@ func release(flight: Flight) -> void:
 ## "docked", "released" (yours to fly again) or "exited".
 func step(delta: float, flight: Flight) -> String:
 	traffic.step(delta)
+	spin = wrapf(spin + delta * 0.035, 0.0, TAU)
 	match phase:
 		Phase.INBOUND:
 			return _inbound(delta, flight)
@@ -260,14 +261,9 @@ func _along(t: float) -> Vector3:
 ## Keeps a flying ship out of anything solid.
 func _walls(flight: Flight) -> String:
 	var local := flight.position - MOUTH_AT
-	for box: AABB in TOWERS:
-		var grown := box.grow(SHIP_SIZE)
-		if grown.has_point(local):
-			var best := _nearest_face(grown, local)
-			_push(flight, (best - local).normalized(), best.distance_to(local))
-			return "bumped"
-	var hull := BODY.grow(SHIP_SIZE)
-	if not hull.has_point(local):
+	if _outworks(flight, local):
+		return "bumped"
+	if not in_hull(local, SHIP_SIZE):
 		return ""
 	# The two open spaces inside, shrunk by the ship's size.
 	var door := MOUTH - Vector2.ONE * SHIP_SIZE
@@ -277,7 +273,7 @@ func _walls(flight: Flight) -> String:
 		AABB(Vector3(-half, FLOOR + SHIP_SIZE, TUNNEL + SHIP_SIZE),
 			Vector3(half * 2, CEILING - FLOOR - SHIP_SIZE - WALL_GAP, HALL_END - TUNNEL - SHIP_SIZE - WALL_GAP)),
 	]
-	var nearest := _nearest_face(hull, local)
+	var nearest := _way_out(local)
 	for space: AABB in spaces:
 		var held: Vector3 = local.clamp(space.position, space.end)
 		if held.distance_to(local) < 0.001:
@@ -291,16 +287,52 @@ func _walls(flight: Flight) -> String:
 	return "bumped"
 
 
-static func _nearest_face(box: AABB, at: Vector3) -> Vector3:
-	var best := at
+## Whether a point is in the hull or its collar, grown by a margin.
+static func in_hull(local: Vector3, margin := 0.0) -> bool:
+	var across := Vector2(local.x, local.y).length()
+	if across < COLLAR + margin and local.z > -margin and local.z < HULL_CUT:
+		return true
+	return local.z > HULL_CUT - margin and local.distance_to(HULL_AT) < HULL_RADIUS + margin
+
+
+## The closest point outside the hull for a ship that is in it.
+static func _way_out(local: Vector3) -> Vector3:
+	var flat := Vector2(local.x, local.y)
+	var side := flat.normalized() if flat.length() > 0.01 else Vector2.UP
+	var rim := side * (COLLAR + SHIP_SIZE)
+	var away := (local - HULL_AT).normalized() if local.distance_to(HULL_AT) > 0.01 else Vector3.UP
+	var best := local
 	var distance := INF
-	for axis in 3:
-		for side in [box.position[axis], box.end[axis]]:
-			if absf(at[axis] - side) < distance:
-				distance = absf(at[axis] - side)
-				best = at
-				best[axis] = side
+	for at: Vector3 in [HULL_AT + away * (HULL_RADIUS + SHIP_SIZE), Vector3(rim.x, rim.y, local.z),
+			Vector3(local.x, local.y, -SHIP_SIZE), Vector3(local.x, local.y, HULL_CUT - SHIP_SIZE)]:
+		if not in_hull(at, SHIP_SIZE - 0.01) and at.distance_to(local) < distance:
+			best = at
+			distance = at.distance_to(local)
 	return best
+
+
+## The shaft, the ring, its spokes and the works at the end.
+func _outworks(flight: Flight, local: Vector3) -> bool:
+	if local.z < HALL_END:
+		return false
+	var near: Array = [
+		[Geometry3D.get_closest_point_to_segment(local, Vector3(0, 0, HULL_AT.z + HULL_RADIUS - 20), Vector3(0, 0, SHAFT_END)), SHAFT],
+		[POD_AT, POD],
+	]
+	var flat := Vector2(local.x, local.y)
+	var side := flat.normalized() if flat.length() > 0.01 else Vector2.UP
+	near.append([Vector3(side.x * RING_RADIUS, side.y * RING_RADIUS, RING_Z), RING_TUBE])
+	for i in SPOKES:
+		var dir := Vector3(cos(spin + TAU * i / SPOKES), sin(spin + TAU * i / SPOKES), 0)
+		var hub := Vector3(0, 0, RING_Z)
+		near.append([Geometry3D.get_closest_point_to_segment(local, hub, hub + dir * RING_RADIUS), SPOKE])
+	for part in near:
+		var off: Vector3 = local - part[0]
+		var reach: float = part[1] + SHIP_SIZE
+		if off.length() < reach and off.length() > 0.01:
+			_push(flight, off.normalized(), reach - off.length())
+			return true
+	return false
 
 
 func _push(flight: Flight, normal: Vector3, depth: float) -> void:
