@@ -25,6 +25,7 @@ const PIRATE_SHOT_SPEED := 230.0
 const PIRATE_SHOT_DAMAGE := 8.0
 const PIRATE_RANGE := 320.0
 
+const ESCAPE_RANGE := 750.0
 const ARRIVE_AFTER := 3.0      ## seconds from first arming to the first pirates
 const NEXT_WAVE_AFTER := 8.0
 const RESPAWN_AFTER := 4.0
@@ -76,6 +77,9 @@ var ammo := MISSILES
 var wave := 0
 var countdown := -1.0         ## seconds until pirates arrive; below zero means none on the way
 var lost := 0.0               ## seconds left after losing the ship
+var ambush := 0               ## pirates lying in wait for cargo; they can be outrun
+var gun_power := 1.0          ## from upgrades
+var shield_power := 1.0
 var message := ""
 ## [name, position, ...] for the view, the speakers and the phone to react to.
 ## "hit" gives the direction the shot came from and whether it reached the hull.
@@ -103,10 +107,21 @@ func provoke() -> void:
 		countdown = ARRIVE_AFTER
 
 
+## Pirates who spotted your cargo. Fight them or run.
+func lie_in_wait(count: int) -> bool:
+	if countdown >= 0.0 or fighting() or lost > 0.0:
+		return false
+	ambush = count
+	countdown = ARRIVE_AFTER
+	say("CONTACTS! ARM OR RUN", ARRIVE_AFTER)
+	return true
+
+
 ## The ship has docked: pirates give up, and the same wave waits for the next time you arm.
 func leave() -> void:
-	if not pirates.is_empty():
+	if not pirates.is_empty() and ambush == 0:
 		wave -= 1
+	ambush = 0
 	pirates.clear()
 	shots.clear()
 	missiles.clear()
@@ -129,13 +144,13 @@ func fighting() -> bool:
 
 
 func spawn_wave(flight: Flight) -> void:
-	wave += 1
 	countdown = -1.0
 	shield = 100.0
-	hull = 100.0
 	energy = 100.0
-	ammo = MISSILES
-	var count := mini(wave + 1, 4)
+	# Damage and spent missiles stay until a mechanic sees to them.
+	if ambush == 0:
+		wave += 1
+	var count := ambush if ambush > 0 else mini(wave + 1, 4)
 	for i in count:
 		var p := Pirate.new()
 		var spread := Vector3((i - (count - 1) / 2.0) * 0.22, _rng.randf_range(-0.2, 0.2), 0.0)
@@ -227,8 +242,10 @@ func step(delta: float, flight: Flight, firing: bool, power: Array, rocks: Array
 		lost -= delta
 		if lost <= 0.0:
 			# The pilot got out; a new ship, and the same pirates' friends come again.
-			wave -= 1
-			countdown = NEXT_WAVE_AFTER
+			if ambush == 0:
+				wave -= 1
+				countdown = NEXT_WAVE_AFTER
+			ambush = 0
 			shield = 100.0
 			hull = 100.0
 			energy = 100.0
@@ -253,6 +270,21 @@ func step(delta: float, flight: Flight, firing: bool, power: Array, rocks: Array
 	_move_shots(delta, flight, power, rocks)
 	_move_missiles(delta)
 	_bury()
+	_give_up(flight)
+
+
+## Ambushers left far enough behind stop following.
+func _give_up(flight: Flight) -> void:
+	if ambush == 0 or pirates.is_empty():
+		return
+	for p in pirates:
+		if flight.position.distance_to(p.position) < ESCAPE_RANGE:
+			return
+	pirates.clear()
+	missiles.clear()
+	target = null
+	ambush = 0
+	say("YOU LOST THEM")
 
 
 func _fire(flight: Flight) -> void:
@@ -287,7 +319,7 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 		p.forward = p.forward.rotated(axis, minf(angle, turn)).normalized()
 	var speed := PIRATE_SPEED * (1.0 if engines else 0.15)
 	# Ones left far behind hurry back into the fight.
-	if engines and distance > 500.0:
+	if engines and distance > 500.0 and ambush == 0:
 		speed *= 2.0
 	p.velocity = p.velocity.lerp(p.forward * speed, 1.0 - exp(-1.5 * delta))
 	p.position += p.velocity * delta
@@ -329,7 +361,7 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 		if s.mine:
 			for p in pirates:
 				if p.alive() and _crosses(from, s.position, p.position, PIRATE_RADIUS):
-					var damage: float = SHOT_DAMAGE * (0.5 + 0.25 * power[0])
+					var damage: float = SHOT_DAMAGE * (0.5 + 0.25 * power[0]) * gun_power
 					hurt(p, damage, PARTS[part] if p == target else "HULL")
 					events.append(["spark", s.position, p])
 					spent = true
@@ -358,7 +390,7 @@ func _move_missiles(delta: float) -> void:
 		var from := m.position
 		m.position += m.velocity * delta
 		if m.target != null and m.target.alive() and _crosses(from, m.position, m.target.position, PIRATE_RADIUS + 2.0):
-			hurt(m.target, MISSILE_DAMAGE, m.part)
+			hurt(m.target, MISSILE_DAMAGE * gun_power, m.part)
 			events.append(["blast", m.position])
 		elif m.life > 0.0:
 			kept.append(m)
@@ -384,9 +416,10 @@ func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 	if lost > 0.0:
 		return
 	_since_hit = 0.0
-	var soaked := minf(shield, damage)
+	# Better shields lose less for the same hit.
+	var soaked := minf(shield * shield_power, damage)
 	var had_shield := shield > 0.0
-	shield -= soaked
+	shield = maxf(shield - soaked / shield_power, 0.0)
 	hull = maxf(hull - (damage - soaked), 0.0)
 	events.append(["hit", from, damage > soaked])
 	if had_shield and shield <= 0.0:
@@ -416,5 +449,7 @@ func _bury() -> void:
 	if target == null and not pirates.is_empty():
 		target = pirates[0]
 	if pirates.is_empty():
-		countdown = NEXT_WAVE_AFTER
+		# An ambush is one fight; pirates you called out keep coming.
+		countdown = NEXT_WAVE_AFTER if ambush == 0 else -1.0
+		ambush = 0
 		say("PIRATES DOWN!", 4.0)

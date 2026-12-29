@@ -62,6 +62,8 @@ func _run_all() -> void:
 	t.reset()
 
 	var main: Node = load("res://main.tscn").instantiate()
+	main.save_path = "user://test_save.cfg"
+	DirAccess.remove_absolute(main.save_path)
 	root.add_child(main)
 	await process_frame
 	await process_frame
@@ -81,7 +83,8 @@ func _run_all() -> void:
 	main.combat.hull = 40.0
 	main.combat.ammo = 1
 	tap.call("YOUR SHIP")
-	check(h.speaker == "YOUR SHIP" and h.lines[0].begins_with("HULL 40"), "the menu shows the ship's state")
+	check(h.page == "YOUR SHIP", "YOUR SHIP shows the ship and its upgrades")
+	h.press(h.to_canvas(StationMenu.LAUNCH_HIT.get_center()))
 	tap.call("DOCK CHIEF")
 	check(h.speaker == StationMenu.CHIEF, "the dock chief talks")
 	tap.call("MECHANIC")
@@ -243,7 +246,10 @@ func _run_all() -> void:
 	_test_combat()
 	_test_station_shape()
 	_test_traffic()
+	_test_economy()
+	await _test_loop(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
+	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
 	quit(1 if _failed else 0)
 
@@ -481,3 +487,129 @@ func _test_feel(main: Node, c: Controls) -> void:
 	c.set_armed(false)
 	main.combat.leave()
 	await process_frame
+
+
+func _test_economy() -> void:
+	var e := Economy.new(5)
+	var here := e.price("kestrel", 0)
+	check(here < e.price("picket", 0), "food is cheap at Kestrel and dear at Picket Rock")
+	check(e.price("picket", 1) < e.price("kestrel", 1), "ore is the other way round")
+	var money := e.credits
+	var got := e.buy(0)
+	check(got == Economy.LOT and e.cargo[0] == got and e.credits < money and e.price("kestrel", 0) >= here, "buying fills the hold and raises the price")
+	while e.buy(0) > 0:
+		pass
+	check(e.used() <= e.hold() and e.credits >= 0, "never more than the hold or the purse allows")
+	var carried := e.cargo[0]
+	money = e.credits
+	e.arrive("picket")
+	e.sell(0, carried)
+	check(e.cargo[0] == 0 and e.credits > money, "selling where it is short pays")
+	e = Economy.new(5)
+	var job: Economy.Job = e.boards["kestrel"][0]
+	check(job.kind == "HAUL" and e.take(0) == "" and e.used() == job.size, "a hauling job takes up hold space")
+	money = e.credits
+	e.arrive("picket")
+	check(e.credits == money + job.pay and e.jobs.is_empty(), "delivering it pays")
+	var rush := Economy.Job.new()
+	rush.kind = "RUSH"
+	rush.size = 2
+	rush.left = 5.0
+	e.jobs.append(rush)
+	e.tick(6.0)
+	check(e.jobs.is_empty(), "a rush job can run out of time")
+	var hunt := Economy.Job.new()
+	hunt.kind = "HUNT"
+	hunt.size = 2
+	hunt.pay = 80
+	e.jobs.append(hunt)
+	money = e.credits
+	e.killed()
+	e.killed()
+	check(e.jobs.is_empty() and e.credits == money + 80 + 2 * Economy.KILL_PAY, "kills pay, and finish a hunt")
+	e.credits = 700
+	check(e.upgrade("HOLD") and e.hold() == 20 and e.credits == 100 and not e.upgrade("GUNS"), "upgrades cost money")
+	e.cargo[2] = 3
+	e.levels["GUNS"] = 1
+	e.save("user://test_save2.cfg")
+	var back := Economy.new(9)
+	back.load_save("user://test_save2.cfg")
+	check(back.credits == 100 and back.cargo[2] == 3 and back.levels["GUNS"] == 1 and back.hold() == 20, "progress is saved")
+	DirAccess.remove_absolute("user://test_save2.cfg")
+	back.lose_ship()
+	check(back.used() == 0 and back.credits == 90, "losing the ship loses the cargo and a tenth of your money")
+
+
+## Buy, fly to the outpost, be ambushed, dock, sell, come home.
+func _test_loop(main: Node, c: Controls) -> void:
+	main.restart()
+	await process_frame
+	var h: StationMenu = main.hangar
+	var e: Economy = main.economy
+	var tap := func(r: Rect2) -> void: h.press(h.to_canvas(r.get_center()))
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("MARKET")))
+	tap.call(StationMenu.buy_rect(0))
+	check(h.page == "MARKET" and e.cargo[0] == 4, "the market sells to you")
+	tap.call(StationMenu.LAUNCH_HIT)
+	check(h.page == "" and main.docked, "BACK returns to the station menu")
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("JOB BOARD")))
+	tap.call(StationMenu.take_rect(0))
+	check(e.jobs.size() == 1, "the job board gives work")
+	tap.call(StationMenu.LAUNCH_HIT)
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("BAR")))
+	check(e.seen.has("picket"), "the bar gives a price tip")
+	tap.call(StationMenu.LAUNCH_HIT)
+	check(not main.docked, "and you launch")
+	main.docking.phase = Docking.Phase.FREE
+	main.docking.inside = false
+	main.docking.leaving = false
+	c.active = true
+	# Halfway there, with a roll that always brings pirates.
+	main.flight.position = Docking.PICKET_AT * 0.5
+	main.flight.velocity = Vector3.ZERO
+	main.flight.throttle = 0.0
+	main.rng.seed = 1
+	while main.rng.randf() >= main.ambush_chance(e.cargo_value()):
+		pass
+	var found := 0
+	for s in range(1, 200):
+		main.rng.seed = s
+		if main.rng.randf() < main.ambush_chance(e.cargo_value()):
+			found = s
+			break
+	main.rng.seed = found
+	main._physics_process(1.0 / 60.0)
+	check(main.combat.ambush > 0 and not c.armed, "pirates lie in wait, and the dashboard does not switch by itself")
+	for i in 60 * 4:
+		main._physics_process(1.0 / 60.0)
+	check(main.combat.fighting(), "they arrive")
+	main.flight.position += Vector3(0, 0, 3000)
+	main._physics_process(1.0 / 60.0)
+	check(not main.combat.fighting() and main.combat.countdown < 0.0, "you can outrun them")
+	main.flight.position = Docking.PICKET_AT + Vector3(0, 30, 250)
+	main.flight.velocity = Vector3.ZERO
+	c.press(5, c.to_canvas(Cockpit.DOCK_HIT.get_center()))
+	c.release(5)
+	check(main.docking.cleared and main.docking.cleared_for == "picket", "Picket Rock answers a docking request")
+	main.flight.position = Docking.PICKET_AT + Vector3(0, 20, 90)
+	var money: int = e.credits
+	for i in 60 * 12:
+		main._physics_process(1.0 / 60.0)
+		if main.docked:
+			break
+	check(main.docked and e.port == "picket" and h.visible, "coming close and slow lands you on the deck")
+	check(e.credits > money and e.jobs.is_empty(), "and pays for the delivery")
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("MARKET")))
+	await create_timer(0.1).timeout
+	money = e.credits
+	tap.call(StationMenu.sell_rect(0))
+	check(e.credits > money, "the outpost buys your food")
+	tap.call(StationMenu.LAUNCH_HIT)
+	tap.call(StationMenu.LAUNCH_HIT)
+	for i in int(Docking.LIFT_TIME * 60) + 5:
+		main._physics_process(1.0 / 60.0)
+	check(main.docking.phase == Docking.Phase.FREE and not main.docking.inside and main.flight.forward().z > 0.8, "you lift off facing Kestrel")
+	main.combat.hurt_player(500.0)
+	for i in 60 * 6:
+		main._physics_process(1.0 / 60.0)
+	check(main.docked and e.port == "kestrel" and main.combat.hull == 100.0, "losing the ship tows you home")

@@ -50,6 +50,7 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 	blips.append([space.beacon.position, Holo.CYAN, 4.0])
 	blips.append([Docking.mouth(), Holo.LIGHT, 6.0])
 	blips.append([space.rings[space.next_ring].position, Holo.ORANGE, 4.0])
+	blips.append([Docking.PICKET_AT, Color("#ffb340"), 6.0])
 	for p in combat.pirates:
 		blips.append([p.position, Holo.RED, 5.0 if p == combat.target else 3.0])
 	for blip in blips:
@@ -61,16 +62,17 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 	label(on, size.y - 9, "RADAR", "500M", size, Holo.GREEN, Holo.CREAM)
 
 
-## Where the course goes next.
-static func nav(on: CanvasItem, size: Vector2, flight: Flight, space: Space) -> void:
+## Where the course goes: the other place.
+static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy) -> void:
 	clear(on, size)
-	var ring := space.rings[space.next_ring]
-	label(on, 3, "NAV", "LAP %d" % (space.laps + 1), size)
-	label(on, 14, "RING", "%d/%d" % [space.next_ring + 1, space.rings.size()], size)
+	var to := Economy.other(economy.port)
+	var at := Docking.PICKET_AT if to == "picket" else Docking.mouth()
+	label(on, 3, "NAV", "COURSE", size)
+	Pixel.centred(on, Vector2(size.x / 2.0, 22), Economy.PORT_SHORT[to], 1, Holo.LIGHT)
 	var c := Vector2(size.x / 2.0, 46)
-	on.draw_arc(c, 17, 0, TAU, 24, Holo.ORANGE, 2)
-	on.draw_arc(c, 12, 0, TAU, 20, Color(Holo.ORANGE, 0.4), 1)
-	label(on, size.y - 9, "DST", "%dM" % roundi(flight.position.distance_to(ring.position)), size, Holo.ORANGE, Holo.CREAM)
+	on.draw_arc(c, 15, 0, TAU, 24, Holo.ORANGE, 2)
+	on.draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Holo.ORANGE)
+	label(on, size.y - 9, "DST", "%dM" % roundi(flight.position.distance_to(at)), size, Holo.ORANGE, Holo.CREAM)
 
 
 ## The way in: the dot is where you are across the entrance; get it in the box.
@@ -148,7 +150,7 @@ static func ship_art(on: CanvasItem, c: Vector2, engine: float) -> void:
 	on.draw_rect(Rect2(c.x - 1, c.y - 13, 2, 7), Holo.LIGHT)
 
 
-static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool, combat: Combat, station: Docking) -> void:
+static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool, combat: Combat, station: Docking, economy: Economy) -> void:
 	clear(on, size)
 	var name: String = PAGES[index]
 	Pixel.centred(on, Vector2(size.x / 2.0, 7), "< %s >" % name, 1, Holo.LIGHT)
@@ -172,8 +174,14 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 				_lines(on, [["KESTREL:", Holo.CYAN], ["SAFE FLIGHT,", Holo.CREAM], ["PILOT.", Holo.CREAM],
 					["", Holo.BLUE], ["CALL WHEN", Holo.BLUE], ["YOU'RE CLOSE.", Holo.BLUE]])
 		"TRADE":
-			_lines(on, [["CARGO 0/12", Holo.ORANGE], ["CREDITS 0", Holo.ORANGE], ["", Holo.BLUE],
-				["TRADING", Holo.BLUE], ["COMES LATER.", Holo.BLUE]])
+			var rows := [["CR %d" % economy.credits, Holo.GREEN], ["HOLD %d/%d" % [economy.used(), economy.hold()], Holo.ORANGE]]
+			for i in Economy.GOODS.size():
+				if economy.cargo[i] > 0:
+					rows.append(["%s %d" % [Economy.GOODS[i][0], economy.cargo[i]], Holo.CREAM])
+			for job in economy.jobs:
+				var tag: String = job.kind if job.kind != "RUSH" else "RUSH %ds" % ceili(job.left)
+				rows.append(["%s %d" % [tag, job.size], Holo.CYAN])
+			_lines(on, rows.slice(0, 8))
 		"FLEET":
 			_lines(on, [["FLEET: 1", Holo.ORANGE], ["> THIS SHIP", Holo.CREAM], ["", Holo.BLUE],
 				["CAPTAINS", Holo.BLUE], ["COME LATER.", Holo.BLUE]])
@@ -186,8 +194,8 @@ static func _lines(on: CanvasItem, rows: Array) -> void:
 
 ## The whole system seen from above.
 static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> void:
-	var low := Vector2(-140, -450)
-	var high := Vector2(330, 420)
+	var low := Vector2(-1000, -2000)
+	var high := Vector2(400, 420)
 	var scale := minf(area.size.x / (high.x - low.x), area.size.y / (high.y - low.y))
 	var place := func(world: Vector3) -> Vector2:
 		var p := area.get_center() + (Vector2(world.x, world.z) - (low + high) / 2.0) * scale
@@ -201,6 +209,8 @@ static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> v
 	var port: Vector2 = place.call(Docking.mouth())
 	on.draw_arc(port, 6, 0, TAU, 12, Holo.LIGHT, 1)
 	on.draw_rect(Rect2(port - Vector2(2, 2), Vector2(4, 4)), Holo.LIGHT)
+	var picket: Vector2 = place.call(Docking.PICKET_AT)
+	on.draw_rect(Rect2(picket - Vector2(3, 3), Vector2(6, 6)), Color("#ffb340"))
 	var me: Vector2 = place.call(flight.position)
 	var nose := Vector2(flight.forward().x, flight.forward().z)
 	nose = nose.normalized() if nose.length() > 0.05 else Vector2.UP
