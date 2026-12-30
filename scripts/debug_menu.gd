@@ -81,11 +81,15 @@ static func game_rect(i: int) -> Rect2:
 
 
 static func month_rect() -> Rect2:
-	return Rect2(24, 612, 153, 24)
+	return Rect2(24, 612, 102, 24)
 
 
 static func news_rect() -> Rect2:
-	return Rect2(183, 612, 153, 24)
+	return Rect2(129, 612, 102, 24)
+
+
+static func war_rect() -> Rect2:
+	return Rect2(234, 612, 102, 24)
 
 
 static func close_rect() -> Rect2:
@@ -171,6 +175,13 @@ func press(art: Vector2) -> void:
 		game._galaxy_step()
 		game.save()
 		note = "A YEAR OF WAR AND NEWS WENT BY"
+	elif hit.call(war_rect()):
+		if game.history.stage_war(e.system, e.clock):
+			game._update_war()
+			game.save()
+			note = "WAR FLEETS ARE HERE. SEE PLACES"
+		else:
+			note = "NOBODY HOLDS THIS SYSTEM"
 	elif hit.call(today_rect()):
 		game.sky_rate = 1.0
 		game.sky_time = game.today.call()
@@ -320,7 +331,8 @@ func _draw() -> void:
 		_button(game_rect(i), "%dX" % int(GAME_RATES[i]), Engine.time_scale == GAME_RATES[i])
 	var long := "%d H" % int(month_length / 3600.0) if month_length >= 3600.0 else \
 		"%d MIN" % int(month_length / 60.0) if month_length >= 60.0 else "%d SEC" % int(month_length)
-	_button(month_rect(), "MONTH: %s" % long, month_length != History.MONTH)
-	_button(news_rect(), "PASS ONE YEAR")
+	_button(month_rect(), "MONTH %s" % long, month_length != History.MONTH)
+	_button(news_rect(), "PASS A YEAR")
+	_button(war_rect(), "WAR HERE")
 	Pixel.centred(self, Vector2(180, 650), note, 1, Holo.GREEN)
 	_button(close_rect(), "CLOSE")

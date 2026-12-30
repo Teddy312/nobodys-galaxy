@@ -58,6 +58,12 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 		blips.append([space.docking.picket(), Color("#ffb340"), 6.0])
 	for p in combat.pirates:
 		blips.append([p.position, Holo.RED, 5.0 if p == combat.target else 3.0])
+	for p in combat.allies:
+		blips.append([p.position, Holo.GREEN, 3.0])
+	for p in combat.neutrals:
+		blips.append([p.position, Holo.ORANGE, 3.0])
+	for h: Dictionary in combat.hulls:
+		blips.append([h.position, Holo.ORANGE if h.side == 1 else Holo.BLUE, 3.0 + 2.0 * h.size])
 	if combat.target != null and combat.target.civil != null:
 		blips.append([combat.target.position, Holo.CREAM, 5.0])
 	for blip in blips:
@@ -143,7 +149,9 @@ static func target(on: CanvasItem, size: Vector2, flight: Flight, combat: Combat
 		on.draw_arc(c, 27, 0, TAU, 32, Color(Holo.CYAN, 0.25 + 0.5 * p.shield / p.full_shield), 1)
 	Pixel.centred(on, Vector2(c.x, 68), "> %s <" % aimed, 1, Holo.ORANGE)
 	var who := "PIRATE"
-	if p.patrol:
+	if p.side != 0:
+		who = "%s NAVY" % Law.SHORT[p.faction]
+	elif p.patrol:
 		who = "%s LAW" % Law.SHORT[p.faction]
 	elif p.civil != null:
 		who = "%s %s" % [Law.SHORT[p.faction], Traffic.LABELS[p.civil.kind]]

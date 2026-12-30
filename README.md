@@ -22,6 +22,15 @@ paid, upgrade.
 - TUNE: change how the ship handles, and the sound and music volume, while
   flying. Settings are saved.
 
+## War
+
+- Where a war is on, war fleets gather in the systems about to be attacked. They
+  are in the place list as WAR FLEETS, and the galaxy news lists those near you.
+- Fly there, pick a side and drive off the enemy's fighters. A contract from a
+  job board pays more than volunteering. Winning tips the main battle.
+- War makes goods dear and work better paid where it is felt.
+- The debug menu's WAR HERE brings one to the system you are in.
+
 ## Docking
 
 - A new game starts parked in the hangar of Kestrel Station, with the station

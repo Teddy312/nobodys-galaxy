@@ -31,6 +31,9 @@ class Fleet:
 	var left: int            ## month
 	var arrives: int         ## month
 	var ships: float
+	var id := 0
+	var aid_att := 0.0       ## what the player has added to the attack, as a share
+	var aid_def := 0.0       ## and to the defence
 
 class War:
 	var a: int                 ## who started it
@@ -50,6 +53,7 @@ var rng := RandomNumberGenerator.new()
 var map := GalaxyMap.new()
 var factions: Array[Faction] = []
 var fleets: Array[Fleet] = []
+var fleet_no := 0
 var month := 0
 ## Off in the game you play: nobody settles or leaves a system, so every station stays
 ## where it is and only the borders move.
@@ -537,7 +541,50 @@ func _send(w: War) -> void:
 	fleet.ships = att.ships * 0.7 / att.wars.size()
 	att.ships -= fleet.ships
 	att.away += fleet.ships
+	_add_fleet(fleet)
+
+
+func _add_fleet(fleet: Fleet) -> void:
+	fleet_no += 1
+	fleet.id = fleet_no
 	fleets.append(fleet)
+
+
+## A war made to order over one system, with a fleet on its way there. For testing.
+## Returns the fleet, or null where there is nobody to fight over it.
+func stage_war(at: int, turns := 8) -> Fleet:
+	var s := map.stars[at]
+	if s.owner < 0 or tharn_awake:
+		return null
+	var def := factions[s.owner]
+	var att: Faction = null
+	var best := INF
+	for f in factions:
+		if not f.alive or f.id == def.id:
+			continue
+		var far := map.stars[f.capital].pos.distance_to(s.pos)
+		# An enemy already at war with them is the one that turns up.
+		if f.wars.has(def.id):
+			far -= 1.0e6
+		if far < best:
+			best = far
+			att = f
+	if att == null:
+		return null
+	att.truce.erase(def.id)
+	def.truce.erase(att.id)
+	_declare(att, def, s, "over %s" % s.name)
+	var fleet := Fleet.new()
+	fleet.faction = att.id
+	fleet.target = at
+	fleet.from = att.capital
+	fleet.left = month
+	fleet.arrives = month + turns
+	fleet.ships = maxf(att.ships * 0.5, 10.0)
+	att.ships = maxf(att.ships - fleet.ships, 0.0)
+	att.away += fleet.ships
+	_add_fleet(fleet)
+	return fleet
 
 
 func _arrivals() -> void:
@@ -572,12 +619,13 @@ func _battle(fleet: Fleet) -> void:
 	if def.culture == C.CLANS:
 		agree_d = rng.randf_range(0.55, 1.0)
 	var hired := att.hired * 0.7 / att.wars.size()
-	var push := (fleet.ships + hired) * att.trait_of("attack") * far * agree_a
+	var push := (fleet.ships + hired) * att.trait_of("attack") * far * agree_a * (1.0 + fleet.aid_att)
 	var guard := (def.ships + def.hired) * 0.7 / maxi(1, def.wars.size())
 	var hold := guard * def.trait_of("defence") * near * agree_d \
 			+ s.pop * 2.0 + (25.0 if s.id == def.capital else 0.0)
 	if not expands:
 		hold *= closed_guard[def.culture]
+	hold *= 1.0 + fleet.aid_def
 	var odds := pow(push, 2) / maxf(1.0, pow(push, 2) + pow(hold, 2))
 	var won := rng.randf() < odds
 	var size := minf(push, hold)
@@ -585,6 +633,8 @@ func _battle(fleet: Fleet) -> void:
 	_lose(att, size * (0.08 if won else 0.18))
 	_lose(def, size * (0.14 if won else 0.08))
 	if not won:
+		if fleet.aid_att > 0.0 or fleet.aid_def > 0.0:
+			_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.name, _mid(att)], s.id)
 		return
 	s.owner = att.id
 	s.pop = maxf(0.5, s.pop * 0.75)
@@ -909,7 +959,7 @@ func top_share() -> float:
 const FACTION_KEYS := ["id", "name", "culture", "capital", "money", "ships", "hired", "away",
 	"hunger", "alive", "parent", "founded", "peak"]
 const WAR_KEYS := ["a", "b", "since", "taken_by_a", "taken_by_b", "cause", "prize"]
-const FLEET_KEYS := ["faction", "target", "from", "left", "arrives", "ships"]
+const FLEET_KEYS := ["faction", "target", "from", "left", "arrives", "ships", "id", "aid_att", "aid_def"]
 
 
 static func _take(thing: Object, keys: Array) -> Array:
@@ -917,7 +967,8 @@ static func _take(thing: Object, keys: Array) -> Array:
 
 
 static func _give(thing: Object, keys: Array, values: Array) -> void:
-	for i in keys.size():
+	# Older saves kept fewer things about a fleet.
+	for i in mini(keys.size(), values.size()):
 		thing.set(keys[i], values[i])
 
 
@@ -933,7 +984,7 @@ func to_state() -> Dictionary:
 			if not seen.has(w):
 				seen[w] = true
 				wars.append(_take(w, WAR_KEYS))
-	return {"month": month, "rng": rng.state, "changed": changed_hands, "powers": powers, "wars": wars,
+	return {"month": month, "fleet_no": fleet_no, "rng": rng.state, "changed": changed_hands, "powers": powers, "wars": wars,
 		"fleets": fleets.map(func(x: Fleet) -> Array: return _take(x, FLEET_KEYS)),
 		"owner": PackedInt32Array(map.stars.map(func(x: GalaxyMap.Star) -> int: return x.owner)),
 		"pop": PackedFloat64Array(map.stars.map(func(x: GalaxyMap.Star) -> float: return x.pop)),
@@ -963,10 +1014,14 @@ func from_state(state: Dictionary) -> void:
 		for other: int in state.powers[i][3]:
 			factions[i].wars[other] = fought[Vector2i(mini(i, other), maxi(i, other))]
 	fleets.clear()
+	fleet_no = state.get("fleet_no", 0)
 	for row: Array in state.fleets:
 		var fleet := Fleet.new()
 		_give(fleet, FLEET_KEYS, row)
-		fleets.append(fleet)
+		if fleet.id == 0:
+			_add_fleet(fleet)
+		else:
+			fleets.append(fleet)
 	for i in map.stars.size():
 		var star := map.stars[i]
 		star.owner = state.owner[i]

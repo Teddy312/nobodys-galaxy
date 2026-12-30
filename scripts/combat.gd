@@ -32,6 +32,10 @@ const RESPAWN_AFTER := 4.0
 const PREY_DAMAGE := 6.0       ## a hauler is big and takes a while to break up
 const RAIDERS := 3
 const PATROL_SHIELD := 80.0
+## A war skirmish. Ships hurt each other slowly, so that it is the pilot who decides it.
+const WAR_DAMAGE := 5.0
+const WAR_FRIENDS := 4
+const WAR_WAVES := [4, 4]         ## the enemy's fighters, and those that follow
 const PATROL_HULL := 110.0
 ## Shield and hull of the station's ships: shuttle, escort, freighter, hauler.
 const CIVIL := [[20.0, 50.0], [40.0, 80.0], [40.0, 160.0], [60.0, 200.0]]
@@ -59,6 +63,8 @@ class Pirate:
 	var raid := false        ## one of the pirates attacking a hauler
 	var prey: Pirate         ## the hauler it is after
 	var trader: Trade.Hauler ## set for a hauler met on its run
+	var side := 0            ## in a war skirmish: 1 attacks, 2 defends
+	var home := Vector3.ZERO ## where a war fighter circles with nobody to chase
 
 	func alive() -> bool:
 		return parts["HULL"] > 0.0
@@ -73,7 +79,8 @@ class Shot:
 	var velocity := Vector3.ZERO
 	var life := 0.0
 	var mine := true
-	var at_prey := false
+	var victim: Pirate          ## who else it can hit, when it is not after you
+	var friendly := false       ## fired by someone on your side
 
 
 class Missile:
@@ -87,6 +94,16 @@ class Missile:
 var pirates: Array[Pirate] = []      ## everyone who is after you: pirates or a patrol
 var civilians: Array[Pirate] = []    ## ships outside the station that mind their own business
 var convoy: Pirate                   ## a hauler out on its run, when you are there
+var allies: Array[Pirate] = []       ## fighting on your side
+var neutrals: Array[Pirate] = []     ## a skirmish you have not joined
+var hulls: Array = []                ## the big ships of a war fleet: {position, forward, faction, side, size}
+var battle := false                  ## there are war fleets here
+var joined := 0                      ## the side you fight for, 1 or 2; 0 for none
+var won := false
+var _waves := 0
+var _war_at := Vector3.ZERO
+var _war_axis := Vector3.RIGHT
+var _cultures := [0, 0]
 var hold_fire := false               ## the patrol is waiting for an answer
 var _known := {}                     ## Traffic.Ship -> Pirate, so damage sticks
 var _lost_to_patrol := false
@@ -128,13 +145,13 @@ func say(text: String, seconds := 3.0) -> void:
 
 ## Arming the first time draws the pirates in.
 func provoke() -> void:
-	if countdown < 0.0 and pirates.is_empty() and lost <= 0.0:
+	if countdown < 0.0 and pirates.is_empty() and lost <= 0.0 and not battle:
 		countdown = ARRIVE_AFTER
 
 
 ## Pirates who spotted your cargo. Fight them or run.
 func lie_in_wait(count: int) -> bool:
-	if countdown >= 0.0 or fighting() or lost > 0.0:
+	if countdown >= 0.0 or fighting() or lost > 0.0 or battle:
 		return false
 	ambush = count
 	countdown = ARRIVE_AFTER
@@ -198,6 +215,139 @@ func everyone() -> Array[Pirate]:
 
 func raiding() -> bool:
 	return pirates.any(func(p: Pirate) -> bool: return p.raid)
+
+
+## Two war fleets meet around `at`, lined up along `axis`: the attackers at one end
+## and the defenders at the other. `cultures` is [attackers, defenders].
+func open_battle(at: Vector3, axis: Vector3, cultures: Array) -> void:
+	close_battle()
+	leave()
+	battle = true
+	_war_at = at
+	_war_axis = axis.normalized()
+	_cultures = cultures
+	# `near` points back at whoever is arriving: the big ships lie beyond the fighting,
+	# side on, nose to the enemy.
+	var near := _war_axis.cross(Vector3.UP).normalized()
+	for side in [1, 2]:
+		var toward := -1.0 if side == 1 else 1.0
+		var back := at + _war_axis * toward * 300.0 - near * 340.0
+		# A capital ship with two big escorts.
+		for spot: Array in [[Vector3.ZERO, 2], [_war_axis * toward * 60.0 + near * 170.0 + Vector3(0, -110, 0), 1],
+				[-_war_axis * toward * 80.0 - near * 130.0 + Vector3(0, 130, 0), 1]]:
+			hulls.append({"position": back + (spot[0] as Vector3), "forward": -_war_axis * toward,
+				"faction": cultures[side - 1], "side": side, "size": spot[1], "id": hulls.size()})
+	for side in [1, 2]:
+		for i in WAR_FRIENDS:
+			neutrals.append(_war_fighter(side, i))
+	_pick_targets()
+
+
+func _war_fighter(side: int, i: int) -> Pirate:
+	var toward := -1.0 if side == 1 else 1.0
+	var p := Pirate.new()
+	p.side = side
+	p.faction = _cultures[side - 1]
+	p.name = "FIGHTER %d" % (i + 1)
+	p.home = _war_at + _war_axis * toward * 140.0
+	p.position = _war_at + _war_axis * toward * (260.0 + i * 25.0) \
+		+ Vector3(_rng.randf_range(-90, 90), _rng.randf_range(-70, 90), _rng.randf_range(-90, 90))
+	p.forward = -_war_axis * toward
+	p.cooldown = 0.5 + i * 0.6
+	return p
+
+
+## Takes a side: theirs stop being bystanders.
+func join(side: int) -> void:
+	if not battle or joined != 0:
+		return
+	joined = side
+	for p in neutrals:
+		(allies if p.side == side else pirates).append(p)
+	neutrals.clear()
+	_waves = 1
+	shield = 100.0
+	energy = 100.0
+	_pick_targets()
+	target = pirates[0] if not pirates.is_empty() else null
+	part = 0
+	events.append(["wave", _war_at])
+
+
+## Everyone in the skirmish has somebody to shoot at.
+func _pick_targets() -> void:
+	var own := {1: [], 2: []}
+	for p in allies + neutrals + pirates:
+		if p.side > 0 and p.alive():
+			own[p.side].append(p)
+	var n := 0
+	for p: Pirate in allies + neutrals + pirates:
+		if p.side == 0:
+			continue
+		var foes: Array = own[3 - p.side]
+		n += 1
+		# Two of the enemy always have eyes for you alone.
+		if joined != 0 and p.side != joined and pirates.find(p) < 2:
+			p.prey = null
+		elif p.prey == null or not p.prey.alive():
+			p.prey = foes[n % foes.size()] if not foes.is_empty() else null
+
+
+## Positions are now measured from somewhere else.
+func shift_war(by: Vector3) -> void:
+	_war_at += by
+	for p in allies + neutrals:
+		p.position += by
+	for p in allies + neutrals + pirates:
+		p.home += by
+	for h: Dictionary in hulls:
+		h.position += by
+
+
+## The big ships are solid: where the ship has to be to stay outside them, or
+## Vector3.ZERO when it is clear.
+func hull_bounce(at: Vector3) -> Vector3:
+	for h: Dictionary in hulls:
+		var long: float = 60.0 * h.size
+		var middle: Vector3 = Geometry3D.get_closest_point_to_segment(at, h.position - h.forward * long, h.position + h.forward * long)
+		var reach: float = 17.0 * h.size
+		if at.distance_to(middle) < reach:
+			return middle + (at - middle).normalized() * reach
+	return Vector3.ZERO
+
+
+## The fleets are gone, or you have left them behind.
+func close_battle() -> void:
+	if not battle:
+		return
+	battle = false
+	joined = 0
+	won = false
+	_waves = 0
+	allies.clear()
+	neutrals.clear()
+	hulls.clear()
+	pirates = pirates.filter(func(p: Pirate) -> bool: return p.side == 0)
+	shots = shots.filter(func(s: Shot) -> bool: return s.victim == null or s.victim.side == 0)
+	if target != null and target.side != 0:
+		target = null
+
+
+func _war_step() -> void:
+	if not battle:
+		return
+	if joined != 0 and not won and lost <= 0.0 and not pirates.any(func(p: Pirate) -> bool: return p.side != 0):
+		if _waves < WAR_WAVES.size():
+			for i in WAR_WAVES[_waves]:
+				pirates.append(_war_fighter(3 - joined, i))
+			_waves += 1
+			target = pirates[0]
+			say("MORE OF THEM COMING IN")
+			events.append(["wave", _war_at])
+		else:
+			won = true
+			say("THEY ARE BREAKING OFF!", 4.0)
+	_pick_targets()
 
 
 ## A hauler on its run, with pirates on it if it is being attacked.
@@ -288,8 +438,9 @@ func stand_down() -> void:
 
 ## The ship has docked: pirates give up, and the same wave waits for the next time you arm.
 func leave() -> void:
-	if ambush == 0 and pirates.any(func(p: Pirate) -> bool: return not p.patrol and not p.raid):
+	if ambush == 0 and pirates.any(func(p: Pirate) -> bool: return not p.patrol and not p.raid and p.side == 0):
 		wave -= 1
+	close_battle()
 	hold_fire = false
 	civilians.clear()
 	convoy = null
@@ -441,7 +592,8 @@ func step(delta: float, flight: Flight, firing: bool, power: Array, rocks: Array
 	if firing and _shot_wait <= 0.0 and energy >= SHOT_ENERGY:
 		_fire(flight)
 
-	for p in pirates:
+	_war_step()
+	for p in pirates + allies + neutrals:
 		_fly(p, delta, flight, rocks)
 	_move_shots(delta, flight, power, rocks)
 	_move_missiles(delta)
@@ -483,6 +635,9 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 	# A raider stays on the hauler until you hit it.
 	var chasing: bool = p.prey != null and p.prey.alive() and p.hits <= 0.0
 	var goal := p.prey.position if chasing else flight.position
+	# Those who are not after you stay with their own fight.
+	if not chasing and p.side != 0 and (p.side == joined or joined == 0):
+		goal = p.home
 	var to := goal - p.position
 	var distance := to.length()
 	var engines: bool = p.parts["ENGINES"] > 0.0
@@ -499,7 +654,7 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 		p.forward = p.forward.rotated(axis, minf(angle, turn)).normalized()
 	var speed := PIRATE_SPEED * (1.0 if engines else 0.15)
 	# Ones left far behind hurry back into the fight.
-	if engines and distance > 500.0 and ambush == 0 and not p.patrol and not p.raid:
+	if engines and distance > 500.0 and ambush == 0 and not p.patrol and not p.raid and p.side == 0:
 		speed *= 2.0
 	p.velocity = p.velocity.lerp(p.forward * speed, 1.0 - exp(-1.5 * delta))
 	p.position += p.velocity * delta
@@ -513,11 +668,15 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 	var aimed := p.forward.angle_to(to) < deg_to_rad(22.0)
 	if p.patrol and hold_fire:
 		return
+	var mine_or_idle := p.side != 0 and (p.side == joined or joined == 0)
+	if mine_or_idle and not chasing:
+		return
 	if p.parts["GUNS"] > 0.0 and p.cooldown <= 0.0 and distance < PIRATE_RANGE and aimed:
 		var s := Shot.new()
 		s.mine = false
 		s.position = p.position + p.forward * 8.0
-		s.at_prey = chasing
+		s.victim = p.prey if chasing else null
+		s.friendly = joined != 0 and p.side == joined
 		var spot := lead(s.position, goal, p.prey.velocity if chasing else flight.velocity, PIRATE_SHOT_SPEED)
 		spot += Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * distance * 0.018
 		s.velocity = (spot - s.position).normalized() * PIRATE_SHOT_SPEED
@@ -550,10 +709,15 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 					events.append(["spark", s.position, p])
 					spent = true
 					break
-		elif s.at_prey:
-			if convoy != null and _crosses(from, s.position, convoy.position, convoy.radius):
-				hurt(convoy, PREY_DAMAGE, "HULL")
-				events.append(["spark", s.position, convoy])
+		elif s.victim != null:
+			var v := s.victim
+			if v.alive() and _crosses(from, s.position, v.position, v.radius):
+				if v.side == 0:
+					hurt(v, PREY_DAMAGE, "HULL")
+				elif joined != 0:
+					# Nobody falls before you have taken a side.
+					hurt(v, WAR_DAMAGE, "HULL")
+				events.append(["spark", s.position, v])
 				spent = true
 		elif _crosses(from - flight.velocity * delta, s.position, flight.position, 5.0):
 			hurt_player(PIRATE_SHOT_DAMAGE, -s.velocity.normalized())
@@ -590,7 +754,7 @@ func _move_missiles(delta: float) -> void:
 ## Lets the law know the player has hit something that is not a pirate.
 func _struck(p: Pirate, damage: float) -> void:
 	p.hits += damage
-	if p.faction >= 0:
+	if p.faction >= 0 and p.side == 0:
 		events.append(["struck", p.position, p])
 
 
@@ -623,10 +787,11 @@ func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 		events.append(["shield_down", from])
 	if hull <= 0.0:
 		lost = RESPAWN_AFTER
-		_lost_to_patrol = patrolled() or raiding()
+		_lost_to_patrol = patrolled() or raiding() or battle
 		hold_fire = false
 		events.append(["lost", Vector3.ZERO])
 		pirates.clear()
+		close_battle()
 		shots.clear()
 		missiles.clear()
 		target = null
@@ -643,6 +808,11 @@ func _bury() -> void:
 				convoy = null
 			if target == p:
 				target = null
+	for list: Array[Pirate] in [allies, neutrals]:
+		for p in list.duplicate():
+			if not p.alive():
+				events.append(["boom", p.position, p])
+				list.erase(p)
 	if pirates.is_empty():
 		return
 	var kept: Array[Pirate] = []
@@ -662,6 +832,8 @@ func _bury() -> void:
 	if target == null and not pirates.is_empty():
 		target = pirates[0]
 	if died and pirates.is_empty():
+		if battle:
+			return
 		if law:
 			say("PATROL DOWN", 4.0)
 			return
