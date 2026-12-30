@@ -815,7 +815,11 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	# Pirates on the way pull the ship out.
 	_home(main)
 	main.economy.port = "kestrel"
+	# No cry for help on the way, or the drive would go to that instead.
 	main.economy.trade.raid_in = 10000.0
+	for hauler in main.economy.trade.haulers:
+		hauler.state = Trade.State.ROUTE
+	main._unmark()
 	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
 	main.cruise.engage(main.flight, "picket")
 	main.cruise.autopilot = true
@@ -1177,6 +1181,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	var ring := "gate:%d" % next
 	check(main.docking.system.gates().size() == atlas.gates(home).size(), "one gate for each system linked to")
 	main.set_course(-1)
+	main._shift(main.docking.system.reframe(ring))  # exact numbers need measuring from close by
 	_free_at(main, main.docking.system.local(ring) + Vector3(0, 0, 300), main.docking.system.local(ring))
 	main.flight.throttle = 0.5
 	for i in 1200:
