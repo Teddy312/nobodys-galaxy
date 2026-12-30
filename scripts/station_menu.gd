@@ -6,6 +6,8 @@ extends Control
 signal launch_pressed
 signal restart_pressed
 signal changed                  ## something was bought, sold or taken: worth saving
+signal accepted(job: Economy.Job)
+signal gps_asked(job: Economy.Job)
 
 ## In the cockpit picture's own 360x780 pixels.
 const PANEL := Rect2(14, 456, 332, 262)
@@ -13,6 +15,14 @@ const TALK := Rect2(20, 482, 320, 66)
 const BUTTONS := ["MECHANIC", "DOCK CHIEF", "MARKET", "JOB BOARD", "BAR", "YOUR SHIP"]
 const LAUNCH_HIT := Rect2(90, 668, 180, 42)     ## also BACK on the inner pages
 const RESTART_HIT := Rect2(236, 640, 100, 20)
+## The job board needs more room than the rest.
+const TALL := Rect2(14, 250, 332, 468)
+const LIST := Rect2(20, 286, 320, 372)
+const ROW := 34.0
+const HEADING := 18.0
+const NO_HIT := Rect2(20, 624, 156, 36)      ## DECLINE, or SET GPS
+const YES_HIT := Rect2(184, 624, 156, 36)    ## ACCEPT, or COMPLETE
+const DRAG := 8.0               ## a finger that moves further than this is scrolling
 
 const MECHANIC := "RUE, MECHANIC"
 const CHIEF := "OKORO, DOCK CHIEF"
@@ -44,12 +54,25 @@ var lines: Array = []
 var note := ""                  ## one line at the foot of an inner page
 var _chief_line := 0
 var _sure := false              ## START OVER has been tapped once
+var viewing: Economy.Job        ## the job whose details are up, or null for the list
+var scroll := 0.0
+var _reward: Array = []         ## what the last job handed in gave
+var _list := Control.new()      ## the scrolling part, which clips what runs off it
+var _down: Variant              ## where a finger came down on the list, or null
+var _from := 0.0                ## the scroll when it did
+var _dragged := false
 var _time := 0.0
 
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_list.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_list.clip_contents = true
+	_list.visible = false
+	_list.draw.connect(_draw_list)
+	add_child(_list)
 
 
 static func button_rect(i: int) -> Rect2:
@@ -65,8 +88,60 @@ static func sell_rect(good: int) -> Rect2:
 	return Rect2(280, 496 + good * 23, 56, 20)
 
 
-static func take_rect(slot: int) -> Rect2:
-	return Rect2(268, 484 + slot * 38, 68, 32)
+static func loot_rect(i: int) -> Rect2:
+	return Rect2(268, 420 + i * 18, 68, 16)
+
+
+## The job list, top to bottom: {"heading"} or {"job", "slot"}. Slot -1 is one of yours.
+func job_rows() -> Array:
+	var rows: Array = []
+	if not economy.jobs.is_empty():
+		rows.append({"heading": "YOUR JOBS %d/%d" % [economy.jobs.size(), Economy.MAX_JOBS]})
+		for job in economy.jobs:
+			rows.append({"job": job, "slot": -1})
+	var board: Array = economy.boards[here()]
+	for type: Array in Economy.TYPES:
+		var under: Array = []
+		for slot in board.size():
+			if (type[1] as Array).has(board[slot].kind):
+				under.append({"job": board[slot], "slot": slot})
+		if not under.is_empty():
+			rows.append({"heading": type[0]})
+			rows.append_array(under)
+	return rows
+
+
+static func _height(row: Dictionary) -> float:
+	return HEADING if row.has("heading") else ROW
+
+
+func _longest_scroll() -> float:
+	var total := 0.0
+	for row: Dictionary in job_rows():
+		total += _height(row)
+	return maxf(total - LIST.size.y, 0.0)
+
+
+## Where a row is on the panel just now, in art pixels.
+func row_rect(i: int) -> Rect2:
+	var rows := job_rows()
+	var y := LIST.position.y - scroll
+	for n in i:
+		y += _height(rows[n])
+	return Rect2(LIST.position.x, y, LIST.size.x, _height(rows[i]))
+
+
+## Scrolls a job into view and returns where it is, or an empty box if it is not listed.
+func show_job(job: Economy.Job) -> Rect2:
+	var rows := job_rows()
+	for i in rows.size():
+		if rows[i].get("job") == job:
+			var r := row_rect(i)
+			scroll = clampf(scroll + maxf(r.end.y - LIST.end.y, 0.0) - maxf(LIST.position.y - r.position.y, 0.0),
+				0.0, _longest_scroll())
+			queue_redraw()
+			return row_rect(i)
+	return Rect2()
 
 
 static func upgrade_rect(i: int) -> Rect2:
@@ -81,11 +156,16 @@ func open(news: Array = []) -> void:
 	visible = true
 	page = ""
 	note = ""
+	viewing = null
+	_down = null
+	_list.visible = false
 	_time = 0.0
 	var who: Dictionary = PEOPLE[Economy.kind(here())]
 	var latest: Array = economy.trade.news
 	if not news.is_empty():
 		_say(who["chief"], news.slice(0, 3))
+	elif economy.jobs.any(economy.can_complete):
+		_say(who["chief"], ["JOB READY TO HAND IN.", "OPEN THE JOB BOARD."])
 	elif combat.hull < 100.0 or combat.ammo < Combat.MISSILES:
 		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES. TAP MECHANIC AND I'LL", "PATCH HER UP."])
 	elif StarSystem.outpost(here()):
@@ -105,6 +185,17 @@ func tick(delta: float) -> void:
 	_time += delta
 	modulate.a = clampf(_time / 0.3, 0.0, 1.0)
 	queue_redraw()
+
+
+## Keeps the list's own window over its place on the panel.
+func _process(_delta: float) -> void:
+	_list.visible = visible and page == "JOB BOARD" and viewing == null and economy != null
+	if not _list.visible:
+		return
+	_list.position = to_canvas(LIST.position)
+	_list.size = LIST.size * art_scale()
+	scroll = clampf(scroll, 0.0, _longest_scroll())
+	_list.queue_redraw()
 
 
 func art_scale() -> float:
@@ -140,6 +231,11 @@ func press(at: Vector2) -> void:
 		Input.vibrate_handheld(60)
 		if page == "":
 			launch_pressed.emit()
+		elif viewing != null:
+			sound.play("click")
+			viewing = null
+			note = ""
+			queue_redraw()
 		else:
 			sound.play("click")
 			page = ""
@@ -161,6 +257,13 @@ func press(at: Vector2) -> void:
 
 
 func _press_market(art: Vector2) -> void:
+	for i in mini(economy.loot.size(), 3):
+		if loot_rect(i).grow(1).has_point(art):
+			var thing: String = economy.loot[i]
+			note = "SOLD %s FOR %d CR" % [thing, economy.sell_loot(i)]
+			sound.play("click")
+			changed.emit()
+			return
 	for i in Economy.GOODS.size():
 		var moved := -1
 		if buy_rect(i).grow(1).has_point(art):
@@ -177,13 +280,97 @@ func _press_market(art: Vector2) -> void:
 			changed.emit()
 
 
+## On the job page a touch is only a tap if the finger comes up where it went down.
 func _press_jobs(art: Vector2) -> void:
-	for slot in Economy.BOARD_SIZE:
-		if take_rect(slot).grow(2).has_point(art):
-			var no := economy.take(slot)
-			note = no if no != "" else "TAKEN. GOOD LUCK."
-			sound.play("click" if no == "" else "deny")
+	if viewing == null:
+		if LIST.has_point(art):
+			_down = art
+			_from = scroll
+			_dragged = false
+		return
+	var mine := economy.jobs.has(viewing)
+	var slot: int = economy.boards[here()].find(viewing)
+	if NO_HIT.grow(3).has_point(art):
+		sound.play("click")
+		if mine:
+			gps_asked.emit(viewing)
+			note = "GPS SET."
 			changed.emit()
+		else:
+			viewing = null
+			note = ""
+	elif YES_HIT.grow(3).has_point(art):
+		if mine:
+			var news := economy.complete(viewing)
+			if news.is_empty():
+				note = _why_not(viewing)
+				sound.play("deny")
+				return
+			viewing = null
+			note = ""
+			_reward = news
+			sound.play("cleared")
+			Input.vibrate_handheld(120)
+		elif slot < 0:
+			note = "SOMEONE ELSE TOOK IT."
+			sound.play("deny")
+			return
+		else:
+			var no := economy.take(slot)
+			if no != "":
+				note = no
+				sound.play("deny")
+				return
+			accepted.emit(viewing)
+			viewing = null
+			note = "TAKEN. GPS SET."
+			sound.play("click")
+		changed.emit()
+
+
+func drag(at: Vector2) -> void:
+	if _down == null:
+		return
+	var art := (at - art_origin()) / art_scale()
+	_dragged = _dragged or art.distance_to(_down) > DRAG
+	if _dragged:
+		scroll = clampf(_from + (_down as Vector2).y - art.y, 0.0, _longest_scroll())
+		queue_redraw()
+
+
+func release(at: Vector2) -> void:
+	if _down == null:
+		return
+	drag(at)
+	var art: Vector2 = _down
+	_down = null
+	if _dragged or page != "JOB BOARD":
+		return
+	var rows := job_rows()
+	for i in rows.size():
+		if rows[i].has("job") and row_rect(i).has_point(art):
+			viewing = rows[i].job
+			note = ""
+			_reward = []
+			sound.play("click")
+			queue_redraw()
+			return
+
+
+func _why_not(job: Economy.Job) -> String:
+	if not job.done and not job.courier():
+		return "THE GOAL IS NOT MET YET."
+	if job.system != economy.system:
+		return "HAND IN AT %s, IN ITS SYSTEM." % _turn_in_name(job)
+	return "HAND IN AT %s." % _turn_in_name(job)
+
+
+func _turn_in_name(job: Economy.Job) -> String:
+	if job.courier():
+		return job.place
+	if job.system == economy.system and Economy.PORT_SHORT.has(job.from):
+		return Economy.PORT_SHORT[job.from]
+	return "THE STATION THAT ASKED"
 
 
 func _press_ship(art: Vector2) -> void:
@@ -249,6 +436,9 @@ func _choose(what: String) -> void:
 			page = what
 			note = ""
 			_sure = false
+			viewing = null
+			scroll = 0.0
+			_reward = []
 
 
 ## Over a drink at an outpost you may hear where the pirates put in.
@@ -266,8 +456,13 @@ func _tell_of_den(who: String) -> bool:
 func _input(event: InputEvent) -> void:
 	if not visible or map_open or _time < 0.4:
 		return
-	if event is InputEventScreenTouch and event.pressed:
-		press(make_input_local(event).position)
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			press(make_input_local(event).position)
+		else:
+			release(make_input_local(event).position)
+	elif event is InputEventScreenDrag:
+		drag(make_input_local(event).position)
 
 
 func _button(r: Rect2, text: String, on: bool) -> void:
@@ -284,13 +479,18 @@ func _draw() -> void:
 		return
 	var s := art_scale()
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
-	Pixel.plate(self, PANEL, Color(Holo.INK, 0.94), Holo.BLUE, Holo.DIM)
+	var panel := PANEL
+	if page == "JOB BOARD":
+		panel = TALL
+	elif page == "MARKET" and not economy.loot.is_empty():
+		panel = Rect2(PANEL.position.x, 388, PANEL.size.x, PANEL.end.y - 388)
+	Pixel.plate(self, panel, Color(Holo.INK, 0.94), Holo.BLUE, Holo.DIM)
 	var title: String = Economy.PORT_NAMES[here()] if page == "" else page
-	_write(PANEL.position.x + 8, PANEL.position.y + 9, title, Holo.LIGHT)
+	_write(panel.position.x + 8, panel.position.y + 9, title, Holo.LIGHT)
 	var right := "%d CR" % economy.credits
 	if page == "" and StarSystem.hangar(here()):
 		right = "PAD %02d   %s" % [docking.pad + 1, right]
-	_write(PANEL.end.x - 8 - Pixel.width(right, 1), PANEL.position.y + 9, right, Holo.ORANGE)
+	_write(panel.end.x - 8 - Pixel.width(right, 1), panel.position.y + 9, right, Holo.ORANGE)
 
 	match page:
 		"":
@@ -323,10 +523,20 @@ func _draw_front() -> void:
 	for i in lines.size():
 		_write(TALK.position.x + 8, TALK.position.y + 22 + i * 14, lines[i], Holo.CREAM)
 	for i in BUTTONS.size():
-		_button(button_rect(i), BUTTONS[i], true)
+		var text: String = BUTTONS[i]
+		if text == "JOB BOARD" and economy.jobs.any(economy.can_complete):
+			Pixel.plate(self, button_rect(i), Holo.GLASS, Holo.ORANGE, Holo.INK)
+			Pixel.centred(self, button_rect(i).get_center(), "JOB BOARD !", 1, Holo.ORANGE)
+		else:
+			_button(button_rect(i), text, true)
 
 
 func _draw_market() -> void:
+	for i in mini(economy.loot.size(), 3):
+		var r := loot_rect(i)
+		_write(22, r.position.y + 5, "RARE: %s" % economy.loot[i], Holo.ORANGE)
+		_write(196, r.position.y + 5, "%d CR" % Economy.loot_price(economy.loot[i]), Holo.GREEN)
+		_button(r, "SELL", true)
 	var away := Economy.other(here())
 	var old := economy.age(away)
 	_write(82, 483, "HERE", Holo.BLUE)
@@ -348,25 +558,113 @@ func _draw_market() -> void:
 
 
 func _draw_jobs() -> void:
-	for slot in Economy.BOARD_SIZE:
-		var job: Economy.Job = economy.boards[here()][slot]
-		var r := Rect2(20, 482 + slot * 38, 320, 36)
-		Pixel.plate(self, r, Holo.GLASS, Holo.DIM, Holo.INK)
-		if job.kind == "":
-			_write(28, r.position.y + 14, "NOTHING POSTED YET", Holo.DIM)
+	if viewing != null:
+		_draw_job()
+		return
+	# Two lines above the list: what a job just gave, or how much room there is.
+	if _reward.is_empty():
+		_write(22, 270, note if note != "" else "HOLD %d/%d" % [economy.used(), economy.hold()], Holo.CYAN)
+		return
+	_write(22, 265, "  ".join(_reward.slice(0, 1)), Holo.GREEN)
+	_write(22, 276, "  ".join(_reward.slice(1)), Holo.ORANGE)
+
+
+## The rows of the list, drawn inside the window that clips them.
+func _draw_list() -> void:
+	var s := art_scale()
+	_list.draw_set_transform(-LIST.position * s, 0.0, Vector2(s, s))
+	var rows := job_rows()
+	for i in rows.size():
+		var r := row_rect(i)
+		if r.end.y < LIST.position.y or r.position.y > LIST.end.y:
 			continue
-		_write(28, r.position.y + 7, job.title(), Holo.CREAM)
-		var pay := "PAYS %d CR" % job.pay
-		if job.kind == "RUSH":
-			pay += "  IN %dS" % roundi(job.left)
-		_write(28, r.position.y + 21, pay, Holo.GREEN)
-		_button(take_rect(slot), "TAKE", economy.jobs.size() < Economy.MAX_JOBS and economy.used() + job.space() <= economy.hold())
-	_write(22, 600, "YOUR JOBS %d/%d   HOLD %d/%d" % [economy.jobs.size(), Economy.MAX_JOBS, economy.used(), economy.hold()], Holo.ORANGE)
-	for i in economy.jobs.size():
-		var job: Economy.Job = economy.jobs[i]
-		var extra := "  %dS" % ceili(job.left) if job.kind == "RUSH" else ""
-		_write(22, 614 + i * 12, job.title() + extra, Holo.CYAN)
-	_write(22, 654, note, Holo.CYAN)
+		if rows[i].has("heading"):
+			Pixel.text(_list, Vector2(r.position.x + 2, r.position.y + 7), rows[i].heading, 1, Holo.ORANGE)
+			_list.draw_rect(Rect2(r.position.x, r.end.y - 2, r.size.x - 6, 1), Holo.DIM)
+			continue
+		var job: Economy.Job = rows[i].job
+		var mine: bool = rows[i].slot < 0
+		var ready := mine and economy.can_complete(job)
+		var box := Rect2(r.position, Vector2(r.size.x - 6, r.size.y - 2))
+		Pixel.plate(_list, box, Holo.GLASS, Holo.GREEN if ready else Holo.CYAN if mine else Holo.DIM, Holo.INK)
+		Pixel.text(_list, box.position + Vector2(7, 6), job.title(), 1, Holo.CREAM)
+		var line := "PAYS %d CR" % job.pay
+		if job.kind == "RUSH" and not job.done:
+			line += "  IN %dS" % ceili(job.left)
+		Pixel.text(_list, box.position + Vector2(7, 19), line, 1, Holo.GREEN)
+		var state := "READY!" if ready else "DONE" if job.done and not job.courier() else ">"
+		Pixel.text(_list, Vector2(box.end.x - 7 - Pixel.width(state, 1), box.position.y + 19), state, 1, Holo.GREEN if ready else Holo.BLUE)
+	var longest := _longest_scroll()
+	if longest > 0.0:
+		var bar := LIST.size.y * LIST.size.y / (LIST.size.y + longest)
+		_list.draw_rect(Rect2(LIST.end.x - 3, LIST.position.y, 3, LIST.size.y), Color(Holo.DIM, 0.35))
+		_list.draw_rect(Rect2(LIST.end.x - 3, LIST.position.y + (LIST.size.y - bar) * scroll / longest, 3, bar), Holo.BLUE)
+
+
+## What the job is, in words.
+func _describe(job: Economy.Job) -> Array:
+	var station := _turn_in_name(job)
+	match job.kind:
+		"HAUL":
+			return ["A TRADER NEEDS %d CRATES TAKEN TO %s. THEY TAKE UP ROOM IN YOUR HOLD UNTIL YOU HAND THEM OVER." % [job.size, station],
+				"DOCK AT %s AND COMPLETE THE JOB THERE." % station]
+		"RUSH":
+			return ["THE CLINIC AT %s IS OUT OF MEDICINE. IT HAS TO BE THERE BEFORE THE CLOCK RUNS OUT." % station,
+				"DOCK AT %s IN TIME AND COMPLETE THE JOB THERE." % station]
+		"HUNT":
+			var where: String = Economy.PORT_SHORT.get(Economy.other(job.from), "THE OUTPOST")
+			return ["PIRATES ARE PREYING ON THE RUN TO %s. GET CLEAR OF THE STATIONS, ARM YOUR GUNS AND THEY WILL COME." % where,
+				"DESTROY THEM, THEN REPORT BACK TO %s." % station]
+		"SCAN":
+			return ["SURVEYORS WANT FRESH READINGS OF %s. FLY THERE AND KEEP YOUR NOSE ON IT WHILE THE SCANNER WORKS." % job.target_name,
+				"SCAN %s, THEN BRING THE DATA BACK TO %s." % [job.target_name, station]]
+	return ["A CARGO POD WAS LOST OVER %s. SOMEONE WANTS IT BACK AND IS NOT SAYING WHAT IS INSIDE." % job.target_name,
+		"FLY INTO THE POD TO PICK IT UP, THEN BRING IT BACK TO %s." % station]
+
+
+func _draw_job() -> void:
+	var mine := economy.jobs.has(viewing)
+	var job := viewing
+	var y := 274.0
+	for type: Array in Economy.TYPES:
+		if (type[1] as Array).has(job.kind):
+			_write(22, y, "%s JOB" % type[0], Holo.ORANGE)
+	y += 18
+	for line: String in _wrap(job.title(), 26):
+		Pixel.text(self, Vector2(22, y), line, 2, Holo.LIGHT)
+		y += 20
+	y += 8
+	var text := _describe(job)
+	for line: String in _wrap(text[0], 50):
+		_write(22, y, line, Holo.CREAM)
+		y += 13
+	y += 12
+	_write(22, y, "GOAL", Holo.BLUE)
+	y += 15
+	for line: String in _wrap(text[1], 50):
+		_write(22, y, line, Holo.CREAM)
+		y += 13
+	if mine and job.kind == "HUNT" and not job.done:
+		_write(22, y, "%d STILL TO GO." % job.size, Holo.ORANGE)
+		y += 13
+	y += 12
+	_write(22, y, "REWARD", Holo.BLUE)
+	y += 15
+	var faction: int = Law.OWNERS.get(job.turn_in(), Law.LAWGIVER)
+	_write(22, y, "%d CREDITS" % job.pay, Holo.GREEN)
+	_write(22, y + 13, "%s REPUTATION +%d" % [Law.SHORT[faction], job.rep], Holo.GREEN)
+	_write(22, y + 26, "SOMETIMES RARE LOOT", Holo.ORANGE)
+	if job.kind == "RUSH" and not job.done:
+		_write(22, y + 44, "TIME LEFT: %dS" % ceili(job.left), Holo.RED)
+	if job.space() > 0 and not mine:
+		_write(22, y + 57, "NEEDS %d HOLD SPACE (%d FREE)" % [job.space(), economy.hold() - economy.used()], Holo.BLUE)
+	_write(22, 610, note, Holo.CYAN)
+	if mine:
+		_button(NO_HIT, "SET GPS", true)
+		_button(YES_HIT, "COMPLETE JOB", economy.can_complete(job))
+	else:
+		_button(NO_HIT, "DECLINE", true)
+		_button(YES_HIT, "ACCEPT & SET GPS", economy.jobs.size() < Economy.MAX_JOBS and economy.used() + job.space() <= economy.hold())
 
 
 func _draw_ship() -> void:

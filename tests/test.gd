@@ -249,6 +249,7 @@ func _run_all() -> void:
 	_test_real_ships(main)
 	_test_economy()
 	await _test_loop(main, c)
+	await _test_jobs(main, c)
 	await _test_cruise(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
@@ -532,8 +533,12 @@ func _test_economy() -> void:
 	var job: Economy.Job = e.boards["kestrel"][0]
 	check(job.kind == "HAUL" and e.take(0) == "" and e.used() == job.size, "a hauling job takes up hold space")
 	money = e.credits
+	check(e.complete(job).is_empty() and e.jobs.size() == 1, "it cannot be handed in before you get there")
 	e.arrive("picket")
-	check(e.credits == money + job.pay and e.jobs.is_empty(), "delivering it pays")
+	check(e.credits == money and e.jobs.size() == 1 and e.can_complete(job), "docking does not hand it in for you")
+	var standing: float = e.law.standing[Law.OWNERS.picket]
+	check(not e.complete(job).is_empty() and e.jobs.is_empty() and e.credits == money + job.pay, "COMPLETE pays")
+	check(e.law.standing[Law.OWNERS.picket] == standing + job.rep, "and earns reputation")
 	var rush := Economy.Job.new()
 	rush.kind = "RUSH"
 	rush.size = 2
@@ -547,9 +552,28 @@ func _test_economy() -> void:
 	hunt.pay = 80
 	e.jobs.append(hunt)
 	money = e.credits
+	hunt.system = e.system
+	e.port = "kestrel"
 	e.killed()
 	e.killed()
-	check(e.jobs.is_empty() and e.credits == money + 80 + 2 * Economy.KILL_PAY, "kills pay, and finish a hunt")
+	check(hunt.done and e.jobs.size() == 1 and e.credits == money + 2 * Economy.KILL_PAY, "kills pay salvage, and meet a hunt's goal")
+	e.complete(hunt)
+	check(e.jobs.is_empty() and e.credits == money + 2 * Economy.KILL_PAY + 80, "the hunt pays when handed in")
+	e.loot.clear()
+	var finds := 0
+	for i in 400:
+		var one := Economy.Job.new()
+		one.kind = "FETCH"
+		one.system = e.system
+		one.done = true
+		e.jobs.append(one)
+		e.complete(one)
+	finds = e.loot.size()
+	check(finds > 40 and finds < 130, "a job now and then turns up a rare find (%d in 400)" % finds)
+	money = e.credits
+	var thing: String = e.loot[0]
+	check(e.sell_loot(0) == Economy.loot_price(thing) and e.credits == money + Economy.loot_price(thing), "which can be sold")
+	e.loot.clear()
 	e.credits = 700
 	check(e.upgrade("HOLD") and e.hold() == 20 and e.credits == 100 and not e.upgrade("GUNS"), "upgrades cost money")
 	e.cargo[2] = 3
@@ -576,8 +600,15 @@ func _test_loop(main: Node, c: Controls) -> void:
 	tap.call(StationMenu.LAUNCH_HIT)
 	check(h.page == "" and main.docked, "BACK returns to the station menu")
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("JOB BOARD")))
-	tap.call(StationMenu.take_rect(0))
-	check(e.jobs.size() == 1, "the job board gives work")
+	var haul: Economy.Job = e.boards["kestrel"][0]
+	_tap_job(h, haul)
+	check(h.viewing == haul and e.jobs.is_empty(), "tapping a job shows it, and takes nothing")
+	tap.call(StationMenu.NO_HIT)
+	check(h.viewing == null and e.jobs.is_empty() and e.boards["kestrel"][0] == haul, "DECLINE goes back to the list")
+	_tap_job(h, haul)
+	tap.call(StationMenu.YES_HIT)
+	check(e.jobs.size() == 1 and h.viewing == null and h.page == "JOB BOARD", "ACCEPT takes the job")
+	check(e.picked == "picket", "and sets the GPS")
 	tap.call(StationMenu.LAUNCH_HIT)
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("BAR")))
 	check(e.seen.has("picket"), "the bar gives a price tip")
@@ -624,7 +655,13 @@ func _test_loop(main: Node, c: Controls) -> void:
 		if main.docked:
 			break
 	check(main.docked and e.port == "picket" and h.visible, "coming close and slow lands you on the deck")
-	check(e.credits > money and e.jobs.is_empty(), "and pays for the delivery")
+	check(e.credits == money and e.jobs.size() == 1, "docking does not pay by itself")
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("JOB BOARD")))
+	await create_timer(0.1).timeout
+	_tap_job(h, e.jobs[0])
+	tap.call(StationMenu.YES_HIT)
+	check(e.credits > money and e.jobs.is_empty(), "COMPLETE JOB pays for the delivery")
+	tap.call(StationMenu.LAUNCH_HIT)
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("MARKET")))
 	await create_timer(0.1).timeout
 	money = e.credits
@@ -639,6 +676,108 @@ func _test_loop(main: Node, c: Controls) -> void:
 	for i in 60 * 6:
 		main._physics_process(1.0 / 60.0)
 	check(main.docked and e.port == "kestrel" and main.combat.hull == 100.0, "losing the ship tows you home")
+
+
+## Scrolls to a job on the board and taps it.
+func _tap_job(h: StationMenu, job: Economy.Job) -> void:
+	var r := h.show_job(job)
+	h.press(h.to_canvas(r.get_center()))
+	h.release(h.to_canvas(r.get_center()))
+
+
+## Saved games, scrolling, scanning and picking up pods.
+func _test_jobs(main: Node, c: Controls) -> void:
+	main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var h: StationMenu = main.hangar
+	var tap := func(r: Rect2) -> void:
+		h.press(h.to_canvas(r.get_center()))
+		h.release(h.to_canvas(r.get_center()))
+	# The fault Jessie met: a job taken after the game is reopened never paid.
+	main.save()
+	main._begin(Economy.new())
+	e = main.economy
+	main.dock("kestrel")
+	check(e.boards["kestrel"].all(func(j: Economy.Job) -> bool: return j.system == e.system), "after reopening, the board's jobs know where they are")
+	e.take(0)
+	var haul: Economy.Job = e.jobs[0]
+	e.arrive(haul.to)
+	check(e.can_complete(haul), "so they can be handed in")
+	# A job already stuck in a save is put right.
+	haul.system = -1
+	main.save()
+	main._begin(Economy.new())
+	e = main.economy
+	check(e.jobs.size() == 1 and e.jobs[0].system == e.system, "a job stuck by the old fault is mended")
+	e.jobs.clear()
+	main.dock("kestrel")
+
+	var named := e.boards["kestrel"].filter(func(j: Economy.Job) -> bool: return j.target != "") as Array
+	check(named.all(func(j: Economy.Job) -> bool: return j.target_name == StarSystem.NAMES[j.target]), "jobs name real worlds")
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("JOB BOARD")))
+	var headings := h.job_rows().filter(func(r: Dictionary) -> bool: return r.has("heading")).map(func(r: Dictionary) -> String: return r.heading)
+	check(headings == ["COURIER", "HUNTING", "SCANNING", "RETRIEVAL"], "jobs are listed by sort")
+	var from := h.to_canvas(StationMenu.LIST.get_center())
+	h.press(from)
+	h.drag(from + Vector2(0, -200) * h.art_scale())
+	h.release(from + Vector2(0, -200) * h.art_scale())
+	check(h.scroll > 100.0 and h.viewing == null, "the list scrolls under a finger without opening a job")
+
+	var kinds := {}
+	for job: Economy.Job in e.boards["kestrel"]:
+		kinds[job.kind] = job
+	var scan: Economy.Job = kinds["SCAN"]
+	var fetch: Economy.Job = kinds["FETCH"]
+	for job: Economy.Job in [scan, fetch]:
+		_tap_job(h, job)
+		tap.call(StationMenu.YES_HIT)
+	check(e.jobs.size() == 2 and main.docking.system.sites.has(fetch.pod()), "a retrieval job puts a pod out there")
+	check(e.picked == fetch.pod() and e.usual_course() == fetch.pod(), "and the GPS points at it")
+	tap.call(StationMenu.LAUNCH_HIT)
+	tap.call(StationMenu.LAUNCH_HIT)
+	for i in int(Docking.LIFT_TIME * 60) + 5:
+		main._physics_process(1.0 / 60.0)
+	main.docking.phase = Docking.Phase.FREE
+	main.docking.inside = false
+	main.docking.leaving = false
+
+	# The drive takes you to the pod.
+	main.docking.system.reframe(scan.target)
+	var system: StarSystem = main.docking.system
+	var centre: Vector3 = main.cruise.centre(scan.target)
+	var above: Vector3 = centre + Vector3(0, 0, main.cruise.lock_of(scan.target))
+	_free_at(main, above, centre)
+	for i in 60 * 7:
+		main.flight.velocity = Vector3.ZERO
+		main.flight.throttle = 0.0
+		main._physics_process(1.0 / 60.0)
+	check(scan.done and e.picked == "kestrel", "holding your nose on a world scans it, and the GPS turns home")
+	main._shift(system.reframe(fetch.pod()))
+	var pod: Vector3 = system.local(fetch.pod())
+	_free_at(main, pod + Vector3(0, 0, 300), pod)
+	main.flight.velocity = Vector3.ZERO
+	main.cruise.engage(main.flight, e.usual_course())
+	main.cruise.stop()
+	main.flight.throttle = 1.0
+	for i in 60 * 15:
+		main._physics_process(1.0 / 60.0)
+		if fetch.done:
+			break
+	check(fetch.done and not system.sites.has(fetch.pod()), "flying into the pod picks it up")
+	var height: float = main.flight.position.distance_to(system.local(fetch.target))
+	check(absf(height - system.radius(fetch.target) * 1.12) < 2000.0, "and leaves you where you were")
+	main.docking.system.reframe("kestrel")
+	main.dock("kestrel")
+	var money: int = e.credits
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("JOB BOARD")))
+	await create_timer(0.1).timeout
+	for job: Economy.Job in [scan, fetch]:
+		_tap_job(h, job)
+		tap.call(StationMenu.YES_HIT)
+	check(e.jobs.is_empty() and e.credits == money + scan.pay + fetch.pay, "both pay when handed in")
+	main.restart()
+	await process_frame
 
 
 func _tap_art(c: Controls, r: Rect2) -> void:

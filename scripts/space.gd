@@ -32,6 +32,9 @@ var _spins: Array[Vector3] = []
 var _rng := RandomNumberGenerator.new()
 
 
+var _pods := {}               ## site name -> its model
+
+
 func _ready() -> void:
 	_rng.seed = 7
 	# Same width of view on every phone, so turning feels the same.
@@ -348,6 +351,7 @@ func advance(flight: Flight, delta: float) -> bool:
 	camera.transform = Transform3D(bank * flight.basis, flight.position)
 	place()
 	sky.look_from(flight.position, docking.system)
+	_show_pods(delta)
 	# The light comes from where the sun really is.
 	var sunward := docking.system.local("sun") - flight.position
 	if absf(sunward.normalized().y) < 0.99:
@@ -378,6 +382,28 @@ func advance(flight: Flight, delta: float) -> bool:
 			flight.bounce(normal)
 			hit = true
 	return hit
+
+
+## The cargo pods adrift, turning slowly, each with a light to find it by.
+func _show_pods(delta: float) -> void:
+	var sites := docking.system.sites
+	for name: String in _pods.keys():
+		if not sites.has(name):
+			_pods[name].queue_free()
+			_pods.erase(name)
+	for name: String in sites:
+		if not _pods.has(name):
+			var pod := Node3D.new()
+			var kit := MeshKit.new()
+			kit.box(Vector3.ZERO, Vector3(8, 8, 14), Color("#c8a24a"))
+			for end in [-8.0, 8.0]:
+				kit.box(Vector3(0, 0, end), Vector3(10, 10, 2), Color("#5a6078"))
+			kit.add_to(pod, MeshKit.material())
+			Glow.add(pod, Color(1.0, 0.75, 0.25, 0.8), 34.0)
+			add_child(pod)
+			_pods[name] = pod
+		_pods[name].position = docking.system.local(name)
+		_pods[name].rotate(Vector3(0.3, 1.0, 0.2).normalized(), delta * 0.6)
 
 
 func _update_dust(flight: Flight, delta: float) -> void:
