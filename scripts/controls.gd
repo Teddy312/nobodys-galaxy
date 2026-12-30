@@ -7,6 +7,7 @@ const SWIPE := 90.0         ## canvas units a thumb travels to turn the page
 const THROTTLE_TRAVEL := 72.0
 const TAP_TIME := 0.3       ## seconds; a shorter touch is a tap, a longer one a hold
 const TAP_SLOP := 30.0      ## canvas units a tapping thumb may wander
+const EDGE := 16            ## art pixels of picture mirrored past its edges, for when it moves
 
 var flight: Flight
 var tuning: Tuning
@@ -17,6 +18,7 @@ var sound: Sound
 var cruise: Cruise
 var economy: Economy
 var damage := Damage.new()
+var sway := Sway.new()
 var active := true          ## false while docked, when the hangar has the screen
 var flash := 0.0            ## red flash after a bump
 var tuning_open := false
@@ -451,7 +453,28 @@ func _art_space(extra := Transform2D.IDENTITY) -> void:
 		# Grown a touch while it shakes, so no gap opens at the sides.
 		var middle := Cockpit.ART / 2.0
 		jolt = Transform2D(0.0, Vector2.ONE * 1.025, 0.0, middle * -0.025 + damage.jolt)
-	draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, art_origin()) * jolt * extra)
+	var lean := Transform2D(0.0, sway.offset)
+	draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, art_origin()) * lean * jolt * extra)
+
+
+## The cockpit picture, carried on past its sides and bottom so that leaning
+## never opens a gap at the edge of the screen.
+func _draw_picture() -> void:
+	var w := Cockpit.ART.x
+	var h := Cockpit.ART.y
+	for x: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(-1, 2.0 * w)]:
+		for y: Vector2 in [Vector2(1, 0), Vector2(-1, 2.0 * h)]:
+			# x and y are each [scale, shift]: as it is, or mirrored about an edge.
+			var from := Rect2(Vector2.ZERO, Cockpit.ART)
+			if x.x < 0.0:
+				from.position.x = 0.0 if x.y == 0.0 else w - EDGE
+				from.size.x = EDGE
+			if y.x < 0.0:
+				from.position.y = h - EDGE
+				from.size.y = EDGE
+			_art_space(Transform2D(Vector2(x.x, 0), Vector2(0, y.x), Vector2(x.y, y.y)))
+			draw_texture_rect_region(_art, from, from)
+	_art_space()
 
 
 func _draw() -> void:
@@ -460,9 +483,8 @@ func _draw() -> void:
 	_draw_window_marks()
 	# Very tall screens have room above the picture: close the roof.
 	if art_origin().y > 0:
-		draw_rect(Rect2(0, 0, size.x, art_origin().y), Holo.HULL)
-	_art_space()
-	draw_texture(_art, Vector2.ZERO)
+		draw_rect(Rect2(0, 0, size.x, art_origin().y + EDGE * art_scale()), Holo.HULL)
+	_draw_picture()
 	_draw_monitors()
 	for screen in [Cockpit.LEFT, Cockpit.RADAR, Cockpit.RIGHT]:
 		_art_space(Cockpit.on_screen(screen))
@@ -478,6 +500,8 @@ func _draw() -> void:
 	_draw_hud()
 	_draw_card()
 	damage.draw_alarm(self, combat, top_row())
+	# The corner buttons stay still, like MAP.
+	_art_space(Transform2D(0.0, -sway.offset))
 	if active:
 		_button(tune_rect(), "BACK" if tuning_open else "TUNE", Holo.BLUE)
 	if tuning_open:
@@ -614,9 +638,9 @@ func _draw_hud() -> void:
 		Pixel.text(self, Vector2(box.end.x - 3 - Pixel.width(value, 1), box.position.y + 3), value, 1, Holo.LIGHT)
 	if _stick_finger >= 0:
 		var reach: float = tuning.values["thumb_range"] / art_scale()
-		var origin := to_art(_stick_origin)
+		var origin := to_art(_stick_origin) - sway.offset
 		draw_arc(origin, reach, 0, TAU, 48, Color(Holo.BLUE, 0.7), 1)
-		Pixel.disc(self, origin + (to_art(_stick_at) - origin).limit_length(reach), 18, Color(Holo.CYAN, 0.55))
+		Pixel.disc(self, origin + (to_art(_stick_at) - sway.offset - origin).limit_length(reach), 18, Color(Holo.CYAN, 0.55))
 	elif not (tuning_open or firing or missile_held):
 		Pixel.centred(self, Vector2(180, 416), "DRAG TO STEER", 1, Color(Holo.LIGHT, 0.75))
 
@@ -679,7 +703,7 @@ func _draw_course_mark(place: String, color := Holo.ORANGE) -> void:
 	if distance < _mark_range(place) or seen == null or not sight_rect().has_point(seen):
 		return
 	_art_space()
-	var p := to_art(seen).round()
+	var p := (to_art(seen) - sway.offset).round()
 	draw_polyline(PackedVector2Array([p + Vector2(0, -7), p + Vector2(7, 0), p + Vector2(0, 7),
 		p + Vector2(-7, 0), p + Vector2(0, -7)]), color, 1)
 	# The cry for help often lies on the way to a station, so its name goes underneath.
