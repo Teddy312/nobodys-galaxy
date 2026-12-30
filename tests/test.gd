@@ -432,9 +432,11 @@ func _test_rings() -> void:
 
 
 ## Coming into a hub the ship keeps level with the entrance, not with the drum's
-## turning floor, and only rolls onto the floor as it sets down.
+## turning floor. It only rolls onto the floor as it sets down, and off it as it
+## takes off.
 func _test_hub_docking() -> void:
 	var tilt_coming := 0.0
+	var tilt_leaving := 0.0
 	var tilt_heading_in := 0.0
 	var worst_jump := 0.0
 	var all_parked := true
@@ -456,7 +458,6 @@ func _test_hub_docking() -> void:
 		d.cleared = true
 		var result := ""
 		for i in 3000:
-			f.up = d.up_at(f.position)
 			f.step(1.0 / 60.0)
 			result = d.step(1.0 / 60.0, f)
 			tilt_coming = maxf(tilt_coming, absf(f.basis.x.y))
@@ -473,10 +474,24 @@ func _test_hub_docking() -> void:
 				tilt_heading_in = maxf(tilt_heading_in, absf(f.basis.x.y))
 		var want := d.turn() * d.park_basis(d.pad)
 		all_parked = all_parked and result == "docked" and d.pad == 24 + side and f.basis.is_equal_approx(want)
+		for i in 60:
+			d.step(1.0 / 60.0, f)
+		d.release(f)
+		time = 0.0
+		while result != "released" and time < 10.0:
+			var was := f.basis.get_rotation_quaternion()
+			result = d.step(1.0 / 60.0, f)
+			time += 1.0 / 60.0
+			worst_jump = maxf(worst_jump, was.angle_to(f.basis.get_rotation_quaternion()))
+		for i in 120:
+			f.step(1.0 / 60.0)
+			result = d.step(1.0 / 60.0, f)
+			tilt_leaving = maxf(tilt_leaving, maxf(absf(f.basis.x.y), 1.0 - f.basis.y.y))
 	check(tilt_coming < 0.01, "flying into a hub off centre, the entrance stays level (%.3f)" % tilt_coming)
 	check(tilt_heading_in < 0.01, "and still does once the hub takes over (%.3f)" % tilt_heading_in)
 	check(all_parked, "the ship still sets down square on any pad, floor or ceiling")
-	check(worst_jump < 0.05, "and rolls there smoothly (%.3f rad in a frame)" % worst_jump)
+	check(tilt_leaving < 0.01, "taking off, it is level with the exit again (%.3f)" % tilt_leaving)
+	check(worst_jump < 0.05, "and rolls on and off the floor smoothly (%.3f rad in a frame)" % worst_jump)
 
 
 func _test_station_shape() -> void:

@@ -30,7 +30,8 @@ paid, upgrade.
 - Near the station, tap REQUEST DOCK. Line up and fly into the entrance at
   35 m/s or less; once you are in, the station parks you on a free pad.
 - In a hub the ship stays level with the entrance while the drum of pads turns
-  round it, and only rolls onto its pad's floor as it sets down.
+  round it, and only rolls onto its pad's floor as it sets down. Taking off,
+  it levels with the exit again.
 - The rings outside every hub turn once a minute, and are solid where they are.
 - Docking ends a fight; weapons are locked indoors.
 - The station is built by `scripts/station_view.gd`, the other ships are run by
