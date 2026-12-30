@@ -52,7 +52,7 @@ func _init(seed_value := 0) -> void:
 	for i in HAULERS:
 		var h := Hauler.new()
 		_christen(h)
-		h.from = "kestrel" if i % 2 else "picket"
+		h.from = Economy.PORTS[(i + 1) % Economy.PORTS.size()]
 		h.to = Economy.other(h.from)
 		h.wait = 5.0 + i * 40.0
 		haulers.append(h)

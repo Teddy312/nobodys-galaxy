@@ -1,5 +1,5 @@
-## The galaxy as the player meets it: the simulation's 300 systems, the gates between
-## the settled ones, and what each system looks like. No scene code here.
+## The galaxy as the player meets it: the simulation's systems, the gates and stations
+## in the settled ones, and what each system looks like. No scene code here.
 class_name Atlas
 extends RefCounted
 
@@ -18,12 +18,14 @@ const PLACES := ["ANVIL", "BEACON", "CROW", "DUNLIN", "EMBER", "FERRY", "GRANITE
 
 const JUMP_MAX := 17.0   ## light years in one jump
 const MOONS_MOST := 16
+const HUBS := 8          ## great stations: the five capitals, Sol and the busiest crossroads
 
 var seed_value := 0
 var _plots := {}        ## (from, to) -> the way, once worked out
 var sim: GalaxySim
 var stars: Array[GalaxyMap.Star]
 var _gates := {}               ## settled id -> Array[int]
+var hubs := {}                 ## system id -> true
 
 
 func _init(new_seed: int) -> void:
@@ -31,6 +33,84 @@ func _init(new_seed: int) -> void:
 	sim = GalaxySim.new(new_seed)
 	stars = sim.map.stars
 	_link_gates()
+	_pick_hubs()
+
+
+func _pick_hubs() -> void:
+	for f in sim.factions:
+		hubs[f.capital] = true
+	var rest: Array = _gates.keys()
+	for id: int in rest:
+		if stars[id].name == "Sol":
+			hubs[id] = true
+	rest.sort_custom(func(a: int, b: int) -> bool:
+		return a < b if _gates[a].size() == _gates[b].size() else _gates[a].size() > _gates[b].size())
+	for id: int in rest:
+		if hubs.size() >= HUBS:
+			break
+		hubs[id] = true
+
+
+## Where you can dock in a system, the main station first: one to three stations with a
+## hangar, one to three outposts in rocks, now and then one of those a pirates' den.
+## {id, name, hub, den}
+func ports(id: int) -> Array:
+	var look := look(id)
+	var rock: String = (look.outpost as String).trim_suffix(" ROCK")
+	var out: Array = [{"id": "kestrel", "name": look.station, "hub": hubs.has(id), "den": false}]
+	var picket := {"id": "picket", "name": rock, "hub": false, "den": false}
+	if not settled(id):
+		return out + [picket]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d ports %d" % [seed_value, id])
+	var free := PLACES.filter(func(n: String) -> bool: return n != look.station and n != rock)
+	for i in range(free.size() - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var keep: String = free[i]
+		free[i] = free[j]
+		free[j] = keep
+	var roll := rng.randf()
+	var stations := 3 if hubs.has(id) else 1 + int(roll > 0.55) + int(roll > 0.82)
+	for n in range(2, stations + 1):
+		out.append({"id": "kestrel%d" % n, "name": free.pop_back(), "hub": false, "den": false})
+	out.append(picket)
+	roll = rng.randf()
+	var rocks := 1 + int(roll > 0.72) + int(roll > 0.95)
+	for n in range(2, rocks + 1):
+		out.append({"id": "picket%d" % n, "name": free.pop_back(), "hub": false, "den": false})
+	if rocks > 1 and id != home() and rng.randf() < 0.25:
+		out[-1].den = true
+	return out
+
+
+## Puts the stations beyond the first two round worlds and moons of their own.
+func _more_stations(out: Array, id: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d orbits %d" % [seed_value, id])
+	var by := {}
+	for p: Dictionary in out:
+		by[p.name] = p
+	var used := {by.kestrel.parent: true, by.picket.parent: true}
+	for port: Dictionary in ports(id):
+		if by.has(port.id):
+			continue
+		var small := StarSystem.outpost(port.id)
+		var wanted: Array = ["moon"] if small else ["planet", "giant"]
+		var spots: Array = out.filter(func(p: Dictionary) -> bool: return wanted.has(p.kind) and not used.has(p.name))
+		if spots.is_empty():
+			spots = out.filter(func(p: Dictionary) -> bool: return p.kind == "planet" or p.kind == "giant" or p.kind == "moon")
+		var host: Dictionary = spots[rng.randi() % spots.size()]
+		used[host.name] = true
+		# Round on the day side, wherever its world is on its way round the sun.
+		var top := host
+		while top.parent != "sun":
+			top = by[top.parent]
+		var height: float = host.radius + maxf(3.0e5 if small else 1.5e6, host.radius * (0.2 if small else 0.3))
+		var made := StarSystem.place(port.id, "station", host.name, height, top.angle + PI + rng.randf_range(-0.7, 0.7),
+			0.0, port.name, 0.3 if small else 0.45, 86400.0)
+		if port.den:
+			made.hidden = true
+		out.append(made)
 
 
 ## Where a star is, in light years from Sol, up being out of the galaxy's plane.
@@ -244,6 +324,8 @@ func layout(id: int) -> Array:
 			look.station, 0.45, 86400.0))
 		out.append(StarSystem.place("picket", "station", "moon", rock + 3.0e5, day["giant"] + PI + rng.randf_range(-0.7, 0.7), 0.0,
 			(look.outpost as String).trim_suffix(" ROCK"), 0.3, 86400.0))
+	if settled(id):
+		_more_stations(out, id)
 	# One gate for each system this one is linked to, out on the side it lies.
 	for other: int in gates(id):
 		var way := at(other) - at(id)
@@ -297,23 +379,29 @@ func look(id: int) -> Dictionary:
 	return out
 
 
-## What a system's two places normally hold, per good. Rich soil and ore show in the shops.
+## What a system's places normally hold, per good. Rich soil and ore show in the shops.
 func natural(id: int) -> Dictionary:
-	if id == home():
-		return Economy.HOME_NATURAL.duplicate(true)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d goods %d" % [seed_value, id])
 	var out := {}
 	var food := stars[id].food / 3.0
 	var ore := stars[id].ore / 3.0
-	for port in Economy.PORTS:
+	for port: Dictionary in ports(id):
+		var base: Array = Economy.HOME_NATURAL[Economy.kind(port.id)]
+		if id == home() and port.id == Economy.kind(port.id):
+			out[port.id] = base.duplicate()
+			continue
 		var shelf := []
 		for good in Economy.GOODS.size():
-			var usual: float = Economy.HOME_NATURAL[port][good] * rng.randf_range(0.75, 1.25)
+			var usual: float = base[good] * rng.randf_range(0.75, 1.25)
+			if port.hub:
+				usual *= 1.3
+			if port.den and good == 5:
+				usual = 170.0
 			if good == 0:
 				usual *= 0.7 + food * 0.8
 			elif good == 1:
 				usual *= 0.7 + ore * 0.8
-			shelf.append(clampf(roundf(usual), 20.0, 160.0))
-		out[port] = shelf
+			shelf.append(clampf(roundf(usual), 20.0, 180.0))
+		out[port.id] = shelf
 	return out

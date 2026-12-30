@@ -54,6 +54,8 @@ var traffic := Traffic.new()
 var phase := Phase.FREE
 var port := "kestrel"           ## where we are docked or docking
 var cleared_for := "kestrel"    ## who gave the clearance
+var host := "kestrel"           ## the hangar station that is near enough to matter
+var rock := "picket"            ## and the outpost
 var cleared := false
 var leaving := false            ## launched and not yet out of the door
 var inside := false             ## past the entrance
@@ -66,12 +68,12 @@ var _from := Basis.IDENTITY
 
 ## The middle of Kestrel's entrance.
 func mouth() -> Vector3:
-	return system.local("kestrel") + MOUTH_AT
+	return system.local(host) + MOUTH_AT
 
 
 ## The middle of Picket Rock's landing deck.
 func picket() -> Vector3:
-	return system.local("picket")
+	return system.local(rock)
 
 
 static func pad_count() -> int:
@@ -102,11 +104,31 @@ func picket_park() -> Vector3:
 	return picket() + Vector3(0, PARK_HEIGHT, 0)
 
 
+## Turns to the nearest station and outpost. A place that is dealing with you is kept.
+func focus(flight: Flight) -> void:
+	if phase != Phase.FREE or cleared or inside or leaving:
+		return
+	var near := INF
+	var close := INF
+	for name: String in system.calls():
+		if StarSystem.hangar(name):
+			var d := flight.position.distance_to(system.local(name) + MOUTH_AT)
+			if d < near:
+				near = d
+				host = name
+		elif StarSystem.outpost(name):
+			var d := flight.position.distance_to(system.local(name))
+			if d < close:
+				close = d
+				rock = name
+
+
 ## Which place is close enough to ask, or "".
 func in_reach(flight: Flight) -> String:
+	focus(flight)
 	if flight.position.distance_to(mouth()) < HAIL_RANGE:
-		return "kestrel"
-	return "picket" if flight.position.distance_to(picket()) < HAIL_RANGE else ""
+		return host
+	return rock if flight.position.distance_to(picket()) < HAIL_RANGE else ""
 
 
 func can_hail(flight: Flight) -> bool:
@@ -126,7 +148,8 @@ func hail(flight: Flight) -> bool:
 func park(flight: Flight, at := "kestrel") -> void:
 	port = at
 	system.reframe(at)
-	if at == "picket":
+	if StarSystem.outpost(at):
+		rock = at
 		traffic.release(pad)
 		pad = -1
 		phase = Phase.PARKED
@@ -137,6 +160,7 @@ func park(flight: Flight, at := "kestrel") -> void:
 		flight.basis = Basis.IDENTITY
 		_still(flight)
 		return
+	host = at
 	_claim_pad()
 	phase = Phase.PARKED
 	cleared = false
@@ -154,7 +178,7 @@ func release(flight: Flight) -> void:
 	phase = Phase.LIFTING
 	_time = 0.0
 	_from = flight.basis
-	var up := picket_park() + Vector3(0, LIFT_HEIGHT, 0) if port == "picket" else mouth() + pad_at(pad) + Vector3(0, LIFT_HEIGHT, 0)
+	var up := picket_park() + Vector3(0, LIFT_HEIGHT, 0) if StarSystem.outpost(port) else mouth() + pad_at(pad) + Vector3(0, LIFT_HEIGHT, 0)
 	_path = PackedVector3Array([flight.position, up])
 
 
@@ -191,18 +215,19 @@ func _claim_pad() -> void:
 func _free(flight: Flight) -> String:
 	var result := ""
 	var local := flight.position - mouth()
-	var host := picket() if cleared_for == "picket" else mouth()
-	if cleared and flight.position.distance_to(host) > LOSE_RANGE:
+	focus(flight)
+	var asked := picket() if StarSystem.outpost(cleared_for) else mouth()
+	if cleared and flight.position.distance_to(asked) > LOSE_RANGE:
 		cleared = false
-	var rock := _picket(flight)
-	if rock != "":
-		return rock
+	var deck := _picket(flight)
+	if deck != "":
+		return deck
 	# The entrance field only lets through a cleared ship that is going slowly.
 	var at_door := absf(local.x) < MOUTH.x and absf(local.y) < MOUTH.y
 	if not inside and at_door and local.z > -SHIP_SIZE and local.z < TUNNEL:
-		if not leaving and (not cleared or cleared_for != "kestrel" or flight.velocity.length() > DOCK_SPEED):
+		if not leaving and (not cleared or not StarSystem.hangar(cleared_for) or flight.velocity.length() > DOCK_SPEED):
 			_push(flight, Vector3.FORWARD, local.z + SHIP_SIZE)
-			return "shut" if not cleared or cleared_for != "kestrel" else "fast"
+			return "shut" if not cleared or not StarSystem.hangar(cleared_for) else "fast"
 	result = _walls(flight)
 	for ship in traffic.ships:
 		if ship.state != Traffic.State.AWAY:
@@ -221,7 +246,7 @@ func _free(flight: Flight) -> String:
 		leaving = false
 		cleared = false
 		return "exited"
-	if inside and cleared and cleared_for == "kestrel" and not leaving and local.z > TAKEOVER:
+	if inside and cleared and StarSystem.hangar(cleared_for) and not leaving and local.z > TAKEOVER:
 		_take(flight)
 		return "taken"
 	return result
@@ -234,11 +259,11 @@ func _picket(flight: Flight) -> String:
 	if off.length() < PICKET_ROCK + SHIP_SIZE:
 		_push(flight, off.normalized(), PICKET_ROCK + SHIP_SIZE - off.length())
 		return "bumped"
-	if not cleared or cleared_for != "picket" or flight.position.distance_to(picket()) > PICKET_CATCH:
+	if not cleared or not StarSystem.outpost(cleared_for) or flight.position.distance_to(picket()) > PICKET_CATCH:
 		return ""
 	if flight.velocity.length() > DOCK_SPEED:
 		return "slow down"
-	port = "picket"
+	port = rock
 	traffic.release(pad)
 	pad = -1
 	inside = true
@@ -252,7 +277,7 @@ func _picket(flight: Flight) -> String:
 
 
 func _take(flight: Flight) -> void:
-	port = "kestrel"
+	port = host
 	_claim_pad()
 	phase = Phase.INBOUND
 	_time = 0.0
@@ -268,8 +293,8 @@ func _take(flight: Flight) -> void:
 
 func _inbound(delta: float, flight: Flight) -> String:
 	_time += delta
-	var down := picket_park() if port == "picket" else mouth() + pad_at(pad) + Vector3(0, PARK_HEIGHT, 0)
-	var parked := Basis.IDENTITY if port == "picket" else park_basis(pad)
+	var down := picket_park() if StarSystem.outpost(port) else mouth() + pad_at(pad) + Vector3(0, PARK_HEIGHT, 0)
+	var parked := Basis.IDENTITY if StarSystem.outpost(port) else park_basis(pad)
 	if _time < APPROACH_TIME:
 		var t := smoothstep(0.0, 1.0, _time / APPROACH_TIME)
 		var at := _along(t)
@@ -298,14 +323,14 @@ func _lift(delta: float, flight: Flight) -> String:
 	_time += delta
 	var t := clampf(_time / LIFT_TIME, 0.0, 1.0)
 	# Kestrel lines you up with its door; the outpost points you towards Kestrel.
-	var goal := mouth() + Vector3(0, 0, -200) if port == "picket" else mouth() + Vector3(0, 0, 40)
+	var goal := mouth() + Vector3(0, 0, -200) if StarSystem.outpost(port) else mouth() + Vector3(0, 0, 40)
 	var out := (goal - _path[1]).normalized()
 	flight.position = _path[0].lerp(_path[1], smoothstep(0.0, 0.8, t))
 	flight.basis = _blend(_from, Basis.looking_at(out), smoothstep(0.25, 1.0, t))
 	if t < 1.0:
 		return ""
 	phase = Phase.FREE
-	leaving = port == "kestrel"
+	leaving = StarSystem.hangar(port)
 	inside = leaving
 	_still(flight)
 	flight.throttle = 0.25

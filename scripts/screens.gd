@@ -276,7 +276,7 @@ static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: Sta
 			"gate":
 				on.draw_arc(p, 3, 0, TAU, 8, Holo.CYAN, 1)
 			_:
-				on.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), Holo.LIGHT if name == "kestrel" else Color("#ffb340"))
+				on.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), Holo.LIGHT if StarSystem.hangar(name) else Color("#ffb340"))
 	if not system.wild:
 		for h: Trade.Hauler in haulers:
 			if h.state == Trade.State.ROUTE:

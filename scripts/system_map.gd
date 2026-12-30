@@ -100,6 +100,9 @@ func _arrange() -> void:
 	nodes.clear()
 	_lines.clear()
 	var all := atlas.layout(viewing)
+	# A den is on no chart until someone has told you of it.
+	if not economy.dens.has(viewing):
+		all = all.filter(func(p: Dictionary) -> bool: return not p.get("hidden", false))
 	if not atlas.settled(viewing):
 		all = all.filter(func(p: Dictionary) -> bool: return p.radius > 0.0 or p.kind == "gate")
 	var round_of := {}              ## parent -> what circles it, nearest first
@@ -399,7 +402,7 @@ func _draw() -> void:
 			"gate":
 				_gate(p)
 			_:
-				_station(p, owner, name == "picket")
+				_station(p, owner, StarSystem.outpost(name))
 		var writing := Holo.CREAM
 		if n.kind == "gate":
 			writing = Holo.BLUE

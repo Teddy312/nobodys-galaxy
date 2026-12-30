@@ -3,8 +3,8 @@
 class_name GalaxyMap
 extends RefCounted
 
-const SYSTEMS := 300
-const RADIUS := 100.0
+const SYSTEMS := 600
+const RADIUS := 141.0         ## the same crowding as 300 stars in 100 light years
 const LINKS := 5
 
 ## Real stars keep their names and places in every new game: light years from Sol,
