@@ -239,6 +239,7 @@ func _run_all() -> void:
 	await _test_feel(main, c)
 	_test_combat()
 	_test_station_shape()
+	_test_hub_docking()
 	_test_orbits()
 	_test_traffic()
 	await _test_law(main, c)
@@ -400,6 +401,54 @@ func _test_docking(main: Node, c: Controls) -> void:
 	main.combat.leave()
 	main.combat.wave = 0
 	await process_frame
+
+
+## Coming into a hub the ship keeps level with the entrance, not with the drum's
+## turning floor, and only rolls onto the floor as it sets down.
+func _test_hub_docking() -> void:
+	var tilt_coming := 0.0
+	var tilt_heading_in := 0.0
+	var worst_jump := 0.0
+	var all_parked := true
+	# One pad on each side of the drum, the ceiling included, and the drum at several turns.
+	for side in Port.Drum.FACES:
+		var d := Docking.new()
+		d.traffic.ships.clear()
+		d.system.places["kestrel"]["design"] = Port.of(Port.Kind.HUB, Faction.Culture.COMBINE)
+		d.traffic.use(d.shape())
+		for i in d.shape().pad_count():
+			if i != 24 + side:
+				d.traffic.claim([i])
+		d.spin = side * 0.7
+		var f := Flight.new()
+		f.throttle = 0.35
+		f.position = d.mouth() + Vector3(70, 20, -40)
+		f.basis = Basis(Vector3.UP, PI)
+		f.velocity = Vector3(0, 0, 30)
+		d.cleared = true
+		var result := ""
+		for i in 3000:
+			f.up = d.up_at(f.position)
+			f.step(1.0 / 60.0)
+			result = d.step(1.0 / 60.0, f)
+			tilt_coming = maxf(tilt_coming, absf(f.basis.x.y))
+			if result == "taken":
+				break
+		var time := 0.0
+		while result != "docked" and time < 20.0:
+			var was := f.basis.get_rotation_quaternion()
+			result = d.step(1.0 / 60.0, f)
+			time += 1.0 / 60.0
+			worst_jump = maxf(worst_jump, was.angle_to(f.basis.get_rotation_quaternion()))
+			if time < Docking.APPROACH_TIME * 0.55:
+				# The far edge of the doorway as seen on screen: level means no roll.
+				tilt_heading_in = maxf(tilt_heading_in, absf(f.basis.x.y))
+		var want := d.turn() * d.park_basis(d.pad)
+		all_parked = all_parked and result == "docked" and d.pad == 24 + side and f.basis.is_equal_approx(want)
+	check(tilt_coming < 0.01, "flying into a hub off centre, the entrance stays level (%.3f)" % tilt_coming)
+	check(tilt_heading_in < 0.01, "and still does once the hub takes over (%.3f)" % tilt_heading_in)
+	check(all_parked, "the ship still sets down square on any pad, floor or ceiling")
+	check(worst_jump < 0.05, "and rolls there smoothly (%.3f rad in a frame)" % worst_jump)
 
 
 func _test_station_shape() -> void:
