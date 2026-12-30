@@ -49,6 +49,18 @@ paid, upgrade.
 - Pirates keep their distance from both stations. Arm and fly out to meet them.
 - The rules are in `scripts/law.gd`; `tools/bubble/run.gd` balances them.
 
+## Traders and pirates
+
+- Four haulers carry goods from where they are cheap to where they are dear.
+  The system map shows them as dots, and the TRADE monitor lists their cargo.
+- Now and then pirates jump one. It calls MAYDAY: point at the red mark, cruise,
+  and drive the pirates off. Its owners pay you.
+- Ignore the call and it usually never arrives, leaving that good short and dear
+  at its destination.
+- You can rob a hauler yourself. Destroy it and nobody knows; if it gets away it
+  reports you when it reaches port.
+- The rules are in `scripts/trade.gd`.
+
 Green circle: where the ship is really going. Amber arrow: your course.
 
 ## Super cruise

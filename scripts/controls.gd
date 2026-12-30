@@ -509,6 +509,9 @@ func _draw_hud() -> void:
 			Pixel.centred(self, Vector2(180, top_row() + 70), doing, 1, Holo.CREAM)
 		return
 	_draw_cruise()
+	var h := economy.trade.mayday()
+	if h != null and docking.system.marked and combat.convoy == null:
+		Pixel.centred(self, Vector2(180, top_row() + 118), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
 	var status := "DRIFT LOCKED" if drift_locked else ("DRIFTING" if flight.drifting else ("WEAPONS ARMED" if armed else ""))
 	if status != "":
 		Pixel.centred(self, Vector2(180, top_row() + 52), status, 1, Holo.RED if armed else Holo.ORANGE)
@@ -581,8 +584,7 @@ func _place_at(place: String) -> Vector3:
 
 
 ## A diamond on the place you are heading for, since it is too far to see.
-func _draw_course_mark() -> void:
-	var place: String = cruise.target if cruise.active() else Economy.other(economy.port)
+func _draw_course_mark(place: String, color := Holo.ORANGE) -> void:
 	var at := _place_at(place)
 	var distance := flight.position.distance_to(at)
 	if StarSystem.BODIES.has(place):
@@ -593,8 +595,10 @@ func _draw_course_mark() -> void:
 	_art_space()
 	var p := to_art(seen).round()
 	draw_polyline(PackedVector2Array([p + Vector2(0, -7), p + Vector2(7, 0), p + Vector2(0, 7),
-		p + Vector2(-7, 0), p + Vector2(0, -7)]), Holo.ORANGE, 1)
-	Pixel.centred(self, p + Vector2(0, -24), "%s %s" % [StarSystem.NAMES[place], far(distance)], 1, Holo.CREAM)
+		p + Vector2(-7, 0), p + Vector2(0, -7)]), color, 1)
+	# The cry for help often lies on the way to a station, so its name goes underneath.
+	var cry := place == "distress"
+	Pixel.centred(self, p + Vector2(0, 16 if cry else -24), "%s %s" % [StarSystem.NAMES[place], far(distance)], 1, Holo.RED if cry else Holo.CREAM)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
@@ -738,8 +742,16 @@ func _draw_window_marks() -> void:
 		var course := course_point()
 		if flight.position.distance_to(course) > Docking.HAIL_RANGE:
 			_pointer(course, Holo.ORANGE)
+		if docking.system.marked and not cruise.active():
+			var cry := docking.system.local("distress")
+			if flight.position.distance_to(cry) > Docking.HAIL_RANGE:
+				_pointer(cry, Holo.RED)
 	if not docking.leaving and not docking.cleared:
-		_draw_course_mark()
+		var heading: String = cruise.target if cruise.active() else Economy.other(economy.port)
+		if combat.convoy == null:
+			_draw_course_mark(heading)
+		if docking.system.marked and heading != "distress":
+			_draw_course_mark("distress", Holo.RED)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_art_space()
 	damage.draw_glass(self, combat, firing)

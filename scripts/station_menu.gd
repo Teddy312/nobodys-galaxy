@@ -82,12 +82,15 @@ func open(news: Array = []) -> void:
 	note = ""
 	_time = 0.0
 	var who: Dictionary = PEOPLE[here()]
+	var latest: Array = economy.trade.news
 	if not news.is_empty():
 		_say(who["chief"], news.slice(0, 3))
 	elif combat.hull < 100.0 or combat.ammo < Combat.MISSILES:
 		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES. TAP MECHANIC AND I'LL", "PATCH HER UP."])
 	elif here() == "picket":
 		_say(who["chief"], ["WELCOME TO PICKET ROCK.", "NOT MUCH, BUT THE ORE'S CHEAP."])
+	elif not latest.is_empty():
+		_say(who["chief"], ["NEWS FROM THE RUN:"] + _wrap(latest[-1]))
 	else:
 		_say(who["chief"], ["WELCOME TO KESTREL STATION.", "YOU'RE ON PAD %02d. LAUNCH" % (docking.pad + 1), "WHEN YOU'RE READY."])
 	queue_redraw()
@@ -113,6 +116,16 @@ func art_origin() -> Vector2:
 
 func to_canvas(art: Vector2) -> Vector2:
 	return art_origin() + art * art_scale()
+
+
+## Breaks a line into pieces that fit the talk box.
+static func _wrap(text: String, width := 30) -> Array:
+	var out := [""]
+	for word in text.split(" "):
+		if out[-1] != "" and out[-1].length() + word.length() + 1 > width:
+			out.append("")
+		out[-1] += ("" if out[-1] == "" else " ") + word
+	return out
 
 
 func _say(who: String, what: Array) -> void:
@@ -212,6 +225,10 @@ func _choose(what: String) -> void:
 				_say(who["mechanic"], ["NOTHING TO FIX. SHE'S IN", "BETTER SHAPE THAN I AM."])
 		"DOCK CHIEF":
 			sound.play("click")
+			var cry := economy.trade.mayday()
+			if cry != null:
+				_say(who["chief"], ["THE %s IS UNDER ATTACK." % cry.name, "LAUNCH, POINT AT THE RED", "MARK AND CRUISE. THEY PAY."])
+				return
 			var talk: Array = PICKET_LINES if here() == "picket" else CHIEF_LINES
 			_say(who["chief"], talk[_chief_line % talk.size()])
 			_chief_line += 1
@@ -276,6 +293,11 @@ func _draw() -> void:
 	var top := Vector2(180, maxf(-art_origin().y / s, 0.0) + 56)
 	Pixel.plate(self, Rect2(top - Vector2(84, 9), Vector2(168, 18)), Color(Holo.GLASS, 0.75), Holo.DIM, Holo.INK)
 	Pixel.centred(self, top, fps, 1, Holo.GREEN)
+	var cry := economy.trade.mayday()
+	if cry != null:
+		var at := top + Vector2(0, 22)
+		Pixel.plate(self, Rect2(at - Vector2(100, 9), Vector2(200, 18)), Color(Holo.GLASS, 0.85), Holo.RED, Holo.INK)
+		Pixel.centred(self, at, "MAYDAY: %s  %dS" % [cry.name, ceili(cry.wait)], 1, Holo.RED)
 
 
 func _draw_front() -> void:

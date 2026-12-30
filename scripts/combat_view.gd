@@ -3,6 +3,8 @@ class_name CombatView
 extends Node3D
 
 var _ships := {}                ## Combat.Pirate -> Node3D
+var _convoy: MeshInstance3D     ## the hauler met on its run
+var _convoy_of: Combat.Pirate
 var _shots: Array[MeshInstance3D] = []
 var _bits: Array = []           ## explosion pieces: [mesh, velocity, life, full life]
 var _flashes: Array = []        ## halos and shock waves: [mesh, start size, end size, life, full life]
@@ -138,6 +140,21 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 		ship.transform = Transform3D(Basis.looking_at(p.forward, up), p.position)
 		for flame in ["Flame-2", "Flame2"]:
 			ship.get_child(0).get_node(flame).visible = p.parts["ENGINES"] > 0.0
+
+	if _convoy != null and (combat.convoy != _convoy_of):
+		_convoy.queue_free()
+		_convoy = null
+	if combat.convoy != null and _convoy == null:
+		_convoy_of = combat.convoy
+		_convoy = MeshInstance3D.new()
+		_convoy.mesh = StationView.ship_mesh(3)
+		_convoy.material_override = MeshKit.material()
+		Glow.add(_convoy, Color(1.0, 0.7, 0.3, 0.7), 12.0, Vector3(0, 0, 10.5))
+		add_child(_convoy)
+	if _convoy != null:
+		var at: Combat.Pirate = combat.convoy
+		var up := Vector3.UP if absf(at.forward.y) < 0.99 else Vector3.RIGHT
+		_convoy.transform = Transform3D(Basis.looking_at(at.forward, up).scaled_local(Vector3.ONE * StationView.SHIP_SCALE), at.position)
 
 	# Badly hurt ships leave a trail of fire.
 	_smoke -= delta

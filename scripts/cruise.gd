@@ -19,7 +19,7 @@ const HOLD_LOW := 0.45       ## the throttle between these two holds the speed
 const HOLD_HIGH := 0.55
 
 ## Mass lock: nobody can cruise within this far of the middle of a place, and cruise ends there.
-const LOCK := {"kestrel": 1100.0, "picket": 500.0, "planet": 112000.0, "moon": 35000.0}
+const LOCK := {"kestrel": 1100.0, "picket": 500.0, "planet": 112000.0, "moon": 35000.0, "distress": 500.0}
 
 var system := StarSystem.new()
 var state := State.OFF
@@ -35,6 +35,11 @@ func centre(place: String) -> Vector3:
 	if place == "kestrel":
 		return system.local(place) + Docking.MOUTH_AT + Vector3(0, 0, 400)
 	return system.local(place)
+
+
+## Everything that can hold the drive down just now.
+func places() -> Array:
+	return LOCK.keys().filter(func(p: String) -> bool: return p != "distress" or system.marked)
 
 
 ## Where the autopilot lets go: in front of Kestrel's door, on Kestrel's side of the
@@ -55,7 +60,7 @@ func clear_of(place: String, at: Vector3) -> float:
 
 ## The place holding the drive down here, or "". A planet lets go of a nose pointed away.
 func locked_by(at: Vector3, forward: Vector3) -> String:
-	for place in LOCK:
+	for place in places():
 		if clear_of(place, at) < -0.5:
 			if StarSystem.BODIES.has(place) and forward.dot((at - centre(place)).normalized()) > 0.3:
 				continue
@@ -67,7 +72,8 @@ func locked_by(at: Vector3, forward: Vector3) -> String:
 func pick(flight: Flight, course: String) -> String:
 	var best := ""
 	var best_angle := 0.8
-	for place in StarSystem.STATIONS:
+	var calls: Array = StarSystem.STATIONS + (["distress"] if system.marked else [])
+	for place: String in calls:
 		var angle := flight.forward().angle_to(centre(place) - flight.position)
 		if clear_of(place, flight.position) > 0.0 and angle < best_angle:
 			best = place
@@ -155,7 +161,7 @@ func step(delta: float, flight: Flight) -> String:
 	flight.position += flight.velocity * delta
 
 	# However fast, a place is never flown through: stop where its lock begins.
-	for place in LOCK:
+	for place in places():
 		var near := Geometry3D.get_closest_point_to_segment(centre(place), before, flight.position)
 		if clear_of(place, near) < 0.0 and clear_of(place, flight.position) < clear_of(place, before):
 			var out: Vector3 = (near - centre(place)).normalized()
@@ -209,7 +215,7 @@ static func _stopping(distance: float) -> float:
 func _ahead(flight: Flight) -> float:
 	var limit := INF
 	var forward := flight.forward()
-	for place in LOCK:
+	for place in places():
 		var to := centre(place) - flight.position
 		var along := to.dot(forward)
 		if along <= 0.0:
@@ -258,7 +264,7 @@ func waypoint(at: Vector3, place: String) -> Vector3:
 	# Deal with whatever comes first along the way.
 	var blocker := ""
 	var first := INF
-	for other in LOCK:
+	for other in places():
 		var body: bool = StarSystem.BODIES.has(other)
 		if body and other == place:
 			continue
