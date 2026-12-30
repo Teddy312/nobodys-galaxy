@@ -21,6 +21,12 @@ FACTIONS = {
         ('2-large-and-capital', 'large, capital', [('warhorse', 'Warhorse (two old warships welded together)', 'Large, about 520 m'), ('caravan', 'Caravan hauler', 'Large, about 660 m'), ('homestead', 'Homestead carrier', 'Capital, about 1.7 km'), ('wanderer', 'Wanderer family ark', 'Capital, about 2 km')]),
         ('3-stations-and-outposts', 'stations, outposts', [('swap_meet', 'Swap Meet station', 'Station, about 1 km wide'), ('breaker_yard', "Breaker's yard", 'Station, about 700 m'), ('hideout', 'Hidden den in an asteroid', 'Outpost, about 500 m'), ('moon_camp', 'Camp over a small moon', 'Outpost, about 450 m wide')]),
         ('4-hub', 'capital hub', [('moot', 'The Moot', 'Hub, about 4.2 km long'), ('moot_back', 'The Moot from behind', 'A ring of thirteen old hulls, patched sails')])]),
+    'choir': ('THE CHOIR', (255, 92, 104), [
+        ('1-small-and-medium', 'small, medium', [('cantor', 'Cantor fighter', 'Small, about 26 m'), ('echo', 'Echo courier', 'Small, about 35 m'), ('tenor', 'Tenor gunship', 'Medium, about 125 m'), ('psalm', 'Psalm freighter', 'Medium, about 200 m')]),
+        ('2-large-and-capital', 'large, capital', [('dirge', 'Dirge destroyer', 'Large, about 510 m'), ('litany', 'Litany hauler', 'Large, about 640 m'), ('antiphon', 'Antiphon carrier', 'Capital, about 1.6 km'), ('refrain', 'Refrain colony ship', 'Capital, about 2 km')]),
+        ('3-stations-and-outposts', 'stations, outposts', [('node', 'Node station', 'Station, about 1 km tall'), ('chorus', 'Chorus station', 'Station, about 850 m tall'), ('thorn', 'Thorn listening post', 'Outpost, about 650 m'), ('quiet_eye', 'The Quiet Eye over a small moon', 'Outpost, about 400 m')]),
+        ('4-hub', 'capital hub', [('unison', 'Unison', 'Hub, about 4.8 km long'), ('unison_back', 'Unison from behind', 'Two rings of identical shards, held by light')]),
+    ]),
 }
 
 
