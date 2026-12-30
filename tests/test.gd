@@ -1748,6 +1748,35 @@ func _test_debug(main: Node, c: Controls) -> void:
 	map.touch(0, map.button_rect().get_center())
 	check(map.shown and not map.teleporting, "the ordinary star map is as before")
 	map.close()
+	# The whole galaxy can be put back to day one, after asking.
+	e = main.economy
+	e.credits = 99999
+	main.save()
+	main.history.skip(12, e.clock)
+	main._galaxy_step()
+	main.save()
+	main.debug.teleport(wild)
+	menu.open()
+	menu.press(DebugMenu.reset_rect().get_center())
+	check(menu.confirming and main.economy.credits == 99999, "RESET GALAXY asks first")
+	menu.press(DebugMenu.reset_rect().get_center())
+	check(menu.shown and main.economy.credits == 99999, "a second tap in the same spot does nothing")
+	menu.press(DebugMenu.cancel_rect().get_center())
+	check(menu.shown and not menu.confirming and main.economy.credits == 99999 and main.atlas.sim.month > 0, "NO keeps the game")
+	var seed_was: int = main.economy.galaxy_seed
+	menu.press(DebugMenu.sky_rect(3).get_center())
+	menu.press(DebugMenu.game_rect(1).get_center())
+	menu.press(DebugMenu.armour_rect().get_center())
+	menu.press(DebugMenu.reset_rect().get_center())
+	menu.press(DebugMenu.confirm_rect().get_center())
+	main._physics_process(1.0 / 60.0)
+	check(not menu.shown and not c.map_open and main.docked and main.economy.system == home, "YES starts again, parked at home")
+	check(main.economy.credits == Economy.START_CREDITS and main.economy.jobs.is_empty() and main.economy.levels["HOLD"] == 0, "with a new pilot's ship and money")
+	check(main.atlas.sim.month == History.PRELUDE + 1 and main.economy.galaxy_seed == seed_was, "the same stars, with the history a new game starts with")
+	check(main.sky_rate == 1.0 and Engine.time_scale == 1.0 and not main.combat.invulnerable, "and every test switch off")
+	var saved := Economy.new(5)
+	saved.load_save(main.save_path)
+	check(saved.credits == Economy.START_CREDITS, "the fresh game is what is saved")
 	await main.restart()
 
 
