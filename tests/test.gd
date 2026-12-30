@@ -568,10 +568,29 @@ func _test_economy() -> void:
 		one.kind = "FETCH"
 		one.system = e.system
 		one.done = true
+		e._add_bonus(one)
+		e.cargo.fill(0)          ## an empty hold for whatever it pays
 		e.jobs.append(one)
 		e.complete(one)
 	finds = e.loot.size()
 	check(finds > 40 and finds < 130, "a job now and then turns up a rare find (%d in 400)" % finds)
+	var paid := Economy.Job.new()
+	paid.system = e.system
+	paid.done = true
+	paid.kind = "SCAN"
+	paid.bonus = "ORE"
+	paid.bonus_count = 3
+	e.jobs.append(paid)
+	e.cargo.fill(0)
+	e.cargo[0] = e.hold() - 2
+	check(e.complete(paid).is_empty() and e.jobs.has(paid), "goods are not paid into a full hold")
+	e.cargo.fill(0)
+	var news := e.complete(paid)
+	check(e.cargo[1] == 3 and news.has("IN YOUR HOLD: 3 ORE"), "a job can pay out trade goods")
+	paid.bonus = "STAR GEM"
+	var back_again := Economy._job(Economy._row(paid))
+	check(back_again.bonus == "STAR GEM" and back_again.extra() == "STAR GEM", "and its reward is saved")
+	e.cargo.fill(0)
 	money = e.credits
 	var thing: String = e.loot[0]
 	check(e.sell_loot(0) == Economy.loot_price(thing) and e.credits == money + Economy.loot_price(thing), "which can be sold")
@@ -644,6 +663,7 @@ func _test_loop(main: Node, c: Controls) -> void:
 	main.flight.position += Vector3(0, 0, 3000)
 	main._physics_process(1.0 / 60.0)
 	check(not main.combat.fighting() and main.combat.countdown < 0.0, "you can outrun them")
+	main.docking.rock = "picket"          # some galaxies give home a second outpost
 	main.docking.system.reframe("picket")  # exact numbers need measuring from close by
 	main.flight.position = main.docking.picket() + Vector3(0, 30, 250)
 	main.flight.velocity = Vector3.ZERO

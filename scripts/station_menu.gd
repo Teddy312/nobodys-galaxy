@@ -358,6 +358,8 @@ func release(at: Vector2) -> void:
 
 
 func _why_not(job: Economy.Job) -> String:
+	if economy.can_complete(job) and not economy.room_for(job):
+		return "MAKE ROOM IN THE HOLD FOR %s." % job.extra()
 	if not job.done and not job.courier():
 		return "THE GOAL IS NOT MET YET."
 	if job.system != economy.system:
@@ -592,6 +594,8 @@ func _draw_list() -> void:
 		if job.kind == "RUSH" and not job.done:
 			line += "  IN %dS" % ceili(job.left)
 		Pixel.text(_list, box.position + Vector2(7, 19), line, 1, Holo.GREEN)
+		if job.bonus != "":
+			Pixel.text(_list, box.position + Vector2(7 + Pixel.width(line, 1) + 12, 19), "+ " + job.extra(), 1, Holo.ORANGE)
 		var state := "READY!" if ready else "DONE" if job.done and not job.courier() else ">"
 		Pixel.text(_list, Vector2(box.end.x - 7 - Pixel.width(state, 1), box.position.y + 19), state, 1, Holo.GREEN if ready else Holo.BLUE)
 	var longest := _longest_scroll()
@@ -653,7 +657,9 @@ func _draw_job() -> void:
 	var faction: int = Law.OWNERS.get(job.turn_in(), Law.LAWGIVER)
 	_write(22, y, "%d CREDITS" % job.pay, Holo.GREEN)
 	_write(22, y + 13, "%s REPUTATION +%d" % [Law.SHORT[faction], job.rep], Holo.GREEN)
-	_write(22, y + 26, "SOMETIMES RARE LOOT", Holo.ORANGE)
+	if job.bonus != "":
+		var worth := "  (SELLS FOR %d CR)" % Economy.loot_price(job.bonus) if Economy.loot_price(job.bonus) > 0 else ""
+		_write(22, y + 26, job.extra() + worth, Holo.ORANGE)
 	if job.kind == "RUSH" and not job.done:
 		_write(22, y + 44, "TIME LEFT: %dS" % ceili(job.left), Holo.RED)
 	if job.space() > 0 and not mine:
