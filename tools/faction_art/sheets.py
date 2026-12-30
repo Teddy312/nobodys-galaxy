@@ -33,6 +33,6 @@ for name, subtitle, items in sheets:
     for i, (file, label, size) in enumerate(items):
         y = 110 + 900 * i
         sheet.paste(Image.open(os.path.join(renders, file + '.png')), (0, y))
-        draw.text((36, y + 14), label, font=font(40), fill=(232, 226, 210))
-        draw.text((36, y + 66), size, font=font(30), fill=(150, 146, 140))
+        draw.text((36, y + 14), label, font=font(40), fill=(232, 226, 210), stroke_width=4, stroke_fill=(7, 10, 20))
+        draw.text((36, y + 66), size, font=font(30), fill=(170, 166, 160), stroke_width=4, stroke_fill=(7, 10, 20))
     sheet.save(os.path.join(out, name + '.png'))
