@@ -41,6 +41,9 @@ var pad := -1                   ## the player's pad
 var _time := 0.0
 var _path := PackedVector3Array()
 var _from := Basis.IDENTITY
+var _roll := 0.0                ## how far round from level the pad's floor is, in a hub
+var _taken_at := Vector3.ZERO   ## how the ship pointed as the hub took it: pitch, yaw, roll
+var _heading := Vector2.ZERO    ## and where the way in to its pad points: pitch, yaw
 
 
 ## The middle of Kestrel's entrance.
@@ -80,10 +83,11 @@ func turn() -> Basis:
 	return Basis(Vector3.BACK, spin) if shape().hub() else Basis.IDENTITY
 
 
-## Which way the ship should level itself: in a hub's drum, towards the axis.
+## Which way the ship should level itself. Coming in, it keeps level with the
+## entrance, which stands still; on the way out of a hub's drum, towards the axis.
 func up_at(at: Vector3) -> Vector3:
 	var local := at - mouth()
-	if not inside or not shape().hub() or Vector2(local.x, local.y).length() < 25.0:
+	if not inside or not leaving or not shape().hub() or Vector2(local.x, local.y).length() < 25.0:
 		return Vector3.UP
 	return -Vector3(local.x, local.y, 0).normalized()
 
@@ -306,6 +310,9 @@ func _take(flight: Flight) -> void:
 	# Everything from here is in the hangar's own frame, which in a hub turns.
 	var back := turn().inverse()
 	_from = back * flight.basis
+	_roll = Vector3.UP.signed_angle_to(turn() * shape().pad_up(pad), Vector3.FORWARD)
+	_taken_at = flight.basis.get_euler()
+	_heading = Vector2(_taken_at.x, _taken_at.y)
 	var target := shape().pad_at(pad)
 	var up := shape().pad_up(pad)
 	var over := target + up * LIFT_HEIGHT
@@ -337,6 +344,8 @@ func _inbound(delta: float, flight: Flight) -> String:
 			heading = Basis.looking_at(ahead.normalized(), up)
 		var basis := _blend(_from, heading, clampf(_time / 1.0, 0.0, 1.0))
 		flight.basis = frame * _blend(basis, parked, smoothstep(0.55, 1.0, _time / APPROACH_TIME))
+		if not outpost and shape().hub():
+			flight.basis = _hub_view(frame * ahead)
 		var now := origin + frame * at
 		flight.velocity = (now - flight.position) / maxf(delta, 0.001)
 		flight.position = now
@@ -344,6 +353,8 @@ func _inbound(delta: float, flight: Flight) -> String:
 	var s := smoothstep(0.0, 1.0, (_time - APPROACH_TIME) / SETTLE_TIME)
 	flight.position = origin + frame * _path[-1].lerp(down, s)
 	flight.basis = frame * parked
+	if not outpost and shape().hub():
+		flight.basis = _hub_view(Vector3.ZERO)
 	flight.velocity = Vector3.ZERO
 	if _time < APPROACH_TIME + SETTLE_TIME:
 		return ""
@@ -351,6 +362,26 @@ func _inbound(delta: float, flight: Flight) -> String:
 	phase = Phase.PARKED
 	cleared = false
 	return "docked"
+
+
+## Where the pilot looks while a hub parks them: level with the entrance as they
+## head in and turn round, rolling onto the pad's floor only as they set down.
+## Built from angles, because blending whole orientations would tip the view.
+func _hub_view(way: Vector3) -> Basis:
+	if (way - Vector3.UP * way.y).length() > 0.5:
+		var ahead := way.normalized()
+		# Followed from where it was, so the turn round never changes sides.
+		_heading.y += angle_difference(_heading.y, atan2(-ahead.x, -ahead.z))
+		_heading.x = asin(clampf(ahead.y, -1.0, 1.0))
+	var start := clampf(_time / 1.0, 0.0, 1.0)
+	var stay := 1.0 - smoothstep(0.55, 1.0, _time / APPROACH_TIME)
+	var pitch := lerpf(_taken_at.x, _heading.x, start) * stay
+	var yaw := lerpf(_taken_at.y, _heading.y, start) * stay
+	# Likewise the floor, so a pad passing overhead does not flip the roll.
+	var floor_up := turn() * shape().pad_up(pad)
+	_roll += angle_difference(_roll, Vector3.UP.signed_angle_to(floor_up, Vector3.FORWARD))
+	var onto := smoothstep(APPROACH_TIME * 0.55, APPROACH_TIME + SETTLE_TIME, _time)
+	return Basis.from_euler(Vector3(pitch, yaw, lerp_angle(_taken_at.z, 0.0, start) - _roll * onto))
 
 
 func _lift(delta: float, flight: Flight) -> String:
