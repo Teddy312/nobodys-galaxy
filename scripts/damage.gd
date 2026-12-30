@@ -30,8 +30,8 @@ func _init() -> void:
 	# Cracks start at the edges of the windows, away from the gunsight.
 	var aim := Cockpit.AIM
 	_crack_lines = [
-		_crack(aim + Vector2(-130, -245), Vector2(1.0, 0.75), 7) + _crack(aim + Vector2(125, -140), Vector2(-1.0, -0.3), 5),
-		_crack(aim + Vector2(128, -250), Vector2(-0.8, 1.0), 8) + _crack(aim + Vector2(-112, -85), Vector2(1.0, -0.25), 5),
+		_crack(aim + Vector2(-92, -215), Vector2(1.0, 0.75), 7) + _crack(aim + Vector2(125, -140), Vector2(-1.0, -0.3), 5),
+		_crack(aim + Vector2(92, -215), Vector2(-0.8, 1.0), 8) + _crack(aim + Vector2(-136, -80), Vector2(1.0, -0.25), 5),
 	]
 
 
@@ -55,7 +55,7 @@ func _crack(from: Vector2, heading: Vector2, steps: int) -> Array:
 ## cockpit if its picture is redrawn.
 static func _seams() -> Array:
 	var out := []
-	for screen in [Cockpit.LEFT, Cockpit.CENTRE, Cockpit.RIGHT]:
+	for screen in [Cockpit.LEFT, Cockpit.RADAR, Cockpit.RIGHT]:
 		var top: float = minf(screen.left, screen.right) - screen.h / 2.0 - 6.0
 		out.append(Vector2(screen.x - 8.0, top))
 		out.append(Vector2(screen.x + screen.w + 8.0, top))
@@ -153,7 +153,7 @@ func draw_glass(on: CanvasItem, combat: Combat, firing: bool) -> void:
 			on.draw_polyline(Transform2D(0.0, Vector2(0, -1)) * line, Color(Holo.LIGHT, 0.8), 1.0)
 	if shield_glow > 0.0:
 		for i in 5:
-			on.draw_rect(Rect2(Vector2.ONE * i * 5.0, Vector2(360 - i * 10.0, Cockpit.VIEW_ROWS - i * 10.0)),
+			on.draw_rect(Rect2(Vector2.ONE * i * 5.0, Vector2(360 - i * 10.0, Cockpit.SILL - i * 10.0)),
 				Color(Holo.CYAN, shield_glow * (0.34 - i * 0.06)), false, 5.0)
 	if muzzle > 0.0 and firing:
 		for x in [40.0, 320.0]:
@@ -183,9 +183,9 @@ func draw_alarm(on: CanvasItem, combat: Combat, top: float) -> void:
 		return
 	var pulse := 0.5 + 0.5 * sin(_clock * 7.0)
 	for i in 4:
-		on.draw_rect(Rect2(i * 4.0, top + i * 4.0, 360 - i * 8.0, Cockpit.VIEW_ROWS - top - i * 8.0),
+		on.draw_rect(Rect2(i * 4.0, top + i * 4.0, 360 - i * 8.0, Cockpit.SILL - top - i * 8.0),
 			Color(Holo.RED, (0.12 + 0.2 * pulse) * (1.0 - i * 0.24)), false, 4.0)
-	Pixel.centred(on, Vector2(180, top + 86), "HULL LOW", 1, Color(Holo.RED, 0.5 + 0.5 * pulse))
+	Pixel.centred(on, Vector2(180, top + 200), "HULL LOW", 1, Color(Holo.RED, 0.5 + 0.5 * pulse))
 
 
 ## Red or blue wedges round the gunsight, on the side the fire came from. Canvas units.

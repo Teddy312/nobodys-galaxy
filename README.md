@@ -12,12 +12,12 @@ paid, upgrade.
 - Left edge: throttle.
 - Hold DRIFT: keep sliding the same way while the nose turns. Tap it to lock
   drift on, so the right thumb is free to fire; tap again to let go.
-- Middle monitor: swipe between ship, map, comms, trade and fleet.
+- Left screen: swipe between ship, map, comms, trade and fleet.
 - ARM: switch the dashboard to combat controls, and back. Pirates arrive a few
   seconds after the first time you arm.
 - FIRE (hold) and MSL. Aim assist bends shots onto a pirate near the gunsight.
-- Tap a pirate to target it. Tap the left monitor to aim at hull, guns or engines.
-- Middle monitor when armed: tap a column to move power to weapons, shields or engines.
+- Tap a pirate to target it. Tap the right screen to aim at hull, guns or engines.
+- Left screen when armed: tap a column to move power to weapons, shields or engines.
 - TUNE: change how the ship handles, and the sound and music volume, while
   flying. Settings are saved.
 

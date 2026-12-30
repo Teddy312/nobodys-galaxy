@@ -20,30 +20,31 @@ static func label(on: CanvasItem, y: float, left: String, right: String, size: V
 	Pixel.text(on, Vector2(size.x - 3 - Pixel.width(right, 1), y), right, 1, b)
 
 
-## Where a point in space lands on a radar this size: top down around the ship, nose up.
+## Where a point in space lands on the round radar: top down around the ship, nose up.
 ## Returns the foot on the radar plane and the tip of its height stalk.
 static func radar_point(size: Vector2, flight: Flight, world: Vector3) -> Array:
 	var local := flight.basis.inverse() * (world - flight.position)
 	var flat := Vector2(local.x, local.z) / RADAR_RANGE
 	if flat.length() > 1.0:
 		flat = flat.normalized()
-	var half := size / 2.0 - Vector2(5, 14)
-	var foot := Vector2(size.x / 2.0, size.y / 2.0 - 5) + flat * half
-	var tip := foot - Vector2(0, clampf(local.y / RADAR_RANGE, -0.5, 0.5) * half.y)
+	var reach := size.x / 2.0 - 8.0
+	var foot := size / 2.0 + flat * reach
+	var tip := foot - Vector2(0, clampf(local.y / RADAR_RANGE, -0.5, 0.5) * reach)
+	tip = size / 2.0 + (tip - size / 2.0).limit_length(reach)
 	return [foot.round(), tip.round()]
 
 
 static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, combat: Combat) -> void:
-	clear(on, size)
-	var c := Vector2(size.x / 2.0, size.y / 2.0 - 5)
-	var half := size / 2.0 - Vector2(5, 14)
-	for ring in [1.0, 0.55]:
-		var points := PackedVector2Array()
-		for i in 25:
-			points.append(c + Vector2.from_angle(TAU * i / 24.0) * half * ring)
-		on.draw_polyline(points, Color(Holo.GREEN, 0.55 if ring == 1.0 else 0.3), 1)
+	var c := size / 2.0
+	var reach := size.x / 2.0 - 3.0
+	on.draw_circle(c, size.x / 2.0, Holo.GLASS)
+	for ring in [1.0, 0.66, 0.33]:
+		on.draw_arc(c, reach * ring, 0, TAU, 40, Color(Holo.GREEN, 0.55 if ring == 1.0 else 0.25), 1)
 	for x in [-1.0, 1.0]:
-		on.draw_line(c, c + Vector2(x * 0.45, -0.89) * half, Color(Holo.GREEN, 0.25), 1)
+		on.draw_line(c, c + Vector2(x * 0.45, -0.89) * reach, Color(Holo.GREEN, 0.25), 1)
+	var sweep := fposmod(Time.get_ticks_msec() / 1000.0 * 1.8, TAU)
+	for i in 14:
+		on.draw_line(c, c + Vector2.from_angle(sweep - i * 0.05) * reach, Color(Holo.GREEN, 0.3 * (1.0 - i / 14.0)), 2)
 	var blips := []
 	for rock in space.rocks:
 		if rock.visible and rock.position.distance_to(flight.position) < RADAR_RANGE:
@@ -64,7 +65,7 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 		on.draw_line(p[0], p[1], Color(blip[1], 0.45), 1)
 		on.draw_rect(Rect2(p[1] - Vector2(dot, dot) / 2.0, Vector2(dot, dot)), blip[1])
 	on.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -4), c + Vector2(3, 3), c + Vector2(-3, 3)]), Holo.CREAM)
-	label(on, size.y - 9, "RADAR", "500M", size, Holo.GREEN, Holo.CREAM)
+	Pixel.centred(on, Vector2(c.x, size.y - 11), "500M", 1, Holo.GREEN)
 
 
 ## Where the course goes.
@@ -173,13 +174,15 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 		on.draw_rect(Rect2(size.x / 2.0 - 17 + i * 8, size.y - 5, 3, 3), Holo.LIGHT if i == index else Holo.DIM)
 	match name:
 		"SHIP":
-			ship_art(on, Vector2(size.x / 2.0, 46), flight.throttle)
-			label(on, 82, "HULL", "%d%%" % ceili(combat.hull), size)
-			label(on, 92, "SHIELD", "%d%%" % ceili(combat.shield), size)
-			Pixel.centred(on, Vector2(size.x / 2.0, 106), "WEAPONS %s" % ("HOT" if armed else "SAFE"), 1,
+			ship_art(on, Vector2(30, 43), flight.throttle)
+			Pixel.text(on, Vector2(58, 20), "HULL", 1, Holo.ORANGE)
+			Pixel.text(on, Vector2(58, 30), "%d%%" % ceili(combat.hull), 1, Holo.BLUE)
+			Pixel.text(on, Vector2(58, 44), "SHLD", 1, Holo.ORANGE)
+			Pixel.text(on, Vector2(58, 54), "%d%%" % ceili(combat.shield), 1, Holo.BLUE)
+			Pixel.centred(on, Vector2(size.x / 2.0, 74), "WEAPONS %s" % ("HOT" if armed else "SAFE"), 1,
 				Holo.RED if armed else Holo.GREEN)
 		"MAP":
-			_map(on, Rect2(3, 18, size.x - 6, size.y - 26), flight, space, economy)
+			_map(on, Rect2(3, 17, size.x - 6, size.y - 24), flight, space, economy)
 		"COMMS":
 			var h := economy.trade.mayday()
 			if h != null:
@@ -212,7 +215,7 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 
 static func _lines(on: CanvasItem, rows: Array) -> void:
 	for i in rows.size():
-		Pixel.text(on, Vector2(4, 22 + i * 12), rows[i][0], 1, rows[i][1])
+		Pixel.text(on, Vector2(4, 18 + i * (9 if rows.size() < 8 else 8)), rows[i][0], 1, rows[i][1])
 
 
 ## The space around Kestrel seen from above.
@@ -295,5 +298,5 @@ static func power_panel(on: CanvasItem, size: Vector2, power: Array) -> void:
 	for i in 3:
 		for k in 4:
 			var color: Color = colors[i]
-			on.draw_rect(Rect2(w * i + 5, size.y - 30 - k * 19, w - 10, 15), color if k < power[i] else Color(color, 0.14))
+			on.draw_rect(Rect2(w * i + 5, size.y - 24 - k * 14, w - 10, 11), color if k < power[i] else Color(color, 0.14))
 		Pixel.centred(on, Vector2(w * i + w / 2.0, size.y - 7), SYSTEMS[i], 1, colors[i])
