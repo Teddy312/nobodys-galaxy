@@ -13,6 +13,7 @@ const PANEL := Rect2(14, 220, 332, 494)
 var game: Main
 var shown := false
 var note := ""
+var month_length := History.MONTH   ## for as long as the game stays open
 
 
 func _ready() -> void:
@@ -79,8 +80,12 @@ static func game_rect(i: int) -> Rect2:
 	return Rect2(24 + i * 106, 576, 100, 30)
 
 
+static func month_rect() -> Rect2:
+	return Rect2(24, 612, 153, 24)
+
+
 static func news_rect() -> Rect2:
-	return Rect2(24, 612, 312, 24)
+	return Rect2(183, 612, 153, 24)
 
 
 static func close_rect() -> Rect2:
@@ -155,6 +160,12 @@ func press(art: Vector2) -> void:
 	elif hit.call(day_rect()):
 		game.sky_time += 86400.0
 		note = "ONE DAY LATER"
+	elif hit.call(month_rect()):
+		var at := History.MONTHS.find(month_length)
+		month_length = History.MONTHS[(at + 1) % History.MONTHS.size()]
+		game.history.set_month_length(month_length, e.clock)
+		game.save()
+		note = "THE RELEASE PACE" if month_length == History.MONTH else "FAST, FOR TESTING"
 	elif hit.call(news_rect()):
 		game.history.skip(12, e.clock)
 		game._galaxy_step()
@@ -283,7 +294,7 @@ func _draw() -> void:
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	if not shown:
 		if _button_shown():
-			_button(button_rect(), "DEBUG", game.sky_rate != 1.0 or Engine.time_scale != 1.0 or game.combat.invulnerable)
+			_button(button_rect(), "DEBUG", game.sky_rate != 1.0 or Engine.time_scale != 1.0 or game.combat.invulnerable or month_length != History.MONTH)
 		return
 	Pixel.plate(self, PANEL, Color(Holo.INK, 0.96), Holo.ORANGE, Holo.DIM)
 	Pixel.centred(self, Vector2(180, 232), "DEBUG MENU", 2, Holo.LIGHT)
@@ -307,6 +318,9 @@ func _draw() -> void:
 	_heading(564, "GAME SPEED (EVERYTHING)")
 	for i in GAME_RATES.size():
 		_button(game_rect(i), "%dX" % int(GAME_RATES[i]), Engine.time_scale == GAME_RATES[i])
-	_button(news_rect(), "GALAXY: PASS ONE YEAR")
+	var long := "%d H" % int(month_length / 3600.0) if month_length >= 3600.0 else \
+		"%d MIN" % int(month_length / 60.0) if month_length >= 60.0 else "%d SEC" % int(month_length)
+	_button(month_rect(), "MONTH: %s" % long, month_length != History.MONTH)
+	_button(news_rect(), "PASS ONE YEAR")
 	Pixel.centred(self, Vector2(180, 650), note, 1, Holo.GREEN)
 	_button(close_rect(), "CLOSE")

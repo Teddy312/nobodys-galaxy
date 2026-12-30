@@ -5,75 +5,147 @@
 class_name History
 extends RefCounted
 
-const MONTH := 120.0          ## seconds of play for a month of galaxy time
+const MONTH := 36000.0        ## seconds of play for a month of galaxy time, as released
+const MONTHS: Array = [MONTH, 600.0, 30.0]   ## what the debug menu can switch between
+## The factions make their moves this many times a month, so something real happens
+## every hour or so of play and nobody waits a month for news.
+const TURNS := 20
+const SMALL_PER_MONTH := 60.0 ## dispatches in a month, between the big news
+const SMALL_SOONEST := 10.0   ## but never closer together than this
 const HOP := 20.0             ## seconds the news takes through one gate
-const PRELUDE := 24           ## months already gone by when a new game starts
-const AWAY_MONTH := 1200.0    ## seconds with the game closed for a month to pass
-const AWAY_MOST := 24         ## and no more months than this, however long it was
+const PRELUDE := 24           ## turns already gone by when a new game starts
+const AWAY_LONGEST := 8 * 3600.0   ## the galaxy runs on this long with the game closed
 const KEPT := 40              ## headlines remembered
 const LONG_AGO := 1.0e7       ## seconds: news this old has reached everyone
 
 var atlas: Atlas
 var sim: GalaxySim
-var next := MONTH             ## the clock time of the next month
-## News on its way: {t, at, month} with one of "text" (a headline, with "weight"),
-## "star" and "owner" (a system changing hands) or "war" [a, b] and "on".
+var next := 0.0               ## the clock time of the factions' next turn
+var next_small := 0.0         ## and of the next dispatch
+var month_length := MONTH     ## shorter only when testing
+## What happens, and the news of it on its way: {t, at, date} with one of "text" (a
+## headline, with "weight"), "star" and "owner" (a system changing hands) or "war"
+## [a, b] and "on". A turn is worked out as it starts; t is when in it each thing
+## happens, date is in galaxy months, and "done" marks what already has happened.
 var pending: Array = []
-var news: Array = []          ## headlines heard, newest first: {month, at, text, weight, new}
+var news: Array = []          ## headlines heard, newest first: {date, at, text, weight, new}
+var held := PackedInt32Array()    ## who really holds each star just now
 var known := PackedInt32Array()   ## who you believe holds each star
-var taken := {}               ## star -> {"from": power, "month": month}, as you heard it
+var taken := {}               ## star -> {"from": power, "date": date}, as you heard it
 var wars := {}                ## "a:b" -> true, the wars you have heard of
 var _hops := {}               ## gates from `_from` to each settled system
 var _from := -1
+var _rng := RandomNumberGenerator.new()
 
 
 func _init(its_atlas: Atlas) -> void:
 	atlas = its_atlas
 	sim = atlas.sim
 	sim.expands = false
+	sim.months_per_turn = 1.0 / TURNS
 	sim.nest = Vector2(1.0e6, 0)   # the Tharn are for later
+	_rng.randomize()
+	_take_stock()
+	atlas.held = held
+
+
+## Who holds what at this moment, with nothing still to come.
+func _take_stock() -> void:
+	held.resize(sim.map.stars.size())
+	for s in sim.map.stars:
+		held[s.id] = s.owner
 
 
 ## A new game: the galaxy has been at it for a while already, and what happened more
 ## than the last year ago is common knowledge.
 func begin(clock: float) -> void:
 	for i in PRELUDE:
-		_month(clock - (PRELUDE - i) * MONTH)
-	next = clock + MONTH
+		_turn(clock - (PRELUDE - i) * turn_length())
+	_happen(clock)
 	for item: Dictionary in pending:
 		item.t -= LONG_AGO
-	known.resize(sim.map.stars.size())
-	for s in sim.map.stars:
-		known[s.id] = s.owner
+	known = held.duplicate()
 	hear(atlas.home(), clock)
 	for item: Dictionary in news:
-		item.new = item.month > sim.month - 6
+		item.new = item.date > now(clock) - 6.0 / TURNS
+	_turn(clock)
+	next = clock + turn_length()
+	next_small = clock
 
 
-## Months pass as the clock reaches them.
+func turn_length() -> float:
+	return month_length / TURNS
+
+
+## The date, in galaxy months since the sim began.
+func now(clock: float) -> float:
+	return (sim.month - 1 + clampf(1.0 - (next - clock) / turn_length(), 0.0, 1.0)) / TURNS
+
+
+## Time passes: turns are worked out as they begin, things happen in their turn,
+## and small news crops up between them. True if anything changed hands or a war did.
 func advance(clock: float) -> bool:
-	var passed := false
 	while clock >= next:
-		_month(next)
-		next += MONTH
-		passed = true
-	return passed
+		_turn(next)
+		next += turn_length()
+	var every := maxf(month_length / SMALL_PER_MONTH, SMALL_SOONEST)
+	# After a long gap only the latest are worth telling.
+	next_small = maxf(next_small, clock - every * KEPT)
+	while clock >= next_small:
+		_dispatch(next_small)
+		next_small += every * _rng.randf_range(0.5, 1.5)
+	return _happen(clock)
 
 
-## The game was closed: a little time has gone by, and its news is waiting.
+func _happen(clock: float) -> bool:
+	var changed := false
+	for item: Dictionary in pending:
+		if item.get("done", false) or float(item.t) > clock:
+			continue
+		if item.has("star"):
+			held[item.star] = item.owner
+			changed = true
+		elif item.has("war"):
+			changed = true
+		item["done"] = true
+	atlas.held = held
+	return changed
+
+
+## The game was closed: the galaxy went on for a while, and its news is waiting.
 func away(seconds: float, clock: float) -> void:
-	var months := mini(int(seconds / AWAY_MONTH), AWAY_MOST)
-	for i in months:
-		_month(clock - LONG_AGO + i)
+	var gone := clampf(seconds, 0.0, AWAY_LONGEST)
+	for item: Dictionary in pending:
+		item.t -= gone
+	next -= gone
+	next_small -= gone
+	advance(clock)
 
 
-## Months forced past, with the news already everywhere. For the debug menu.
+## Changes how long a month lasts, keeping how far this one has got.
+func set_month_length(seconds: float, clock: float) -> void:
+	var ratio := seconds / month_length
+	for item: Dictionary in pending:
+		if float(item.t) > clock:
+			item.t = clock + (float(item.t) - clock) * ratio
+	next = clock + (next - clock) * ratio
+	next_small = minf(next_small, clock + maxf(seconds / SMALL_PER_MONTH, SMALL_SOONEST))
+	month_length = seconds
+
+
+## Galaxy months forced past, with the news already everywhere. For the debug menu.
 func skip(months: int, clock: float) -> void:
-	for i in months:
-		_month(clock - LONG_AGO + i)
+	for item: Dictionary in pending:
+		item.t = minf(item.t, clock - LONG_AGO)
+	var turns := months * TURNS
+	for i in turns:
+		_turn(clock - LONG_AGO + i - turns * turn_length())
+	_happen(clock)
+	next = clock + turn_length()
+	next_small = clock
 
 
-func _month(t: float) -> void:
+func _turn(start: float) -> void:
 	var owners := PackedInt32Array()
 	owners.resize(sim.map.stars.size())
 	for s in sim.map.stars:
@@ -81,21 +153,100 @@ func _month(t: float) -> void:
 	var fighting := _wars_now()
 	var seen := sim.events.size()
 	sim.step()
-	for e: Dictionary in sim.events.slice(seen):
-		if e.at >= 0:
-			pending.append({"t": t, "at": e.at, "month": e.month, "text": e.text, "weight": e.weight})
+	var events: Array = sim.events.slice(seen).filter(func(e: Dictionary) -> bool: return e.at >= 0)
+	# The headlines keep their order, spread over the turn. What goes with each one
+	# happens at the same moment.
+	var at_star := {}
+	var at_war: Array = []
+	var splits := {}
+	for i in events.size():
+		var e: Dictionary = events[i]
+		var share := (i + _rng.randf()) / events.size()
+		var t := start + share * turn_length()
+		var date := (sim.month - 1 + share) / TURNS
+		pending.append({"t": t, "at": e.at, "date": date, "text": e.text, "weight": e.weight})
+		at_star[e.at] = [t, date]
+		if e.kind == "war" or e.kind == "peace":
+			at_war.append([t, date, e.kind == "war"])
+		if e.kind == "split":
+			splits[sim.map.stars[e.at].owner] = [t, date]
+	var late := [start + turn_length() * 0.99, (sim.month - 0.01) / TURNS]
 	for s in sim.map.stars:
 		if s.owner != owners[s.id]:
-			pending.append({"t": t, "at": s.id, "month": sim.month, "star": s.id, "owner": s.owner})
-	var now := _wars_now()
-	for key: String in now:
-		if not fighting.has(key):
-			pending.append({"t": t, "at": now[key][2], "month": sim.month, "war": now[key].slice(0, 2), "on": true})
-	for key: String in fighting:
-		if not now.has(key):
-			pending.append({"t": t, "at": fighting[key][2], "month": sim.month, "war": fighting[key].slice(0, 2), "on": false})
+			var when: Array = at_star.get(s.id, splits.get(s.owner, late))
+			pending.append({"t": when[0], "at": s.id, "date": when[1], "star": s.id, "owner": s.owner})
+	var wars_now := _wars_now()
+	for on: bool in [true, false]:
+		var after: Dictionary = wars_now if on else fighting
+		var before: Dictionary = fighting if on else wars_now
+		var headlines := at_war.filter(func(w: Array) -> bool: return w[2] == on)
+		var n := 0
+		for key: String in after:
+			if not before.has(key):
+				var when: Array = headlines[n] if n < headlines.size() else late
+				n += 1
+				pending.append({"t": when[0], "at": after[key][2], "date": when[1], "war": after[key].slice(0, 2), "on": on})
 	# The sim's own diary is not needed once the news is on its way.
 	sim.events.clear()
+
+
+## A small piece of news from somewhere, true to how things stand. It moves no borders.
+func _dispatch(t: float) -> void:
+	var settled: Array = []
+	for s in sim.map.stars:
+		if held[s.id] >= 0:
+			settled.append(s)
+	var told := news.map(func(n: Dictionary) -> String: return n.text)
+	told.append_array(pending.filter(func(p: Dictionary) -> bool: return p.has("text")).map(
+		func(p: Dictionary) -> String: return p.text))
+	for attempt in 8:
+		var s: GalaxyMap.Star = settled[_rng.randi() % settled.size()]
+		var f: Faction = sim.factions[held[s.id]]
+		var text := _small(s, f)
+		if text != "" and not told.has(text):
+			pending.append({"t": t, "at": s.id, "date": now(t), "text": text, "weight": 0})
+			return
+
+
+## What might be said about this system today.
+func _small(s: GalaxyMap.Star, f: Faction) -> String:
+	var lines: Array = []
+	var foe := -1
+	var truce := -1
+	for other: int in s.links:
+		var o := held[other]
+		if o < 0 or o == f.id:
+			continue
+		if f.wars.has(o):
+			foe = o
+		elif int(f.truce.get(o, 0)) > sim.month:
+			truce = o
+	if foe >= 0:
+		var them: String = sim._mid(sim.factions[foe])
+		lines = ["PATROLS OF %s AND %s TRADE FIRE NEAR %s." % [sim._mid(f), them, s.name],
+			"FAMILIES LEAVE %s AS THE WAR COMES CLOSE." % s.name,
+			"CONVOYS THROUGH %s NOW TRAVEL UNDER ESCORT." % s.name,
+			"RAIDERS FROM %s ARE SEEN PROBING THE DEFENCES AT %s." % [them, s.name]]
+	else:
+		for fleet in sim.fleets:
+			if fleet.target == s.id:
+				lines.append("A WAR FLEET OF %s IS SAID TO BE HEADING FOR %s." % [sim._mid(sim.factions[fleet.faction]), s.name])
+		if truce >= 0:
+			lines.append("ENVOYS OF %s AND %s MEET AT %s TO KEEP THE TRUCE." % [sim._mid(f), sim._mid(sim.factions[truce]), s.name])
+		if s.loyalty < 0.5:
+			lines.append("PROTESTS AT %s AGAINST %s." % [s.name, sim._mid(f)])
+		if f.hunger > 0.15:
+			lines.append("FOOD IS SHORT. %s STARTS RATIONING." % s.name)
+		if s.food > 2.2:
+			lines.append("A RICH HARVEST AT %s. FOOD SHIPS ARE QUEUING." % s.name)
+		if s.ore > 2.2:
+			lines.append("THE MINERS OF %s REPORT A NEW SEAM." % s.name)
+		if s.pop > 6.0:
+			lines.append("%s IS CROWDED. NEW ARRIVALS SLEEP IN THE DOCKS." % s.name)
+		if not f.wars.is_empty() and s.id == f.capital:
+			lines.append("THE SHIPS OF %s ARE MUSTERING AT %s." % [sim._mid(f), s.name])
+		lines.append("A PIRATE CREW IS WORKING THE LANES NEAR %s." % s.name)
+	return lines[_rng.randi() % lines.size()]
 
 
 ## "a:b" -> [a, b, the star the news of it starts from].
@@ -129,13 +280,13 @@ func hear(here: int, clock: float) -> int:
 	var waiting: Array = []
 	var count := 0
 	for item: Dictionary in pending:
-		if clock - float(item.t) < hops(here, item.at) * HOP:
+		if not item.get("done", false) or clock - float(item.t) < hops(here, item.at) * HOP:
 			waiting.append(item)
 			continue
 		if item.has("star"):
 			var star: int = item.star
 			if known[star] != item.owner:
-				taken[star] = {"from": known[star], "month": item.month}
+				taken[star] = {"from": known[star], "date": item.date}
 				known[star] = item.owner
 		elif item.has("war"):
 			var key := "%d:%d" % [item.war[0], item.war[1]]
@@ -144,11 +295,17 @@ func hear(here: int, clock: float) -> int:
 			else:
 				wars.erase(key)
 		else:
-			news.append({"month": item.month, "at": item.at, "text": item.text, "weight": item.weight, "new": true})
+			news.append({"date": item.date, "at": item.at, "text": item.text, "weight": item.weight, "new": true})
 			count += 1
 	pending = waiting
 	if count > 0:
-		news.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.month > b.month)
+		news.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.date > b.date)
+		# When the page is full, the oldest small talk goes before any headline.
+		for i in range(news.size() - 1, -1, -1):
+			if news.size() <= KEPT:
+				break
+			if news[i].weight == 0:
+				news.remove_at(i)
 		if news.size() > KEPT:
 			news.resize(KEPT)
 	return count
@@ -156,9 +313,9 @@ func hear(here: int, clock: float) -> int:
 
 ## What you see for yourself where you are.
 func witness(system: int) -> void:
-	var owner: int = sim.map.stars[system].owner
+	var owner := held[system]
 	if known[system] != owner:
-		taken[system] = {"from": known[system], "month": sim.month}
+		taken[system] = {"from": known[system], "date": float(sim.month) / TURNS}
 		known[system] = owner
 
 
@@ -195,25 +352,39 @@ func war_pairs() -> Array:
 		return [int(key.get_slice(":", 0)), int(key.get_slice(":", 1))])
 
 
-## The last time this system was heard to change hands, if that was within a year.
+## The last time this system was heard to change hands, if that was a few hours ago.
 func lately(system: int) -> Dictionary:
 	var t: Dictionary = taken.get(system, {})
-	return t if not t.is_empty() and sim.month - int(t.month) <= 12 and int(t.from) >= 0 else {}
+	return t if not t.is_empty() and float(sim.month) / TURNS - float(t.date) <= 12.0 / TURNS and int(t.from) >= 0 else {}
 
 
 # --- saving ---
 
 func pack(clock: float, unix: float) -> Dictionary:
-	return {"sim": sim.to_state(), "next": next - clock, "pending": pending, "news": news,
-		"known": known, "taken": taken, "wars": wars, "at": unix}
+	return {"sim": sim.to_state(), "next": next - clock, "small": next_small - clock, "length": month_length,
+		"pending": pending, "news": news, "held": held, "known": known, "taken": taken, "wars": wars, "at": unix}
 
 
 func unpack(data: Dictionary, clock: float, unix: float) -> void:
 	sim.from_state(data.sim)
-	next = clock + float(data.next)
 	pending = data.pending.duplicate(true)
 	news = data.news.duplicate(true)
 	known = data.known.duplicate()
 	taken = data.taken.duplicate(true)
 	wars = data.wars.duplicate(true)
+	if data.has("held"):
+		held = data.held.duplicate()
+	else:
+		_take_stock()
+	# 0.29 took a turn every two minutes, called it a month, and dated things by it.
+	var length: float = data.get("length", 120.0 * TURNS)
+	for item: Dictionary in pending + news + taken.values():
+		if not item.has("date"):
+			item["date"] = float(item.month) / TURNS
+	next = clock + float(data.next)
+	next_small = clock + float(data.get("small", 0.0))
+	var wanted := month_length
+	month_length = length
+	set_month_length(wanted, clock)
+	atlas.held = held
 	away(unix - float(data.at), clock)
