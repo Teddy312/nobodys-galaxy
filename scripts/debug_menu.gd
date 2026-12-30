@@ -13,6 +13,7 @@ const PANEL := Rect2(14, 220, 332, 494)
 var game: Main
 var shown := false
 var note := ""
+var confirming := false              ## asking before the galaxy is reset
 var month_length := History.MONTH   ## for as long as the game stays open
 
 
@@ -93,7 +94,20 @@ static func war_rect() -> Rect2:
 
 
 static func close_rect() -> Rect2:
-	return Rect2(110, 668, 140, 36)
+	return Rect2(24, 668, 153, 36)
+
+
+static func reset_rect() -> Rect2:
+	return Rect2(183, 668, 153, 36)
+
+
+## Far from the button that asked, so a double tap cannot wipe anything.
+static func confirm_rect() -> Rect2:
+	return Rect2(60, 420, 240, 40)
+
+
+static func cancel_rect() -> Rect2:
+	return Rect2(60, 490, 240, 40)
 
 
 ## The button keeps out of the way while another screen is up.
@@ -106,6 +120,7 @@ func open() -> void:
 	game.controls.map_open = true
 	game.hangar.map_open = true
 	note = ""
+	confirming = false
 	shown = true
 
 
@@ -133,7 +148,18 @@ func press(art: Vector2) -> void:
 		return
 	var hit := func(r: Rect2) -> bool: return r.grow(2).has_point(art)
 	var e := game.economy
-	if hit.call(close_rect()):
+	if confirming:
+		if hit.call(confirm_rect()):
+			reset_galaxy()
+		elif hit.call(cancel_rect()):
+			confirming = false
+		else:
+			return
+		game.sound.play("click")
+		return
+	if hit.call(reset_rect()):
+		confirming = true
+	elif hit.call(close_rect()):
 		close()
 	elif hit.call(fill_rect()):
 		fill_up()
@@ -207,6 +233,19 @@ func fill_up() -> void:
 	game.economy.fuel = Economy.TANK
 	game.save()
 	note = "HULL, MISSILES AND FUEL FULL"
+
+
+## Day one again: the save is wiped, and with it the ship, the money, the jobs and
+## everything the galaxy has done since. The stars stay where they are.
+func reset_galaxy() -> void:
+	close()
+	_free_ship()
+	game.sky_rate = 1.0
+	Engine.time_scale = 1.0
+	game.combat.invulnerable = false
+	month_length = History.MONTH
+	game.atlas = null
+	game.restart()
 
 
 ## Takes the ship out of whatever it is doing, ready to be put somewhere else.
@@ -308,6 +347,15 @@ func _draw() -> void:
 			_button(button_rect(), "DEBUG", game.sky_rate != 1.0 or Engine.time_scale != 1.0 or game.combat.invulnerable or month_length != History.MONTH)
 		return
 	Pixel.plate(self, PANEL, Color(Holo.INK, 0.96), Holo.ORANGE, Holo.DIM)
+	if confirming:
+		Pixel.centred(self, Vector2(180, 290), "RESET THE GALAXY?", 2, Holo.ORANGE)
+		Pixel.centred(self, Vector2(180, 330), "BACK TO DAY ONE. YOUR SHIP,", 1, Holo.CREAM)
+		Pixel.centred(self, Vector2(180, 346), "MONEY, CARGO AND JOBS ARE LOST,", 1, Holo.CREAM)
+		Pixel.centred(self, Vector2(180, 362), "AND SO ARE THE WARS AND NEWS.", 1, Holo.CREAM)
+		Pixel.centred(self, Vector2(180, 386), "THIS CANNOT BE UNDONE.", 1, Holo.RED)
+		_button(confirm_rect(), "YES, RESET EVERYTHING", true)
+		_button(cancel_rect(), "NO, KEEP MY GAME")
+		return
 	Pixel.centred(self, Vector2(180, 232), "DEBUG MENU", 2, Holo.LIGHT)
 	_heading(250, "MONEY: %d CR" % game.economy.credits)
 	for i in MONEY.size():
@@ -336,3 +384,4 @@ func _draw() -> void:
 	_button(war_rect(), "WAR HERE")
 	Pixel.centred(self, Vector2(180, 650), note, 1, Holo.GREEN)
 	_button(close_rect(), "CLOSE")
+	_button(reset_rect(), "RESET GALAXY")
