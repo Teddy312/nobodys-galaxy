@@ -4,6 +4,7 @@
 ## Not used by the game yet.
 extends "res://tools/ship_art/ship_kit.gd"
 
+const Hangar := preload("res://tools/station_art/hub_hangar.gd")
 const CELL := Color("#24508c")
 const CELL2 := Color("#2f66a8")
 const WARM := Color("#ffd58a")
@@ -133,7 +134,7 @@ func _entrance() -> void:
 		for i in 7:
 			_pane(Vector3((i - 3) * 44.0, s * 135, z - 3), Vector3(12, 0, 0), Vector3(0, 10, 0), Vector3(0, 0, -1), WARM)
 	# The tunnel.
-	var deep := 900.0
+	var deep := 300.0
 	var walls := [
 		[Vector3(-MOUTH.x, -MOUTH.y, 0), Vector3(MOUTH.x, -MOUTH.y, 0), Color("#434a59")],
 		[Vector3(MOUTH.x, -MOUTH.y, 0), Vector3(MOUTH.x, MOUTH.y, 0), Color("#343a47")],
@@ -147,19 +148,24 @@ func _entrance() -> void:
 		quad(a + Vector3(0, 0, z), b + Vector3(0, 0, z), b + Vector3(0, 0, z + deep), a + Vector3(0, 0, z + deep),
 			w[2], mid * 3.0 + Vector3(0, 0, z + deep / 2.0), "glow")
 		var inward := -mid.normalized()
-		for i in 9:
+		for i in 3:
 			var at := mid + inward * 2.0 + Vector3(0, 0, z + 60 + i * 95.0)
 			_pane(at, (b - a) * 0.3, Vector3(0, 0, 5), inward, Color("#ffb45a") if i % 2 == 0 else COOL)
 	# Ribs down the tunnel give it depth.
-	for i in 7:
-		var rz := z + 110 + i * 120.0
+	for i in 3:
+		var rz := z + 60 + i * 90.0
 		for side in [-1.0, 1.0]:
 			_slab(Vector3(side * (MOUTH.x - 7), 0, rz), Vector3(14, MOUTH.y * 2, 16), HULL2)
 			_slab(Vector3(0, side * (MOUTH.y - 6), rz), Vector3(MOUTH.x * 2, 12, 16), HULL2 if side < 0 else DARK)
-	# The hangar glowing at the far end.
-	_pane(Vector3(0, 0, z + deep - 2), Vector3(MOUTH.x, 0, 0), Vector3(0, MOUTH.y, 0), Vector3(0, 0, -1), Color("#3d6f96"))
-	for i in 5:
-		_pane(Vector3((i - 2) * 66.0, -30, z + deep - 4), Vector3(22, 0, 0), Vector3(0, 8, 0), Vector3(0, 0, -1), WARM)
+	# The still bulkhead at the end of the way in, closing the gap to the drum.
+	for k in n:
+		var j := (k + 1) % n
+		var back := Vector3(0, 0, deep)
+		var i0: Vector3 = inner[k] + back
+		var i1: Vector3 = inner[j] + back
+		var o0: Vector3 = Vector3(outer[k].x, outer[k].y, 0).normalized() * 240.0 + Vector3(0, 0, z + deep)
+		var o1: Vector3 = Vector3(outer[j].x, outer[j].y, 0).normalized() * 240.0 + Vector3(0, 0, z + deep)
+		quad(i0, o0, o1, i1, DARK, Vector3(0, 0, z + deep - 100))
 
 
 ## The still part: entrance head, long tube, bearing, neck, works block.
@@ -302,7 +308,7 @@ func _light_up(node: Node3D) -> void:
 	_lamps.clear()
 
 
-func build() -> Node3D:
+func build(empty_pads := []) -> Node3D:
 	_rng.seed = 11
 	uv_scale = 260.0
 	_core()
@@ -315,4 +321,5 @@ func build() -> Node3D:
 	wheel.name = "Wheel"
 	_light_up(wheel)
 	station.add_child(wheel)
+	station.add_child(Hangar.new().build(empty_pads))
 	return station
