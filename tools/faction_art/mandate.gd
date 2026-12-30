@@ -3,6 +3,10 @@
 ## matters. Stone-ivory hull, crimson bands, brass trim, amber light.
 extends "faction_kit.gd"
 
+const MODELS := ["lancer", "herald", "halberd", "quartermaster", "justiciar", "legion", "sovereign", "exodus",
+	"bastion", "tollhouse", "rock_fort", "signal_post", "sunthrone"]
+const HUB := "sunthrone"
+
 const IVORY := Color("#c6bfae")
 const STONE := Color("#9b9588")
 const IRON := Color("#55535a")
@@ -10,7 +14,6 @@ const RED := Color("#97283a")
 const BRASS := Color("#d3a447")
 const AMBER := Color("#ffc25c")
 const DRIVE := Color("#ff9a3c")
-const ROCK := Color("#7a6a5c")
 
 
 ## Cross section with cut corners: half width, top, bottom.
@@ -386,29 +389,6 @@ func exodus() -> Node3D:
 
 # ---------------------------------------------------------------- stations
 
-## The way in: a lit slot on a face looking -Z, wide "w" by high "h" (half sizes).
-func _door(at: Vector3, w: float, h: float) -> void:
-	# A lit tunnel drawn in forced perspective, so it reads as a way in.
-	var outer := [Vector3(-w, -h, -1), Vector3(w, -h, -1), Vector3(w, h, -1), Vector3(-w, h, -1)]
-	var inner := []
-	for p: Vector3 in outer:
-		inner.append(Vector3(p.x * 0.45, p.y * 0.4, -1.2))
-	var shades := [Color("#4a4550"), Color("#322e3a"), Color("#1d1a24"), Color("#322e3a")]
-	for k in 4:
-		var j := (k + 1) % 4
-		quad(at + outer[k], at + outer[j], at + inner[j], at + inner[k], shades[k], at + Vector3(0, 0, 10), "glow")
-		var lit_a: Vector3 = (outer[k] as Vector3).lerp(inner[k], 0.5)
-		var lit_b: Vector3 = (outer[j] as Vector3).lerp(inner[j], 0.5)
-		_beam(at + lit_a + Vector3(0, 0, -1), at + lit_b + Vector3(0, 0, -1), h * 0.045, AMBER, "glow")
-	quad(at + inner[0], at + inner[1], at + inner[2], at + inner[3], Color("#c9853a"), at + Vector3(0, 0, 10), "glow")
-	var t := h * 0.22
-	for s in [-1.0, 1.0]:
-		box(at + Vector3(0, s * (h + t / 2.0), -t / 2.0), Vector3(w * 2 + t * 2, t, t), BRASS)
-		box(at + Vector3(s * (w + t / 2.0), 0, -t / 2.0), Vector3(t, h * 2, t), BRASS)
-		for y in [-0.6, 0.0, 0.6]:
-			lamp(at + Vector3(s * (w + t / 2.0), h * y, -t - 2), Color("#ff5a4a") if s < 0 else Color("#5cff8a"), h * 0.16)
-
-
 ## A drum standing upright or lying along Z: stations of [height, radius].
 func _stack(centre: Vector3, stations: Array, colours: Array, sides := 8) -> void:
 	var rings := []
@@ -448,7 +428,7 @@ func bastion() -> Node3D:
 	_ringlights(Vector3.ZERO, 118, 8, [270.0, 300.0], 5, 6)
 	# Gatehouse with the way in.
 	hull([[-320, 110, 62, 62], [-280, 125, 72, 72], [-190, 125, 72, 72]], [0])
-	_door(Vector3(0, 0, -320), 70, 34)
+	door(Vector3(0, 0, -320), 70, 34, BRASS, AMBER)
 	sun(Vector3(0, 120, -176), 56.0, Vector3.FORWARD)
 	# Four corner bastions with guns.
 	for i in 4:
@@ -470,7 +450,7 @@ func tollhouse() -> Node3D:
 	uv_scale = 130.0
 	hull([[-300, 110, 70, 70], [-260, 135, 90, 90], [-140, 135, 90, 90], [-110, 100, 70, 70], [200, 100, 70, 70],
 		[240, 140, 100, 100], [340, 140, 100, 100], [380, 90, 60, 60]], [1, 5])
-	_door(Vector3(0, 0, -300), 76, 36)
+	door(Vector3(0, 0, -300), 76, 36, BRASS, AMBER)
 	sun(Vector3(0, 91, -200), 58.0, Vector3.UP)
 	tower(Vector3(0, 100, 290), 52.0, 190.0, 4)
 	for s in [-1.0, 1.0]:
@@ -498,37 +478,12 @@ func tollhouse() -> Node3D:
 
 # ---------------------------------------------------------------- outposts
 
-## A lumpy rock, flat shaded.
-func rock(at: Vector3, r: Vector3, seed_value: int) -> void:
-	var noise := FastNoiseLite.new()
-	noise.seed = seed_value
-	noise.frequency = 1.3
-	var rows := 11
-	var cols := 18
-	var pts := []
-	for i in rows + 1:
-		var lat := -PI / 2.0 + PI * i / rows
-		var row := []
-		for k in cols:
-			var lon := TAU * k / cols + (0.17 if i % 2 == 1 else 0.0)
-			var d := Vector3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon))
-			var bump := 1.0 + noise.get_noise_3dv(d) * 0.55 + noise.get_noise_3dv(d * 3.0) * 0.18
-			row.append(at + d * r * bump)
-		pts.append(row)
-	for i in rows:
-		for k in cols:
-			var j := (k + 1) % cols
-			var col := ROCK.darkened(rng.randf_range(0.0, 0.28))
-			tri(pts[i][k], pts[i][j], pts[i + 1][j], col, at)
-			tri(pts[i][k], pts[i + 1][j], pts[i + 1][k], col.darkened(0.06), at)
-
-
 ## Watchpost dug into an asteroid, the rock about 450 m.
 func rock_fort() -> Node3D:
 	uv_scale = 80.0
 	rock(Vector3(0, 0, 60), Vector3(190, 150, 210), 5)
 	hull([[-235, 70, 40, 40], [-205, 84, 52, 52], [-80, 84, 52, 52]], [0])
-	_door(Vector3(0, 0, -235), 46, 22)
+	door(Vector3(0, 0, -235), 46, 22, BRASS, AMBER)
 	sun(Vector3(0, 53, -150), 34.0, Vector3.UP)
 	decks(84.3, [-14.0, 14.0], -200, -120, 14, 3, 4)
 	tower(Vector3(0, 135, 40), 26.0, 90.0, 3)
@@ -547,7 +502,7 @@ func signal_post() -> Node3D:
 	_stack(Vector3.ZERO, [[-22, 64], [-8, 64]], [RED])
 	_ringlights(Vector3.ZERO, 62, 8, [8.0, 22.0, -34.0], 3, 4)
 	hull([[-135, 40, 24, 24], [-112, 48, 30, 30], [-40, 48, 30, 30]], [0])
-	_door(Vector3(0, 0, -135), 26, 13)
+	door(Vector3(0, 0, -135), 26, 13, BRASS, AMBER)
 	_beam(Vector3(0, 55, 0), Vector3(0, 230, 0), 9, IRON)
 	for y in [100.0, 140.0, 180.0]:
 		_beam(Vector3(-34, y, 0), Vector3(34, y, 0), 4, BRASS)
@@ -644,7 +599,7 @@ func sunthrone() -> Node3D:
 	_barrel([[-2300, 420], [-2180, 500], [-1960, 500], [-1880, 410], [-1300, 410], [-1270, 450], [-1150, 450],
 		[-1120, 410], [-160, 410], [-100, 540], [700, 540], [800, 460], [1200, 620], [1600, 620], [1750, 300]],
 		[IVORY, IVORY, IRON, STONE, IRON, RED, IRON, IVORY, IRON, STONE, IRON, IVORY, BRASS, IRON])
-	_door(Vector3(0, 0, -2300), 190, 85)
+	door(Vector3(0, 0, -2300), 190, 85, BRASS, AMBER)
 	sun(Vector3(0, 245, -2302), 120.0, Vector3.FORWARD)
 	# Buttresses and rows of windows along the tube.
 	for k in 8:

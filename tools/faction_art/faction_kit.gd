@@ -61,3 +61,51 @@ func finish() -> Node3D:
 	lamps.clear()
 	_tools = {}
 	return node
+
+
+## The way in: a lit slot on a face looking -Z, wide "w" by high "h" (half sizes).
+func door(at: Vector3, w: float, h: float, trim: Color, light: Color) -> void:
+	# A lit tunnel drawn in forced perspective, so it reads as a way in.
+	var outer := [Vector3(-w, -h, -1), Vector3(w, -h, -1), Vector3(w, h, -1), Vector3(-w, h, -1)]
+	var inner := []
+	for p: Vector3 in outer:
+		inner.append(Vector3(p.x * 0.45, p.y * 0.4, -1.2))
+	var shades := [Color("#4a4550"), Color("#322e3a"), Color("#1d1a24"), Color("#322e3a")]
+	for k in 4:
+		var j := (k + 1) % 4
+		quad(at + outer[k], at + outer[j], at + inner[j], at + inner[k], shades[k], at + Vector3(0, 0, 10), "glow")
+		var lit_a: Vector3 = (outer[k] as Vector3).lerp(inner[k], 0.5)
+		var lit_b: Vector3 = (outer[j] as Vector3).lerp(inner[j], 0.5)
+		_beam(at + lit_a + Vector3(0, 0, -1), at + lit_b + Vector3(0, 0, -1), h * 0.045, light, "glow")
+	quad(at + inner[0], at + inner[1], at + inner[2], at + inner[3], light.darkened(0.2), at + Vector3(0, 0, 10), "glow")
+	var t := h * 0.22
+	for s in [-1.0, 1.0]:
+		box(at + Vector3(0, s * (h + t / 2.0), -t / 2.0), Vector3(w * 2 + t * 2, t, t), trim)
+		box(at + Vector3(s * (w + t / 2.0), 0, -t / 2.0), Vector3(t, h * 2, t), trim)
+		for y in [-0.6, 0.0, 0.6]:
+			lamp(at + Vector3(s * (w + t / 2.0), h * y, -t - 2), Color("#ff5a4a") if s < 0 else Color("#5cff8a"), h * 0.16)
+
+
+## A lumpy rock, flat shaded.
+func rock(at: Vector3, r: Vector3, seed_value: int, base := Color("#7a6a5c")) -> void:
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_value
+	noise.frequency = 1.3
+	var rows := 11
+	var cols := 18
+	var pts := []
+	for i in rows + 1:
+		var lat := -PI / 2.0 + PI * i / rows
+		var row := []
+		for k in cols:
+			var lon := TAU * k / cols + (0.17 if i % 2 == 1 else 0.0)
+			var d := Vector3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon))
+			var bump := 1.0 + noise.get_noise_3dv(d) * 0.55 + noise.get_noise_3dv(d * 3.0) * 0.18
+			row.append(at + d * r * bump)
+		pts.append(row)
+	for i in rows:
+		for k in cols:
+			var j := (k + 1) % cols
+			var col := base.darkened(rng.randf_range(0.0, 0.28))
+			tri(pts[i][k], pts[i][j], pts[i + 1][j], col, at)
+			tri(pts[i][k], pts[i + 1][j], pts[i + 1][k], col.darkened(0.06), at)

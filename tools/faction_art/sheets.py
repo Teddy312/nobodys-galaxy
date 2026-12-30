@@ -1,0 +1,38 @@
+"""Labelled picture sheets for one faction: python3 sheets.py FACTION RENDER_DIR OUT_DIR"""
+import os, sys
+from PIL import Image, ImageDraw, ImageFont
+
+FACTIONS = {
+    'meridian': ('MERIDIAN COMBINE', (99, 220, 255), [
+        ('1-small-and-medium', 'small, medium', [
+            ('broker', 'Broker fighter', 'Small, about 25 m'), ('parcel', 'Parcel courier', 'Small, about 35 m'),
+            ('warden', 'Warden security gunship', 'Medium, about 95 m'), ('dividend', 'Dividend freighter', 'Medium, about 180 m')]),
+        ('2-large-and-capital', 'large, capital', [
+            ('underwriter', 'Underwriter destroyer', 'Large, about 470 m'), ('bulkline', 'Bulkline tanker', 'Large, about 590 m'),
+            ('chairman', 'Chairman carrier', 'Capital, about 1.6 km'), ('prospectus', 'Prospectus colony ship', 'Capital, about 2 km')]),
+        ('3-stations-and-outposts', 'stations, outposts', [
+            ('exchange', 'Exchange trade station', 'Station, about 900 m tall'), ('service_depot', 'Service depot', 'Station, about 1.1 km wide'),
+            ('drill_rig', 'Mining rig on an asteroid', 'Outpost, about 450 m'), ('rest_stop', 'Fuel stop over a small moon', 'Outpost, about 500 m wide')]),
+        ('4-hub', 'capital hub', [
+            ('meridian_prime', 'Meridian Prime', 'Hub, about 4.6 km long'),
+            ('meridian_prime_back', 'Meridian Prime from behind', 'Two spinning wheels, solar petals')])]),
+}
+
+
+def font(size):
+    return ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', size)
+
+
+faction, renders, out = sys.argv[1:4]
+title, tint, sheets = FACTIONS[faction]
+os.makedirs(out, exist_ok=True)
+for name, subtitle, items in sheets:
+    sheet = Image.new('RGB', (1200, 110 + 900 * len(items)), (7, 10, 20))
+    draw = ImageDraw.Draw(sheet)
+    draw.text((36, 30), title + '  ' + subtitle, font=font(46), fill=tint)
+    for i, (file, label, size) in enumerate(items):
+        y = 110 + 900 * i
+        sheet.paste(Image.open(os.path.join(renders, file + '.png')), (0, y))
+        draw.text((36, y + 14), label, font=font(40), fill=(232, 226, 210))
+        draw.text((36, y + 66), size, font=font(30), fill=(150, 146, 140))
+    sheet.save(os.path.join(out, name + '.png'))

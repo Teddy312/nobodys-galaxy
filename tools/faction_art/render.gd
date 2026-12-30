@@ -4,9 +4,6 @@
 extends SceneTree
 
 const SIZE := Vector2i(1200, 900)
-const MODELS := ["lancer", "herald", "halberd", "quartermaster", "justiciar", "legion", "sovereign", "exodus",
-	"bastion", "tollhouse", "rock_fort", "signal_post", "sunthrone"]
-
 
 func _initialize() -> void:
 	var out := "."
@@ -23,6 +20,7 @@ func _initialize() -> void:
 	if Kit == null or not Kit.can_instantiate():
 		quit(1)
 		return
+	var constants := Kit.get_script_constant_map()
 	var view := SubViewport.new()
 	view.size = SIZE
 	view.msaa_3d = Viewport.MSAA_4X
@@ -37,7 +35,7 @@ func _initialize() -> void:
 	var camera := Camera3D.new()
 	camera.fov = 26.0
 	view.add_child(camera)
-	for name: String in (only if only else MODELS):
+	for name: String in (only if only else constants["MODELS"]):
 		var builder = Kit.new()
 		builder.rng.seed = 11
 		var model: Node3D = builder.call(name)
@@ -48,7 +46,7 @@ func _initialize() -> void:
 			if mesh is ArrayMesh:
 				points.append_array(Array(mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]))
 		var views := [["", Vector3(-0.78, 0.42, -0.66)]]
-		if name == "sunthrone":
+		if name == constants["HUB"]:
 			views = [["", Vector3(-0.66, 0.34, -0.68)], ["_back", Vector3(0.66, 0.3, 0.7)]]
 		for v: Array in views:
 			var dir: Vector3 = v[1].normalized()
