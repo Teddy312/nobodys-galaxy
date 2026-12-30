@@ -174,6 +174,8 @@ func _begin(fresh: Economy) -> void:
 	if atlas == null or atlas.seed_value != economy.galaxy_seed or atlas.sim.month > 0:
 		atlas = Atlas.new(economy.galaxy_seed)
 	history = History.new(atlas)
+	if debug != null:
+		history.month_length = debug.month_length
 	if economy.history.is_empty():
 		history.begin(economy.clock)
 	else:
@@ -332,7 +334,7 @@ func _dress_system() -> void:
 	economy.picked = goal if there else ""
 	docking.traffic.belong(owner, economy.system)
 	combat.forget()
-	_holder = atlas.stars[economy.system].owner
+	_holder = atlas.holder(economy.system)
 	history.witness(economy.system)
 	space.dress(look, atlas.power(economy.last_settled if wild else economy.system).to_upper())
 
@@ -611,7 +613,7 @@ func gate_distance() -> float:
 ## The galaxy's months go by; parked, you hear what has arrived.
 func _galaxy_step() -> void:
 	if history.advance(economy.clock):
-		var holder := atlas.stars[economy.system].owner
+		var holder := atlas.holder(economy.system)
 		if holder != _holder:
 			_holder = holder
 			history.witness(economy.system)

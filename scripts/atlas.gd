@@ -29,6 +29,9 @@ var hubs := {}                 ## system id -> true
 ## Borders move as the game goes on; these stay as they were when the galaxy was made.
 var _capitals := {}
 var _home := 0
+## Who holds each star at this moment, when the galaxy is being lived through; the
+## sim is always worked out a month ahead.
+var held := PackedInt32Array()
 
 
 func _init(new_seed: int) -> void:
@@ -135,13 +138,17 @@ func settled(id: int) -> bool:
 
 ## The culture that holds a system now, or -1. A breakaway keeps its parent's ways.
 func owner(id: int) -> int:
-	var power := stars[id].owner
+	var power := holder(id)
 	return -1 if power < 0 else int(sim.factions[power].culture)
 
 
 ## The name of the power that holds it, which may be a breakaway.
 func power(id: int) -> String:
-	return "" if stars[id].owner < 0 else sim.factions[stars[id].owner].name
+	return "" if holder(id) < 0 else sim.factions[holder(id)].name
+
+
+func holder(id: int) -> int:
+	return stars[id].owner if held.is_empty() else held[id]
 
 
 ## Where a new pilot starts: the Combine's capital.

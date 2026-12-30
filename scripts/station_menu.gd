@@ -145,11 +145,17 @@ func news_rows() -> Array:
 	if history.news.is_empty():
 		rows.append({"war": "NOTHING HAS REACHED US YET.", "colour": Holo.BLUE})
 	for item: Dictionary in history.news:
-		var ago: int = history.sim.month - int(item.month)
+		var ago := maxf(history.now(economy.clock) - float(item.date), 0.0)
 		var away := history.hops(economy.system if atlas.settled(economy.system) else economy.last_settled, item.at)
-		var when := "%s AGO" % ("%d MONTH%s" % [ago, "" if ago == 1 else "S"] if ago < 24 else "%d YEARS" % (ago / 12))
-		if ago == 0:
-			when = "THIS MONTH"
+		# Galaxy time: a month is thirty days.
+		var days := int(ago * 30.0)
+		var when := "TODAY"
+		if days >= 720:
+			when = "%d YEARS AGO" % (days / 360)
+		elif days >= 30:
+			when = "%d MONTH%s AGO" % [days / 30, "" if days < 60 else "S"]
+		elif days >= 1:
+			when = "%d DAY%s AGO" % [days, "" if days == 1 else "S"]
 		when += ", HERE" if away == 0 else ", %d GATE%s AWAY" % [away, "" if away == 1 else "S"]
 		rows.append({"item": item, "lines": _wrap(item.text, 50), "when": when})
 	return rows

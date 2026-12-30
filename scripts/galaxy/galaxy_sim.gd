@@ -54,6 +54,7 @@ var month := 0
 ## Off in the game you play: nobody settles or leaves a system, so every station stays
 ## where it is and only the borders move.
 var expands := true
+var months_per_turn := 1.0      ## how much calendar a step is, for what the news says
 var closed_buy := CLOSED_BUY     ## the Combine's chance of a purchase in a month, when closed
 var closed_guard: Array = CLOSED_GUARD.duplicate()   ## how hard each culture holds, when closed
 ## Each entry: {month, weight, kind, text, at}. Weight says how much it matters,
@@ -453,7 +454,7 @@ func _end_war(w: War, quiet := false) -> void:
 	b.truce[a.id] = month + TRUCE_MONTHS
 	if quiet:
 		return
-	var years := maxi(1, roundi((month - w.since) / 12.0))
+	var lasted := (month - w.since) * months_per_turn
 	var net := w.taken_by_a - w.taken_by_b
 	var total := w.taken_by_a + w.taken_by_b
 	var result := "Neither side gains anything."
@@ -462,8 +463,21 @@ func _end_war(w: War, quiet := false) -> void:
 	elif net < 0:
 		result = "%s come%s out %d system%s ahead." % [_the(b), _s(b), -net, "" if net == -1 else "s"]
 	var weight := 1 + mini(3, absi(net) / 2 + total / 8)
-	_log(weight, "peace", "Peace between %s and %s after %d year%s. %s" % [
-		_mid(a), _mid(b), years, "" if years == 1 else "s", result], a.capital)
+	_log(weight, "peace", "Peace between %s and %s after %s. %s" % [
+		_mid(a), _mid(b), _span(lasted), result], a.capital)
+
+
+static func _span(months: float) -> String:
+	var n := roundi(months / 12.0)
+	var unit := "year"
+	if months < 1.0:
+		n = roundi(months * 30.0)
+		unit = "day"
+	elif months < 12.0:
+		n = roundi(months)
+		unit = "month"
+	n = maxi(n, 1)
+	return "%d %s%s" % [n, unit, "" if n == 1 else "s"]
 
 
 func _s(f: Faction) -> String:
