@@ -146,7 +146,7 @@ The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 A station's job board lists work by sort: courier, hunting, scanning and retrieval.
 Tap one to read it, then decline it or accept it and set the GPS. Docking pays
 nothing by itself: open the job board and press COMPLETE JOB. Jobs pay credits and
-reputation, and now and then a rare find you can sell at a market. The rules are in
+reputation. Some also pay a named rare find or a few trade goods, shown before you accept. The rules are in
 `scripts/economy.gd`.
 
 ## Sound and effects

@@ -38,6 +38,8 @@ const BOARD_SIZE := 13
 const TYPES := [["COURIER", ["HAUL", "RUSH"]], ["HUNTING", ["HUNT"]], ["SCANNING", ["SCAN"]], ["RETRIEVAL", ["FETCH"]]]
 const REPUTATION := {"HAUL": 3, "RUSH": 5, "HUNT": 6, "SCAN": 4, "FETCH": 5}
 const LOOT_CHANCE := {"HAUL": 0.06, "RUSH": 0.1, "HUNT": 0.15, "SCAN": 0.1, "FETCH": 0.2}
+const GOODS_CHANCE := 0.15      ## or else some trade goods on top of the pay
+const STIMS := 5                ## illegal, so never handed out
 ## Rare things a job sometimes turns up, and what a collector gives for them.
 const LOOT := [["STAR GEM", 450], ["PROTOTYPE CHIP", 600], ["OLD DRIVE CORE", 850]]
 const KILL_PAY := 15            ## salvage from each pirate
@@ -69,6 +71,18 @@ class Job:
 	var target_name := ""
 	var serial := 0              ## tells one cargo pod from another
 	var progress := 0.0          ## SCAN: how much of it is taken, 0 to 1
+	var bonus := ""              ## a rare find or a trade good paid on top, "" for neither
+	var bonus_count := 0
+
+	## The extra pay in words, such as "STAR GEM" or "3 ORE".
+	func extra() -> String:
+		if bonus == "":
+			return ""
+		return bonus if Economy.loot_price(bonus) > 0 else "%d %s" % [bonus_count, bonus]
+
+	## Hold space the goods paid out will need.
+	func bonus_space() -> int:
+		return 0 if bonus == "" or Economy.loot_price(bonus) > 0 else bonus_count
 
 	func space() -> int:
 		if kind == "HAUL" or kind == "RUSH":
@@ -378,10 +392,36 @@ func _offer(p: String, slot: int) -> Job:
 			var trip := minf(pick[2], 300.0)
 			var base := _rng.randi_range(60, 100) if job.kind == "SCAN" else _rng.randi_range(90, 140)
 			job.pay = base + roundi(trip * (0.4 if job.kind == "SCAN" else 0.55))
+	_add_bonus(job)
 	# A hub is where the money is.
 	if p == HUB:
 		job.pay = roundi(job.pay * 1.2)
 	return job
+
+
+## Decides, as the job is posted, what it pays besides money.
+func _add_bonus(job: Job) -> void:
+	var roll := _rng.randf()
+	var rare: float = LOOT_CHANCE[job.kind]
+	if roll < rare:
+		job.bonus = LOOT[_rng.randi() % LOOT.size()][0]
+		job.bonus_count = 1
+	elif roll < rare + GOODS_CHANCE:
+		var good := _rng.randi() % STIMS
+		job.bonus = GOODS[good][0]
+		job.bonus_count = _rng.randi_range(2, 3)
+
+
+static func good_index(name: String) -> int:
+	for i in GOODS.size():
+		if GOODS[i][0] == name:
+			return i
+	return -1
+
+
+## Whether the hold can take the goods, once the job's own load is out of it.
+func room_for(job: Job) -> bool:
+	return job.bonus_space() == 0 or used() - job.space() + job.bonus_space() <= hold()
 
 
 ## Puts up fresh work wherever a board is not yet about this system: after loading,
@@ -460,7 +500,7 @@ func can_complete(job: Job) -> bool:
 ## Hands the job in at the station you are parked at. Returns what you got.
 func complete(job: Job) -> Array[String]:
 	var news: Array[String] = []
-	if not jobs.has(job) or not can_complete(job):
+	if not jobs.has(job) or not can_complete(job) or not room_for(job):
 		return news
 	jobs.erase(job)
 	credits += job.pay
@@ -468,10 +508,12 @@ func complete(job: Job) -> Array[String]:
 	law.like(owner, job.rep)
 	news.append("JOB DONE: +%d CR" % job.pay)
 	news.append("%s REPUTATION +%d" % [Law.SHORT[owner], job.rep])
-	if _rng.randf() < LOOT_CHANCE[job.kind]:
-		var found: String = LOOT[_rng.randi() % LOOT.size()][0]
-		loot.append(found)
-		news.append("RARE FIND: %s" % found)
+	if loot_price(job.bonus) > 0:
+		loot.append(job.bonus)
+		news.append("RARE FIND: %s" % job.bonus)
+	elif job.bonus != "":
+		cargo[good_index(job.bonus)] += job.bonus_count
+		news.append("IN YOUR HOLD: %s" % job.extra())
 	return news
 
 
@@ -619,7 +661,8 @@ func _pack() -> Dictionary:
 
 static func _row(j: Job) -> Array:
 	return [j.kind, j.from, j.to, j.size, j.pay, j.left, j.system, j.place,
-		j.done, j.rep, j.target, j.target_name, j.serial, j.progress]
+		j.done, j.rep, j.target, j.target_name, j.serial, j.progress,
+		j.bonus, j.bonus_count]
 
 
 ## Rows from older saves stop after the pay and time, or the system and place.
@@ -642,6 +685,10 @@ static func _job(row: Array) -> Job:
 		job.target_name = row[11]
 		job.serial = row[12]
 		job.progress = row[13]
+	# A board row carries its shelf time after these.
+	if row.size() > 15:
+		job.bonus = row[14]
+		job.bonus_count = row[15]
 	return job
 
 
