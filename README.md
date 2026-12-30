@@ -38,15 +38,23 @@ Green circle: where the ship is really going. Amber arrow: your course.
 
 - Get clear of the station and tap CRUISE. The drive takes 3 seconds to catch.
   DROP OUT ends it at any time.
-- AUTOPILOT flies to the place and lines you up. Drag to take the ship back.
+- There is no top speed: throttle up to keep gaining, leave the lever in the
+  middle to hold, pull it down to brake.
+- The drive slows itself for whatever is dead ahead and stops short of it.
+- AUTOPILOT flies to the place, brakes in time and lines you up. Drag to take
+  the ship back.
+- Point the nose at Tallow or Cinder before tapping CRUISE to fly up to them.
 - The drive will not run close to a station or while pirates are near, and
   pirates can pull you out of it. Guns are locked in cruise.
-- The rules are in `scripts/cruise.gd`.
+- The rules are in `scripts/cruise.gd`, the orbits in `scripts/star_system.gd`,
+  and the planet, moon and stars are painted by `scripts/sky_3d.gd`.
+  `tools/cruise/run.gd` flies the autopilot 500 times each way.
 
 ## Trading, jobs and upgrades
 
-- Two places: Kestrel Station and the small outpost Picket Rock, 60 km apart.
-  Super cruise between them. At Picket Rock, request docking and come close slowly.
+- Two places: Kestrel Station, which orbits the planet Tallow, and the small
+  outpost Picket Rock, which orbits Tallow's moon Cinder. They are hundreds of
+  kilometres apart and always moving. Super cruise between them. At Picket Rock, request docking and come close slowly.
 - MARKET: six goods whose prices follow stock, four units a tap. Medicine
   spoils, crystals crack when hit, stims are illegal at Kestrel.
 - JOB BOARD: hauling, timed medicine runs and pirate hunts, three at most.

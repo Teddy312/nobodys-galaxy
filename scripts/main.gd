@@ -3,9 +3,10 @@ extends Node
 
 ## The 3D view is drawn small and scaled up, for chunky late-90s pixels.
 const RETRO_WIDTH := 360   ## the same pixel size as the cockpit picture
-## Pirates wait somewhere in this stretch of space between the two places.
-const AMBUSH_NEAR := 8000.0
-const AMBUSH_FAR := 26000.0
+## Pirates wait somewhere along this share of the way between the two places.
+const AMBUSH_NEAR := 0.15
+const AMBUSH_FAR := 0.75
+const AMBUSH_CLEAR := 8000.0   ## but never this close to a station
 
 var flight := Flight.new()
 var tuning := Tuning.new()
@@ -22,7 +23,7 @@ var economy: Economy
 var save_path := Economy.SAVE_PATH
 var rng := RandomNumberGenerator.new()
 var _ambush_due := false       ## this trip has not been looked over by pirates yet
-var _ambush_at := AMBUSH_NEAR  ## how far out they are waiting
+var _ambush_at := AMBUSH_NEAR  ## how far along they are waiting
 var _towing := false
 
 var _view := SubViewport.new()
@@ -61,6 +62,7 @@ func _ready() -> void:
 	controls.docking = docking
 	controls.cruise = cruise
 	space.cruise = cruise
+	cruise.system = docking.system
 	layer.add_child(controls)
 	hangar.combat = combat
 	hangar.docking = docking
@@ -80,6 +82,7 @@ func _ready() -> void:
 func _begin(fresh: Economy) -> void:
 	economy = fresh
 	economy.load_save(save_path)
+	docking.system.time = economy.clock
 	controls.economy = economy
 	hangar.economy = economy
 	combat.repair()
@@ -181,6 +184,8 @@ func _physics_process(delta: float) -> void:
 	controls.tick(delta)
 	_volumes()
 	economy.tick(delta)
+	# The stations and the moon move round with the game's clock.
+	docking.system.time = economy.clock
 	if docked:
 		economy.notes.clear()
 	controls.active = docking.phase == Docking.Phase.FREE
@@ -189,6 +194,7 @@ func _physics_process(delta: float) -> void:
 		return
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = (0.7 + 0.15 * controls.power[2]) * Economy.ENGINE_POWER[economy.levels["ENGINE"]]
+	_shift(docking.system.keep(flight.position, cruise.target if cruise.cruising() else ""))
 	var before := flight.position
 	var drive := ""
 	if not controls.tuning_open or not cruise.cruising():
@@ -198,9 +204,14 @@ func _physics_process(delta: float) -> void:
 		controls.damage.shake(3.0)
 		Input.vibrate_handheld(80)
 	elif drive == "arrived":
-		_dropped("ARRIVING AT %s" % Economy.PORT_SHORT[cruise.target])
+		_dropped("ARRIVING AT %s" % StarSystem.NAMES[cruise.target])
 	elif not cruise.cruising():
 		flight.step(delta)
+	var ground := docking.system.hold_off(flight)
+	if ground != "" and controls.flash <= 0.0:
+		combat.say("TOO LOW OVER %s" % StarSystem.NAMES[ground])
+		controls.flash = 0.6
+		sound.play("deny")
 	var bump := docking.step(delta, flight)
 	match bump:
 		"taken":
@@ -251,12 +262,25 @@ func _physics_process(delta: float) -> void:
 	if space.next_ring != ring:
 		sound.play("ring")
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
-	var pace := cruise.speed / Cruise.TOP + 0.6 if cruise.cruising() else flight.velocity.length() / flight.top_speed
+	var pace := minf(cruise.speed / 6000.0, 1.0) + 0.6 if cruise.cruising() else flight.velocity.length() / flight.top_speed
 	sound.engine(not controls.tuning_open, pace, flight.throttle, flight.drifting)
 	controls.damage.tick(delta, combat, sound)
 	space.camera.transform.basis *= controls.damage.camera_shake()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
 	controls.queue_redraw()
+
+
+## Positions are now measured from somewhere else: move everything near the ship along.
+func _shift(by: Vector3) -> void:
+	if by == Vector3.ZERO:
+		return
+	flight.position += by
+	for list in [combat.pirates, combat.shots, combat.missiles]:
+		for thing in list:
+			thing.position += by
+	space.shift(by)
+	for child in combat_view.get_children():
+		(child as Node3D).position += by
 
 
 ## Out of cruise and back to ordinary flying.
@@ -283,8 +307,10 @@ func _trouble() -> void:
 	# Disarmed and clear: nobody else comes looking.
 	if not controls.armed and not combat.fighting() and combat.ambush == 0:
 		combat.countdown = -1.0
-	var out := minf(flight.position.distance_to(Docking.mouth()), flight.position.distance_to(Docking.PICKET_AT))
-	if _ambush_due and out > _ambush_at:
+	var home := flight.position.distance_to(docking.mouth())
+	var away := flight.position.distance_to(docking.picket())
+	var gone := home if economy.port == "kestrel" else away
+	if _ambush_due and minf(home, away) > AMBUSH_CLEAR and gone / (home + away) > _ambush_at:
 		_ambush_due = false
 		var value := economy.cargo_value()
 		if rng.randf() < ambush_chance(value):

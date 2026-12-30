@@ -203,9 +203,11 @@ func cruise_shown() -> bool:
 func cruise_blocked() -> String:
 	if combat.fighting() or combat.countdown >= 0.0:
 		return "PIRATES TOO CLOSE"
-	var lock := Cruise.locked_by(flight.position)
+	var lock := cruise.locked_by(flight.position, flight.forward())
 	if lock != "":
-		return "%s: %dM MORE" % [Economy.PORT_SHORT[lock], ceili(-Cruise.clear_of(lock, flight.position))]
+		if StarSystem.BODIES.has(lock):
+			return "%s: PULL AWAY" % StarSystem.NAMES[lock]
+		return "%s: %dM MORE" % [StarSystem.NAMES[lock], ceili(-cruise.clear_of(lock, flight.position))]
 	return ""
 
 
@@ -392,7 +394,7 @@ func _draw_monitors() -> void:
 			if armed:
 				Screens.target(self, glass, flight, combat)
 			elif docking.cleared or docking.phase != Docking.Phase.FREE:
-				Screens.docking(self, glass, flight)
+				Screens.docking(self, glass, flight, docking)
 			else:
 				Screens.nav(self, glass, flight, economy, cruise)
 		elif armed:
@@ -477,13 +479,19 @@ func _draw_hud() -> void:
 		var way := "FLY INTO THE HANGAR" if docking.cleared_for == "kestrel" else "FLY CLOSE TO THE DECK"
 		var advice := way if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED)
 		Pixel.centred(self, Vector2(180, 366), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
-	var full := Cruise.TOP * flight.boost if cruise.cruising() else flight.top_speed
-	var readouts := [[88.0, "M/S", flight.velocity.length()], [222.0, "SET", flight.throttle * full]]
+	var set_to := speed_text(flight.throttle * flight.top_speed)
+	if cruise.cruising():
+		set_to = "HOLD"
+		if flight.throttle > Cruise.HOLD_HIGH:
+			set_to = "ACC"
+		elif flight.throttle < Cruise.HOLD_LOW:
+			set_to = "BRK"
+	var readouts := [[88.0, "M/S", speed_text(flight.velocity.length())], [222.0, "SET", set_to]]
 	for r in readouts:
 		var box := Rect2(r[0], Cockpit.AIM.y - 7, 50, 13)
 		Pixel.plate(self, box, Color(Holo.GLASS, 0.85), Holo.BLUE, Holo.DIM)
 		Pixel.text(self, box.position + Vector2(3, 3), r[1], 1, Holo.BLUE)
-		var value := "%d" % roundi(r[2])
+		var value: String = r[2]
 		Pixel.text(self, Vector2(box.end.x - 3 - Pixel.width(value, 1), box.position.y + 3), value, 1, Holo.LIGHT)
 	if _stick_finger >= 0:
 		var reach: float = tuning.values["thumb_range"] / art_scale()
@@ -500,22 +508,38 @@ func _draw_cruise() -> void:
 	if cruise.active():
 		_button(Cockpit.CRUISE_HIT, "DROP OUT" if cruise.cruising() else "CANCEL", Holo.ORANGE)
 		_button(Cockpit.DOCK_HIT, "AUTOPILOT ON" if cruise.autopilot else "AUTOPILOT", Holo.GREEN if cruise.autopilot else Holo.CYAN)
-		var title := "SUPER CRUISE" if cruise.cruising() else "CRUISE IN %d" % ceili(cruise.charge)
+		var title := "CRUISE TO %s" % StarSystem.NAMES[cruise.target] if cruise.cruising() else "CRUISE IN %d" % ceili(cruise.charge)
 		Pixel.centred(self, Vector2(180, top_row() + 88), title, 1, Holo.CYAN)
+		if cruise.cruising():
+			var doing := "SLOWING FOR WHAT'S AHEAD" if cruise.doing == "SLOWING" else cruise.doing
+			Pixel.centred(self, Vector2(180, top_row() + 100), doing, 1, Holo.LIGHT)
 	else:
 		var free := cruise_blocked() == ""
 		_button(Cockpit.CRUISE_HIT, "CRUISE", Holo.CYAN if free else Holo.DIM)
 
 
 static func far(metres: float) -> String:
-	return "%dM" % roundi(metres) if metres < 3000.0 else "%.1fKM" % (metres / 1000.0)
+	if metres < 3000.0:
+		return "%dM" % roundi(metres)
+	return "%.1fKM" % (metres / 1000.0) if metres < 100000.0 else "%dKM" % roundi(metres / 1000.0)
+
+
+## Metres a second, shortened once the number gets long.
+static func speed_text(speed: float) -> String:
+	return "%d" % roundi(speed) if speed < 10000.0 else "%dK" % roundi(speed / 1000.0)
+
+
+func _place_at(place: String) -> Vector3:
+	return docking.mouth() if place == "kestrel" else docking.system.local(place)
 
 
 ## A diamond on the place you are heading for, since it is too far to see.
 func _draw_course_mark() -> void:
 	var place: String = cruise.target if cruise.active() else Economy.other(economy.port)
-	var at := Docking.PICKET_AT if place == "picket" else Docking.mouth()
+	var at := _place_at(place)
 	var distance := flight.position.distance_to(at)
+	if StarSystem.BODIES.has(place):
+		distance -= StarSystem.RADIUS[place]
 	var seen: Variant = _project(at)
 	if distance < Docking.HAIL_RANGE or seen == null or not sight_rect().has_point(seen):
 		return
@@ -523,14 +547,14 @@ func _draw_course_mark() -> void:
 	var p := to_art(seen).round()
 	draw_polyline(PackedVector2Array([p + Vector2(0, -7), p + Vector2(7, 0), p + Vector2(0, 7),
 		p + Vector2(-7, 0), p + Vector2(0, -7)]), Holo.ORANGE, 1)
-	Pixel.centred(self, p + Vector2(0, -24), "%s %s" % [Economy.PORT_SHORT[place], far(distance)], 1, Holo.CREAM)
+	Pixel.centred(self, p + Vector2(0, -24), "%s %s" % [StarSystem.NAMES[place], far(distance)], 1, Holo.CREAM)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
 ## Light streaming past the glass while the drive is running.
 func _draw_streaks(c: Vector2) -> void:
 	var s := art_scale()
-	var strength := clampf(cruise.speed / Cruise.TOP, 0.0, 1.0)
+	var strength := clampf(cruise.speed / 6000.0, 0.0, 1.0)
 	var clock := Time.get_ticks_msec() / 1000.0
 	for i in 28:
 		var dir := Vector2.from_angle(i * 2.39996)
@@ -614,8 +638,7 @@ func _pointer(world: Vector3, color: Color) -> void:
 
 ## Where you are headed: the drive's target, or the place you did not last leave.
 func course_point() -> Vector3:
-	var place: String = cruise.target if cruise.active() else Economy.other(economy.port)
-	return Docking.PICKET_AT if place == "picket" else Docking.mouth()
+	return _place_at(cruise.target if cruise.active() else Economy.other(economy.port))
 
 
 ## Marks on the glass, drawn under the cockpit picture so its frame covers them.
@@ -642,17 +665,17 @@ func _draw_window_marks() -> void:
 			_pointer(ahead, Color(Holo.GREEN, 0.7))
 	# Cleared to dock, the arrow leads to the front of the entrance, then into it.
 	# Leaving, it leads back out. The ring course steps aside for both, and for a fight.
-	var off := flight.position - Docking.mouth()
+	var off := flight.position - docking.mouth()
 	if cruise.cruising():
 		_draw_streaks(c)
 	if docking.leaving:
-		_pointer(Docking.mouth() + Vector3(0, 0, 60 if off.z > 100.0 else -200), Holo.GREEN)
+		_pointer(docking.mouth() + Vector3(0, 0, 60 if off.z > 100.0 else -200), Holo.GREEN)
 	elif docking.cleared and docking.cleared_for == "picket":
-		_pointer(Docking.PICKET_AT, Holo.GREEN)
+		_pointer(docking.picket(), Holo.GREEN)
 	elif docking.cleared:
 		var straight := off.z > -10.0 or (off.z < 0.0 and Vector2(off.x, off.y).length() < maxf(40.0, -off.z * 0.3))
 		var goal := Vector3(0, 0, Docking.TAKEOVER + 40.0) if straight else Vector3(0, 0, -180)
-		_pointer(Docking.mouth() + goal, Holo.GREEN)
+		_pointer(docking.mouth() + goal, Holo.GREEN)
 	elif not combat.fighting():
 		# The course to the other place.
 		var course := course_point()

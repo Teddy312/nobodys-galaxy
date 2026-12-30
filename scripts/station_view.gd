@@ -28,7 +28,7 @@ var _time := 0.0
 
 func setup(docking: Docking) -> void:
 	_docking = docking
-	position = Docking.MOUTH_AT
+	position = docking.mouth()
 	_rng.seed = 23
 	_build_hull()
 	_build_hangar()
