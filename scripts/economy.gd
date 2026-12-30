@@ -82,6 +82,14 @@ var galaxy_seed := 0             ## zero until the game gives it one
 var system := -1                 ## the star system you are in
 var course := -1                 ## the system you have set a course for
 var elsewhere := {}              ## system -> its market as you left it
+const TANK := 50.0               ## light years of fuel the jump drive holds
+const FUEL_PRICE := 2            ## credits for a light year of it
+const RESCUE_PRICE := 200
+var fuel := TANK
+var last_settled := -1           ## where a pod or a rescue takes you
+var wild := false                ## in a system with no stations
+var scoopable := false           ## this sun gives fuel
+var by_gate := false             ## the course goes on through this system's gate
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
 var trade: Trade
@@ -223,7 +231,8 @@ func tick(delta: float) -> void:
 			var usual := maxf(natural[p][i] - short[p][i], 10.0)
 			stock[p][i] += (usual - stock[p][i]) * minf(delta / RECOVER, 1.0)
 			short[p][i] *= exp(-delta / SHORT_LASTS)
-	trade.tick(delta, self)
+	if not wild:
+		trade.tick(delta, self)
 	_shock -= delta
 	if _shock <= 0.0:
 		_shock += SHOCK_EVERY
@@ -368,6 +377,17 @@ func repair_cost(hull: float, missiles_short: int) -> int:
 	return ceili(cost * (1.5 if law.distrusted(port) else 1.0))
 
 
+func fuel_cost() -> int:
+	return ceili((TANK - fuel) * FUEL_PRICE)
+
+
+## Where the nose should go if nothing else is asked for.
+func usual_course() -> String:
+	if wild:
+		return "sun" if scoopable and fuel < TANK - 1.0 else "planet"
+	return "gate" if by_gate else other(port)
+
+
 ## Pays what it can. The mechanic never leaves a pilot stuck.
 func pay(amount: int) -> int:
 	var paid := mini(amount, credits)
@@ -474,6 +494,8 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("ship", "port", port)
 	cfg.set_value("ship", "hull", hull)
 	cfg.set_value("ship", "ammo", ammo)
+	cfg.set_value("ship", "fuel", fuel)
+	cfg.set_value("ship", "last_settled", last_settled)
 	cfg.set_value("world", "clock", clock)
 	cfg.set_value("world", "stock", stock)
 	cfg.set_value("world", "seen", seen)
@@ -502,6 +524,8 @@ func load_save(path := SAVE_PATH) -> bool:
 	port = cfg.get_value("ship", "port", "kestrel")
 	hull = cfg.get_value("ship", "hull", 100.0)
 	ammo = cfg.get_value("ship", "ammo", 6)
+	fuel = cfg.get_value("ship", "fuel", TANK)
+	last_settled = cfg.get_value("ship", "last_settled", -1)
 	clock = cfg.get_value("world", "clock", 0.0)
 	var saved: Dictionary = cfg.get_value("world", "stock", {})
 	for p in saved:

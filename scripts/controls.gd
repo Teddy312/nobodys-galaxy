@@ -35,6 +35,9 @@ var map_open := false       ## the star map has the screen
 var open_map: Callable
 var jumping := 0.0          ## seconds left in a gate tunnel
 var course_text := ""
+var jump_ly := 0.0          ## how long the next jump is, or zero when there is none
+var fuel := 0.0
+var jump: Callable
 var _swipe_y := 0.0
 var _swipe_time := 0.0
 
@@ -147,6 +150,14 @@ func press(finger: int, at: Vector2) -> void:
 		return
 	if jumping > 0.0 and (Cockpit.ARM_HIT.has_point(art) or Cockpit.CRUISE_HIT.has_point(art)):
 		return
+	if jump_shown() and Cockpit.JUMP_HIT.grow(3).has_point(art):
+		var no := jump_blocked()
+		if no == "":
+			jump.call()
+		else:
+			combat.say(no)
+			sound.play("deny")
+		return
 	if cruise_shown() and Cockpit.CRUISE_HIT.has_point(art):
 		_press_cruise()
 		return
@@ -221,6 +232,21 @@ func _on_monitor(screen: Dictionary, art: Vector2) -> bool:
 ## The cruise button is there whenever you are out flying and not coming in to dock.
 func cruise_shown() -> bool:
 	return cruise.active() or (docking.phase == Docking.Phase.FREE and not docking.inside and not docking.cleared)
+
+
+## The jump button is there when the course goes on by drive.
+func jump_shown() -> bool:
+	return jump_ly > 0.0 and cruise_shown() and not cruise.active()
+
+
+func jump_blocked() -> String:
+	if combat.fighting() or combat.countdown >= 0.0:
+		return "NOT UNDER FIRE"
+	if jump_ly > fuel:
+		return "NOT ENOUGH FUEL"
+	if flight.position.distance_to(docking.mouth()) < 1500.0 or flight.position.distance_to(docking.picket()) < 800.0:
+		return "TOO CLOSE TO THE STATION"
+	return ""
 
 
 ## Why the drive will not engage here, or "".
@@ -531,8 +557,13 @@ func _draw_hud() -> void:
 		Pixel.centred(self, Vector2(180, top_row() + 70), combat.message, 1, Holo.CREAM)
 		return
 	_draw_cruise()
-	if course_text != "" and not combat.fighting() and not cruise.active():
-		Pixel.centred(self, Vector2(180, top_row() + 134), course_text, 1, Holo.CYAN)
+	if not combat.fighting() and not cruise.active():
+		if course_text != "":
+			Pixel.centred(self, Vector2(180, top_row() + 134), course_text, 1, Holo.CYAN)
+		if economy.wild or jump_ly > 0.0:
+			Pixel.centred(self, Vector2(180, top_row() + 146), "FUEL %d/%d" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
+	if jump_shown():
+		_button(Cockpit.JUMP_HIT, "JUMP %d LY" % ceili(jump_ly), Holo.CYAN if jump_blocked() == "" else Holo.DIM)
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
 		Pixel.centred(self, Vector2(180, top_row() + 118), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
@@ -736,9 +767,9 @@ func _pointer(world: Vector3, color: Color) -> void:
 	draw_colored_polygon(PackedVector2Array([tip + dir * 30, tip - dir * 20 + side, tip - dir * 20 - side]), color)
 
 
-## The gate once a course is set, else the place you did not last leave.
+## The gate when the course goes through it, else the usual place.
 func _usual_course() -> String:
-	return "gate" if economy.course >= 0 else Economy.other(economy.port)
+	return economy.usual_course()
 
 
 ## Where you are headed: the drive's target, or the place you did not last leave.

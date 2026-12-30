@@ -19,7 +19,7 @@ const HOLD_LOW := 0.45       ## the throttle between these two holds the speed
 const HOLD_HIGH := 0.55
 
 ## Mass lock: nobody can cruise within this far of the middle of a place, and cruise ends there.
-const LOCK := {"kestrel": 1100.0, "picket": 500.0, "planet": 112000.0, "moon": 35000.0, "distress": 500.0, "gate": 700.0}
+const LOCK := {"kestrel": 1100.0, "picket": 500.0, "planet": 112000.0, "moon": 35000.0, "distress": 500.0, "gate": 700.0, "sun": 170000.0}
 
 var system := StarSystem.new()
 var state := State.OFF
@@ -39,7 +39,10 @@ func centre(place: String) -> Vector3:
 
 ## Everything that can hold the drive down just now.
 func places() -> Array:
-	return LOCK.keys().filter(func(p: String) -> bool: return p != "distress" or system.marked)
+	return LOCK.keys().filter(func(p: String) -> bool:
+		if system.wild and StarSystem.STATIONS.has(p):
+			return false
+		return p != "distress" or system.marked)
 
 
 ## Where the autopilot lets go: in front of Kestrel's door, on Kestrel's side of the
@@ -72,7 +75,7 @@ func locked_by(at: Vector3, forward: Vector3) -> String:
 func pick(flight: Flight, course: String) -> String:
 	var best := ""
 	var best_angle := 0.8
-	var calls: Array = StarSystem.STATIONS + (["distress"] if system.marked else [])
+	var calls: Array = ([] if system.wild else StarSystem.STATIONS) + (["distress"] if system.marked else [])
 	for place: String in calls:
 		var angle := flight.forward().angle_to(centre(place) - flight.position)
 		if clear_of(place, flight.position) > 0.0 and angle < best_angle:
@@ -81,14 +84,19 @@ func pick(flight: Flight, course: String) -> String:
 	# A planet or moon, when the nose is on it and nearer its middle than any station.
 	for body in StarSystem.BODIES:
 		var to := centre(body) - flight.position
-		var size := asin(minf(StarSystem.RADIUS[body] / to.length(), 1.0))
+		# A far sun is a small target, so it is given some slack.
+		var size := maxf(asin(minf(StarSystem.RADIUS[body] / to.length(), 1.0)), 0.08 if body == "sun" else 0.0)
 		var angle := flight.forward().angle_to(to)
 		if clear_of(body, flight.position) > 0.0 and angle < size * 0.8 and angle < best_angle:
 			best = body
 			best_angle = angle
 	if best != "":
 		return best
-	return course if clear_of(course, flight.position) > 0.0 else Economy.other(course)
+	if clear_of(course, flight.position) > 0.0:
+		return course
+	if system.wild:
+		return "planet" if course == "sun" else "sun"
+	return Economy.other(course)
 
 
 func active() -> bool:

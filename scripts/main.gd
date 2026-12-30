@@ -28,6 +28,7 @@ var _towing := false
 ## Pirates keep their distance from the two places.
 const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0, "gate": 1500.0}
 const GATE_CATCH := 70.0         ## fly this close to the middle of the ring to go through
+const SCOOP_RATE := 4.0          ## light years of fuel a second
 const JUMP_TIME := 6.0           ## seconds in the tunnel
 const PATROL_REACH := 3500.0     ## Kestrel's patrol does not go further than this to fetch you
 const PATROL_AFTER := 6.0        ## seconds from the crime to the patrol's arrival
@@ -42,6 +43,7 @@ var atlas: Atlas
 var star_map := StarMap.new()
 var jumping := 0.0               ## seconds left in the gate tunnel
 var jump_to := -1
+var _by_gate := true             ## how the jump under way is made
 var patrol_due := -1.0
 var answer_left := 0.0
 
@@ -93,6 +95,8 @@ func _ready() -> void:
 	layer.add_child(hangar)
 	star_map.top_row = controls.top_row
 	star_map.course_set.connect(set_course)
+	star_map.rescue_called.connect(rescue)
+	controls.jump = start_jump.bind(false)
 	star_map.opened.connect(func() -> void:
 		controls.release_all()
 		controls.map_open = true
@@ -108,7 +112,10 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	# A new game starts parked in the hangar; a saved one where you left it.
-	dock(economy.port)
+	if economy.wild:
+		_at_sun()
+	else:
+		dock(economy.port)
 
 
 func _begin(fresh: Economy) -> void:
@@ -125,6 +132,10 @@ func _begin(fresh: Economy) -> void:
 		economy.settle_in(atlas.home())
 	jumping = 0.0
 	controls.jumping = 0.0
+	if atlas.settled(economy.system):
+		economy.last_settled = economy.system
+	elif economy.last_settled < 0:
+		economy.last_settled = atlas.home()
 	_name_places(economy.system)
 	_dress_system()
 	star_map.atlas = atlas
@@ -157,24 +168,29 @@ func restart() -> void:
 ## The names and owners of the system, before anything is written with them.
 func _name_places(id: int) -> void:
 	var look := atlas.look(id)
-	var owner := atlas.owner(id)
+	# Out in the wild, the law you carry is that of the last place with any.
+	var owner := atlas.owner(id if atlas.settled(id) else economy.last_settled)
 	Law.OWNERS = {"kestrel": owner, "picket": Faction.Culture.CLANS if id == atlas.home() else owner}
 	Law.LAWGIVER = owner
 	var rock: String = (look.outpost as String).trim_suffix(" ROCK")
 	Economy.PORT_NAMES = {"kestrel": "%s STATION" % look.station, "picket": look.outpost}
 	Economy.PORT_SHORT = {"kestrel": look.station, "picket": rock}
 	StarSystem.NAMES = {"kestrel": look.station, "picket": rock, "planet": look.planet, "moon": look.moon,
-		"distress": "MAYDAY", "gate": "GATE"}
+		"distress": "MAYDAY", "gate": "GATE", "sun": "SUN"}
 
 
 func _dress_system() -> void:
 	var look := atlas.look(economy.system)
-	var owner := atlas.owner(economy.system)
+	var wild := not atlas.settled(economy.system)
+	var owner := atlas.owner(economy.last_settled if wild else economy.system)
+	economy.wild = wild
+	economy.scoopable = atlas.scoopable(economy.system)
+	docking.system.wild = wild
 	docking.system.turn = look.turn
 	docking.system.marked = false
 	docking.traffic.belong(owner, economy.system)
 	combat.forget()
-	space.dress(look, (Faction.NAMES[owner] as String).to_upper())
+	space.dress(look, (Faction.NAMES[owner] as String).to_upper(), wild)
 
 
 ## Sets where the gates are to take you; -1 for nowhere.
@@ -190,15 +206,34 @@ func set_course(to: int) -> void:
 func _show_course() -> void:
 	star_map.here = economy.system
 	star_map.course = economy.course
-	var path: Array = atlas.route(economy.system, economy.course) if economy.course >= 0 else []
-	controls.course_text = "" if path.is_empty() else "GATE TO %s  (%d)" % [atlas.stars[path[0]].name.to_upper(), path.size()]
-
-
-## Into the ring: the tunnel plays in the window while the other side is got ready.
-func start_jump() -> void:
-	var path := atlas.route(economy.system, economy.course)
+	star_map.fuel = economy.fuel
+	var path: Array = atlas.plot(economy.system, economy.course) if economy.course >= 0 else []
+	economy.by_gate = not path.is_empty() and atlas.gates(economy.system).has(path[0])
+	controls.jump_ly = 0.0
+	controls.course_text = ""
 	if path.is_empty():
 		return
+	var name: String = atlas.stars[path[0]].name.to_upper()
+	if economy.by_gate:
+		controls.course_text = "GATE TO %s  (%d)" % [name, path.size()]
+	else:
+		controls.jump_ly = atlas.distance(economy.system, path[0])
+		controls.course_text = "JUMP TO %s  (%d)" % [name, path.size()]
+
+
+## Into the ring, or the jump drive: the tunnel plays while the other side is got ready.
+func start_jump(by_gate := true) -> void:
+	var path := atlas.plot(economy.system, economy.course) if economy.course >= 0 else []
+	if path.is_empty() or jumping > 0.0:
+		return
+	if not by_gate:
+		var ly := atlas.distance(economy.system, path[0])
+		if ly > economy.fuel:
+			combat.say("NOT ENOUGH FUEL")
+			sound.play("deny")
+			return
+		economy.fuel -= ly
+	_by_gate = by_gate
 	jump_to = path[0]
 	jumping = JUMP_TIME
 	controls.jumping = jumping
@@ -211,19 +246,25 @@ func start_jump() -> void:
 		_end_meeting()
 	patrol_due = -1.0
 	_ambush_due = false
-	combat.say("GATE TRANSIT TO %s" % atlas.stars[jump_to].name.to_upper(), JUMP_TIME)
+	combat.say("%s TO %s" % ["GATE TRANSIT" if by_gate else "JUMPING", atlas.stars[jump_to].name.to_upper()], JUMP_TIME)
 	sound.play("launch")
 	Input.vibrate_handheld(200)
 
 
-## Out of the other ring.
+## Out of the other ring, or out of the jump beside the sun.
 func _come_out() -> void:
+	if atlas.settled(jump_to):
+		economy.last_settled = jump_to
 	_name_places(jump_to)
 	economy.travel(jump_to, atlas.natural(jump_to))
 	economy.port = "kestrel"
 	if economy.course == economy.system:
 		economy.course = -1
 	_dress_system()
+	if not _by_gate:
+		_beside_sun()
+		_arrived()
+		return
 	_shift(docking.system.reframe("gate"))
 	# Out of the ring, nose towards the station.
 	var out := (docking.mouth() - docking.system.local("gate")).normalized()
@@ -231,6 +272,10 @@ func _come_out() -> void:
 	flight.basis = Basis.looking_at(out)
 	flight.throttle = 0.5
 	flight.velocity = out * flight.throttle * flight.top_speed
+	_arrived()
+
+
+func _arrived() -> void:
 	_show_course()
 	combat.say("ARRIVED: %s" % atlas.stars[economy.system].name.to_upper(), 5.0)
 	sound.play("cleared")
@@ -238,12 +283,73 @@ func _come_out() -> void:
 	save()
 
 
+## Just outside the sun's pull, nose towards the planet.
+func _beside_sun() -> void:
+	_shift(docking.system.reframe("sun"))
+	var out := (docking.system.local("planet") - docking.system.local("sun")).normalized()
+	flight.position = docking.system.local("sun") + out * Cruise.LOCK["sun"]
+	flight.basis = Basis.looking_at(out)
+	flight.throttle = 0.5
+	flight.velocity = out * flight.throttle * flight.top_speed
+
+
+## A saved game that was left out in the wild goes on from beside that sun.
+func _at_sun() -> void:
+	docked = false
+	hangar.close()
+	docking.phase = Docking.Phase.FREE
+	docking.inside = false
+	docking.leaving = false
+	docking.cleared = false
+	_ambush_due = false
+	_beside_sun()
+	_arrived()
+
+
+## A tug takes you back to the last settled system, for a price.
+func rescue() -> void:
+	var paid := economy.pay(Economy.RESCUE_PRICE)
+	_back_to_settled()
+	_parked(["A TUG BROUGHT YOU IN.", "IT COST %d CR." % paid, "THE TANK IS FULL."])
+
+
+## Parks you at the station of the last settled system, wherever you are now.
+func _back_to_settled() -> void:
+	if economy.system != economy.last_settled:
+		var to := economy.last_settled
+		_name_places(to)
+		economy.travel(to, atlas.natural(to))
+		_dress_system()
+	economy.fuel = Economy.TANK
+	cruise.stop()
+	combat.leave()
+	docking.park(flight, "kestrel")
+	economy.port = "kestrel"
+	economy.look()
+	_show_course()
+
+
+## Drawing fuel from the sun, close in.
+func _scoop(delta: float) -> void:
+	if not economy.scoopable or economy.fuel >= Economy.TANK or cruise.cruising():
+		return
+	if flight.position.distance_to(docking.system.local("sun")) > StarSystem.SCOOP:
+		return
+	economy.fuel = minf(economy.fuel + SCOOP_RATE * delta, Economy.TANK)
+	combat.say("SCOOPING FUEL %d" % roundi(economy.fuel), 0.5)
+	controls.damage.shake(0.6)
+	if economy.fuel >= Economy.TANK:
+		combat.say("TANK FULL")
+		sound.play("cleared")
+		save()
+
+
 ## Is the ship at the ring, and does it have somewhere to go?
 func _gate() -> void:
 	if cruise.cruising() or combat.lost > 0.0:
 		return
 	var distance := flight.position.distance_to(docking.system.local("gate"))
-	if distance < GATE_CATCH and economy.course >= 0:
+	if distance < GATE_CATCH and economy.by_gate:
 		start_jump()
 	elif distance < 200.0 and economy.course < 0 and combat.message == "":
 		combat.say("SET A COURSE ON THE MAP")
@@ -344,6 +450,9 @@ func _physics_process(delta: float) -> void:
 	# The stations and the moon move round with the game's clock.
 	docking.system.time = economy.clock
 	_traffic_news()
+	star_map.fuel = economy.fuel
+	star_map.stranded = economy.wild and not economy.scoopable and economy.fuel < Atlas.JUMP_MAX
+	controls.fuel = economy.fuel
 	if jumping > 0.0:
 		jumping -= delta
 		controls.jumping = jumping
@@ -427,6 +536,7 @@ func _physics_process(delta: float) -> void:
 		_feel()
 		_trouble()
 		_gate()
+		_scoop(delta)
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
@@ -466,11 +576,7 @@ func _trouble() -> void:
 		# The escape pod is picked up and taken back to Kestrel.
 		if combat.lost <= 0.0:
 			_towing = false
-			combat.leave()
-			cruise.stop()
-			docking.park(flight, "kestrel")
-			economy.port = "kestrel"
-			economy.look()
+			_back_to_settled()
 			var news := ["WE PICKED UP YOUR POD.", "INSURANCE GAVE YOU A NEW HULL.", "THE CARGO IS GONE."]
 			if economy.law.wanted():
 				news[2] = "CARGO GONE, BOUNTY PAID: %d" % economy.settle_fine()

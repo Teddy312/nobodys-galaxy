@@ -6,6 +6,7 @@ extends Control
 signal opened
 signal closed
 signal course_set(system: int)   ## -1 clears it
+signal rescue_called
 
 const COLOURS := [Color("#ffb340"), Color("#58b8ff"), Color("#6eeb5a"), Color("#ff5a5c"), Color("#b58aff")]
 const DARK := Color("#6a7296")
@@ -16,6 +17,8 @@ const TAP_SLOP := 8.0
 var atlas: Atlas
 var here := 0
 var course := -1
+var fuel := 0.0
+var stranded := false           ## no fuel to be had here: a tug can be called
 var shown := false              ## the map is open
 var selected := -1
 var yaw := 0.3
@@ -68,6 +71,10 @@ func course_rect() -> Rect2:
 
 func close_rect() -> Rect2:
 	return Rect2(110, 722, 140, 36)
+
+
+func rescue_rect() -> Rect2:
+	return Rect2(182, 668, 156, 32)
 
 
 func zoom_in_rect() -> Rect2:
@@ -150,6 +157,9 @@ func touch(finger: int, art: Vector2) -> void:
 		if course_rect().grow(4).has_point(art) and can_set():
 			course = -1 if selected == course else selected
 			course_set.emit(course)
+		elif stranded and rescue_rect().grow(4).has_point(art):
+			close()
+			rescue_called.emit()
 	elif view_rect().has_point(art):
 		_fingers[finger] = art
 		_start = art
@@ -188,7 +198,7 @@ func lift(finger: int) -> void:
 
 
 func can_set() -> bool:
-	return selected >= 0 and selected != here and (selected == course or not atlas.route(here, selected).is_empty())
+	return selected >= 0 and selected != here and (selected == course or not atlas.plot(here, selected).is_empty())
 
 
 func _process(delta: float) -> void:
@@ -237,7 +247,7 @@ func _draw() -> void:
 				draw_line(places[id], places[other], Color(0.35, 0.55, 0.9, 0.22), 1)
 	if course >= 0:
 		var from := here
-		for to: int in atlas.route(here, course):
+		for to: int in atlas.plot(here, course):
 			draw_line(project(atlas.at(from)), project(atlas.at(to)), Holo.CYAN, 2)
 			from = to
 	for id: int in places:
@@ -251,6 +261,7 @@ func _draw() -> void:
 			draw_rect(Rect2(foot - Vector2(1, 0), Vector2(3, 1)), Color(colour, 0.45))
 		var big := 4.0 if atlas.settled(id) else 2.0
 		draw_rect(Rect2((p - Vector2.ONE * big / 2.0).round(), Vector2.ONE * big), colour)
+	_draw_reach()
 	# Names, the ones that matter first; one that would cover another is left off.
 	var names: Array = places.keys()
 	names.sort_custom(func(x: int, y: int) -> bool: return _rank(x) < _rank(y))
@@ -282,6 +293,7 @@ func _draw() -> void:
 
 	Pixel.centred(self, Vector2(180, _top() + 20), "STAR MAP", 2, Holo.LIGHT)
 	Pixel.centred(self, Vector2(180, _top() + 36), "DRAG TO TURN. PINCH TO ZOOM.", 1, Holo.BLUE)
+	Pixel.centred(self, Vector2(180, _top() + 48), "FUEL %d/%d LY" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
 	_button(zoom_out_rect(), "-", true, 2)
 	_button(zoom_in_rect(), "+", true, 2)
 	_draw_info()
@@ -296,15 +308,52 @@ func _draw_info() -> void:
 	var star: GalaxyMap.Star = atlas.stars[selected]
 	var look := atlas.look(selected)
 	Pixel.text(self, r.position + Vector2(8, 8), star.name.to_upper(), 2, Holo.CREAM)
-	var owner := "UNEXPLORED. NO GATE HERE."
+	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
 	var colour := DARK
 	if atlas.settled(selected):
 		owner = Faction.NAMES[atlas.owner(selected)].to_upper()
 		colour = COLOURS[atlas.owner(selected)]
 	Pixel.text(self, r.position + Vector2(8, 28), owner, 1, colour)
 	Pixel.text(self, r.position + Vector2(8, 42), "%s SUN  %d LY FROM SOL" % [look["class"], roundi(atlas.at(selected).length())], 1, Holo.BLUE)
-	var jumps := atlas.route(here, selected).size()
-	var line := "YOU ARE HERE." if selected == here else ("%d GATE JUMP%s AWAY" % [jumps, "" if jumps == 1 else "S"] if jumps > 0 else "OUT OF REACH FOR NOW.")
-	Pixel.text(self, r.position + Vector2(8, 56), line, 1, Holo.ORANGE)
+	Pixel.text(self, r.position + Vector2(8, 56), _way(), 1, Holo.ORANGE)
 	if selected != here:
 		_button(course_rect(), "CLEAR COURSE" if selected == course else "SET COURSE", can_set())
+	if stranded:
+		_button(rescue_rect(), "CALL A TUG %d CR" % Economy.RESCUE_PRICE, true)
+
+
+## How the picked star is reached: gates cost nothing, jumps cost fuel.
+func _way() -> String:
+	if selected == here:
+		return "YOU ARE HERE."
+	var path := atlas.plot(here, selected)
+	if path.is_empty():
+		return "OUT OF REACH."
+	var through := 0
+	var jumps := 0
+	var ly := 0.0
+	var from := here
+	for to: int in path:
+		if atlas.gates(from).has(to):
+			through += 1
+		else:
+			jumps += 1
+			ly += atlas.distance(from, to)
+		from = to
+	var parts := PackedStringArray()
+	if through > 0:
+		parts.append("%d GATE%s" % [through, "" if through == 1 else "S"])
+	if jumps > 0:
+		parts.append("%d JUMP%s, %d LY OF FUEL" % [jumps, "" if jumps == 1 else "S", ceili(ly)])
+	return " + ".join(parts)
+
+
+## How far one jump can take you with what is in the tank.
+func _draw_reach() -> void:
+	var reach := minf(fuel, Atlas.JUMP_MAX)
+	var middle := atlas.at(here)
+	var ring := PackedVector2Array()
+	for i in 49:
+		var p := project(middle + Vector3(cos(TAU * i / 48.0), 0, sin(TAU * i / 48.0)) * reach)
+		ring.append(p.clamp(view_rect().position, view_rect().end))
+	draw_polyline(ring, Color(Holo.ORANGE, 0.45), 1)

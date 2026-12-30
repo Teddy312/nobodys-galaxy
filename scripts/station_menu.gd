@@ -212,12 +212,14 @@ func _choose(what: String) -> void:
 	var who: Dictionary = PEOPLE[here()]
 	match what:
 		"MECHANIC":
-			if combat.hull < 100.0 or combat.shield < 100.0 or combat.ammo < Combat.MISSILES:
+			if combat.hull < 100.0 or combat.shield < 100.0 or combat.ammo < Combat.MISSILES or economy.fuel < Economy.TANK - 0.5:
 				var price := economy.repair_cost(combat.hull, Combat.MISSILES - combat.ammo)
+				price += economy.fuel_cost()
 				var paid := economy.pay(price)
+				economy.fuel = Economy.TANK
 				combat.repair()
 				sound.play("repair")
-				_say(who["mechanic"], ["HULL PATCHED, SHIELDS UP,", "MISSILES RACKED. %d CR." % paid,
+				_say(who["mechanic"], ["HULL PATCHED, SHIELDS UP,", "MISSILES RACKED, TANK FULL.", "%d CR." % paid,
 					"PAY THE REST NEVER." if paid < price else ""])
 				Input.vibrate_handheld(120)
 				changed.emit()

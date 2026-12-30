@@ -7,10 +7,14 @@ class_name StarSystem
 extends RefCounted
 
 const STATIONS := ["kestrel", "picket", "gate"]
-const BODIES := ["planet", "moon"]
-static var NAMES := {"kestrel": "KESTREL", "picket": "PICKET", "planet": "TALLOW", "moon": "CINDER", "distress": "MAYDAY", "gate": "GATE"}
-const RADIUS := {"planet": 100000.0, "moon": 30000.0}
-const FLOOR := {"planet": 3000.0, "moon": 1000.0}   ## no flying lower than this
+const BODIES := ["planet", "moon", "sun"]
+## The sun, in the direction the light comes from, from the planet's middle.
+const SUN_AT := Vector3(3552000.0, 3387000.0, 3450000.0)
+const SCOOP := 180000.0          ## this close to the middle of a sun, a ship can draw fuel
+const NOWHERE := Vector3(0, 2.0e8, 0)  ## where a station is in a system that has none
+static var NAMES := {"kestrel": "KESTREL", "picket": "PICKET", "planet": "TALLOW", "moon": "CINDER", "distress": "MAYDAY", "gate": "GATE", "sun": "SUN"}
+const RADIUS := {"planet": 100000.0, "moon": 30000.0, "sun": 120000.0}
+const FLOOR := {"planet": 3000.0, "moon": 1000.0, "sun": 15000.0}   ## no flying lower than this
 const NEAR := 20000.0           ## this close to something, positions are measured from it
 
 ## Where each thing starts, measured from what it circles, and seconds for one orbit.
@@ -27,12 +31,15 @@ var anchor := "kestrel"
 var offset := Vector3.ZERO      ## only used far from everything
 var mark := Vector3.ZERO        ## where a cry for help comes from, from the planet's middle
 var marked := false             ## someone is there
+var wild := false               ## nobody has settled here: no stations and no gate
 
 
 ## Position from the middle of the planet.
 func orbit_position(name: String) -> Vector3:
 	if name == "distress":
 		return mark
+	if name == "sun":
+		return SUN_AT
 	if not ORBITS.has(name):
 		return Vector3.ZERO
 	var o: Dictionary = ORBITS[name]
@@ -44,6 +51,8 @@ func orbit_position(name: String) -> Vector3:
 
 ## Where something is in the ship's own measurements.
 func local(name: String) -> Vector3:
+	if wild and STATIONS.has(name):
+		return NOWHERE
 	if name == anchor:
 		return -offset
 	return orbit_position(name) - orbit_position(anchor) - offset
