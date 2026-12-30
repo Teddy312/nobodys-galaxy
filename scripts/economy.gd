@@ -19,6 +19,7 @@ const USUAL := 72.0
 const RECOVER := 140.0          ## seconds for stock to drift most of the way back
 const SHOCK_EVERY := 40.0       ## other traders empty or fill a shelf this often
 const SELL_SHARE := 0.92
+const SHORT_LASTS := 420.0       ## seconds a lost load is felt
 const LOT := 4                  ## units moved by one tap
 
 const SPOIL_EVERY := 45.0
@@ -75,6 +76,8 @@ var seen := {}                  ## port -> {"prices": Array, "at": seconds}
 var clock := 0.0
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
+var trade: Trade
+var short := {}                 ## port -> Array[float], shelves left bare by lost cargo
 
 var _shock := SHOCK_EVERY
 var _spoil := SPOIL_EVERY
@@ -95,6 +98,11 @@ func _init(seed_value := 0) -> void:
 		for i in BOARD_SIZE:
 			board.append(_offer(p, i))
 		boards[p] = board
+		var none: Array[float] = []
+		none.resize(GOODS.size())
+		none.fill(0.0)
+		short[p] = none
+	trade = Trade.new(seed_value)
 	look()
 
 
@@ -199,7 +207,10 @@ func tick(delta: float) -> void:
 	clock += delta
 	for p in PORTS:
 		for i in GOODS.size():
-			stock[p][i] += (NATURAL[p][i] - stock[p][i]) * minf(delta / RECOVER, 1.0)
+			var usual := maxf(NATURAL[p][i] - short[p][i], 10.0)
+			stock[p][i] += (usual - stock[p][i]) * minf(delta / RECOVER, 1.0)
+			short[p][i] *= exp(-delta / SHORT_LASTS)
+	trade.tick(delta, self)
 	_shock -= delta
 	if _shock <= 0.0:
 		_shock += SHOCK_EVERY
@@ -231,6 +242,12 @@ func jolt() -> void:
 	if cargo[4] > 0:
 		cargo[4] -= 1
 		notes.append("A CRYSTAL CRACKED")
+
+
+## A load that was counted on never came.
+func go_short(p: String, good: int, amount: int) -> void:
+	stock[p][good] = maxf(stock[p][good] - amount, 8.0)
+	short[p][good] += Trade.SHORTAGE
 
 
 # --- jobs ---
@@ -382,6 +399,8 @@ func save(path := SAVE_PATH) -> void:
 		list.append([job.kind, job.from, job.to, job.size, job.pay, job.left])
 	cfg.set_value("ship", "jobs", list)
 	law.save_to(cfg)
+	trade.save_to(cfg)
+	cfg.set_value("world", "short", short)
 	cfg.save(path)
 
 
@@ -401,6 +420,10 @@ func load_save(path := SAVE_PATH) -> bool:
 		stock[p].assign(saved[p])
 	seen = cfg.get_value("world", "seen", seen)
 	law.load_from(cfg)
+	trade.load_from(cfg)
+	var bare: Dictionary = cfg.get_value("world", "short", {})
+	for p in bare:
+		short[p].assign(bare[p])
 	jobs.clear()
 	for row in cfg.get_value("ship", "jobs", []):
 		var job := Job.new()

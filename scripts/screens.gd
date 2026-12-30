@@ -179,9 +179,14 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			Pixel.centred(on, Vector2(size.x / 2.0, 106), "WEAPONS %s" % ("HOT" if armed else "SAFE"), 1,
 				Holo.RED if armed else Holo.GREEN)
 		"MAP":
-			_map(on, Rect2(3, 18, size.x - 6, size.y - 26), flight, space)
+			_map(on, Rect2(3, 18, size.x - 6, size.y - 26), flight, space, economy)
 		"COMMS":
-			if station.cleared:
+			var h := economy.trade.mayday()
+			if h != null:
+				_lines(on, [["MAYDAY!", Holo.RED], [h.name, Holo.CREAM], [Law.SHORT[h.faction], Holo.BLUE],
+					["%s TO %s" % [Economy.GOODS[h.good][0], Economy.PORT_SHORT[h.to]], Holo.ORANGE],
+					["", Holo.BLUE], ["FOLLOW THE", Holo.CREAM], ["RED MARK.", Holo.CREAM]])
+			elif station.cleared:
 				_lines(on, [["KESTREL:", Holo.CYAN], ["DOOR IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
 					["WE DO THE REST.", Holo.CREAM], ["", Holo.BLUE], ["MAX %d M/S" % roundi(Docking.DOCK_SPEED), Holo.ORANGE]])
 			else:
@@ -195,6 +200,10 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			for job in economy.jobs:
 				var tag: String = job.kind if job.kind != "RUSH" else "RUSH %ds" % ceili(job.left)
 				rows.append(["%s %d" % [tag, job.size], Holo.CYAN])
+			for h in economy.trade.haulers:
+				if h.state == Trade.State.ROUTE:
+					rows.append([h.name, Holo.BLUE])
+					rows.append([" %s>%s" % [Economy.GOODS[h.good][0].left(5), Economy.PORT_SHORT[h.to].left(4)], Holo.BLUE])
 			_lines(on, rows.slice(0, 8))
 		"FLEET":
 			_lines(on, [["FLEET: 1", Holo.ORANGE], ["> THIS SHIP", Holo.CREAM], ["", Holo.BLUE],
@@ -207,9 +216,9 @@ static func _lines(on: CanvasItem, rows: Array) -> void:
 
 
 ## The space around Kestrel seen from above.
-static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> void:
+static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space, economy: Economy) -> void:
 	if flight.position.distance_to(space.docking.mouth()) > LOCAL_MAP:
-		_system_map(on, area, flight, space.docking.system)
+		_system_map(on, area, flight, space.docking.system, economy.trade.haulers)
 		return
 	var low := Vector2(-1000, -2000)
 	var high := Vector2(400, 420)
@@ -234,10 +243,12 @@ static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> v
 
 
 ## Far from Kestrel the map draws back to show the planet, the moon, both stations and you.
-static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: StarSystem) -> void:
+static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: StarSystem, haulers: Array) -> void:
 	var spots := {}
 	var bounds := Rect2(Vector2(flight.position.x, flight.position.z), Vector2.ZERO)
 	for name in StarSystem.NAMES:
+		if name == "distress" and not system.marked:
+			continue
 		var at := system.local(name)
 		spots[name] = Vector2(at.x, at.z)
 		bounds = bounds.expand(spots[name])
@@ -253,6 +264,15 @@ static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: Sta
 	var picket: Vector2 = place.call(spots["picket"])
 	on.draw_arc(port, 4, 0, TAU, 12, Holo.LIGHT, 1)
 	on.draw_rect(Rect2(picket - Vector2(3, 3), Vector2(6, 6)), Color("#ffb340"))
+	for h: Trade.Hauler in haulers:
+		if h.state == Trade.State.ROUTE:
+			var at := system.between(h.from, h.to, h.progress) - system.orbit_position(system.anchor) - system.offset
+			on.draw_rect(Rect2(place.call(Vector2(at.x, at.z)) - Vector2(1, 1), Vector2(2, 2)), Holo.CYAN)
+	if system.marked:
+		var cry: Vector2 = place.call(spots["distress"])
+		var blink := int(Time.get_ticks_msec() / 350) % 2 == 0
+		on.draw_rect(Rect2(cry - Vector2(3, 3), Vector2(6, 6)), Holo.RED if blink else Color(Holo.RED, 0.4))
+		Pixel.text(on, cry + Vector2(-12, 6), "MAYDAY", 1, Holo.RED)
 	Pixel.text(on, port + Vector2(-12, 7), "KESTREL", 1, Holo.LIGHT)
 	Pixel.text(on, picket + Vector2(-12, -12), "PICKET", 1, Holo.ORANGE)
 	var me: Vector2 = place.call(Vector2(flight.position.x, flight.position.z))

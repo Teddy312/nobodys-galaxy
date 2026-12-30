@@ -29,6 +29,8 @@ const ESCAPE_RANGE := 750.0
 const ARRIVE_AFTER := 3.0      ## seconds from first arming to the first pirates
 const NEXT_WAVE_AFTER := 8.0
 const RESPAWN_AFTER := 4.0
+const PREY_DAMAGE := 6.0       ## a hauler is big and takes a while to break up
+const RAIDERS := 3
 const PATROL_SHIELD := 80.0
 const PATROL_HULL := 110.0
 ## Shield and hull of the station's ships: shuttle, escort, freighter, hauler.
@@ -54,6 +56,9 @@ class Pirate:
 	var name := ""
 	var hits := 0.0          ## damage taken from the player
 	var charged := false     ## the player has been fined for attacking this one
+	var raid := false        ## one of the pirates attacking a hauler
+	var prey: Pirate         ## the hauler it is after
+	var trader: Trade.Hauler ## set for a hauler met on its run
 
 	func alive() -> bool:
 		return parts["HULL"] > 0.0
@@ -68,6 +73,7 @@ class Shot:
 	var velocity := Vector3.ZERO
 	var life := 0.0
 	var mine := true
+	var at_prey := false
 
 
 class Missile:
@@ -80,6 +86,7 @@ class Missile:
 
 var pirates: Array[Pirate] = []      ## everyone who is after you: pirates or a patrol
 var civilians: Array[Pirate] = []    ## ships outside the station that mind their own business
+var convoy: Pirate                   ## a hauler out on its run, when you are there
 var hold_fire := false               ## the patrol is waiting for an answer
 var _known := {}                     ## Traffic.Ship -> Pirate, so damage sticks
 var _lost_to_patrol := false
@@ -161,6 +168,9 @@ func watch(traffic: Traffic, mouth: Vector3, delta: float) -> void:
 		p.forward = -ship.basis.z
 		p.position = at
 		civilians.append(p)
+	if convoy != null:
+		convoy.position += convoy.velocity * delta
+		civilians.append(convoy)
 	if target != null and target.civil != null and not civilians.has(target):
 		target = pirates[0] if not pirates.is_empty() else null
 
@@ -177,6 +187,60 @@ func everyone() -> Array[Pirate]:
 	var all: Array[Pirate] = pirates.duplicate()
 	all.append_array(civilians)
 	return all
+
+
+func raiding() -> bool:
+	return pirates.any(func(p: Pirate) -> bool: return p.raid)
+
+
+## A hauler on its run, with pirates on it if it is being attacked.
+func meet(h: Trade.Hauler, at: Vector3, heading: Vector3, attacked: bool) -> void:
+	var p := Pirate.new()
+	var ship := Traffic.Ship.new()
+	ship.kind = 3
+	ship.name = h.name
+	ship.faction = h.faction
+	p.civil = ship
+	p.trader = h
+	p.name = h.name
+	p.faction = h.faction
+	p.radius = Traffic.RADIUS[3]
+	p.full_shield = CIVIL[3][0]
+	p.full_hull = CIVIL[3][1]
+	p.shield = p.full_shield
+	p.parts["HULL"] = p.full_hull
+	p.position = at
+	p.forward = heading.normalized()
+	p.velocity = p.forward * 12.0
+	convoy = p
+	civilians.append(p)
+	if not attacked:
+		return
+	countdown = -1.0
+	ambush = 0
+	var side := p.forward.cross(Vector3.UP).normalized()
+	for i in RAIDERS:
+		var raider := Pirate.new()
+		raider.raid = true
+		raider.prey = p
+		raider.position = at + side * [-180.0, 180.0, 40.0][i] + Vector3(0, [40.0, 40.0, -150.0][i], 0)
+		raider.forward = (at - raider.position).normalized()
+		raider.cooldown = 1.0 + i * 0.7
+		pirates.append(raider)
+	target = pirates[0]
+	part = 0
+	events.append(["wave", at])
+
+
+## The player has left the hauler behind.
+func part_company() -> void:
+	if convoy == null:
+		return
+	civilians.erase(convoy)
+	pirates = pirates.filter(func(p: Pirate) -> bool: return not p.raid)
+	if target == convoy or (target != null and target.raid):
+		target = null
+	convoy = null
 
 
 func patrolled() -> bool:
@@ -217,10 +281,11 @@ func stand_down() -> void:
 
 ## The ship has docked: pirates give up, and the same wave waits for the next time you arm.
 func leave() -> void:
-	if ambush == 0 and pirates.any(func(p: Pirate) -> bool: return not p.patrol):
+	if ambush == 0 and pirates.any(func(p: Pirate) -> bool: return not p.patrol and not p.raid):
 		wave -= 1
 	hold_fire = false
 	civilians.clear()
+	convoy = null
 	ambush = 0
 	pirates.clear()
 	shots.clear()
@@ -408,7 +473,10 @@ func _fire(flight: Flight) -> void:
 
 
 func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
-	var to := flight.position - p.position
+	# A raider stays on the hauler until you hit it.
+	var chasing: bool = p.prey != null and p.prey.alive() and p.hits <= 0.0
+	var goal := p.prey.position if chasing else flight.position
+	var to := goal - p.position
 	var distance := to.length()
 	var engines: bool = p.parts["ENGINES"] > 0.0
 	p.breaking -= delta
@@ -424,7 +492,7 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 		p.forward = p.forward.rotated(axis, minf(angle, turn)).normalized()
 	var speed := PIRATE_SPEED * (1.0 if engines else 0.15)
 	# Ones left far behind hurry back into the fight.
-	if engines and distance > 500.0 and ambush == 0 and not p.patrol:
+	if engines and distance > 500.0 and ambush == 0 and not p.patrol and not p.raid:
 		speed *= 2.0
 	p.velocity = p.velocity.lerp(p.forward * speed, 1.0 - exp(-1.5 * delta))
 	p.position += p.velocity * delta
@@ -442,7 +510,8 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 		var s := Shot.new()
 		s.mine = false
 		s.position = p.position + p.forward * 8.0
-		var spot := lead(s.position, flight.position, flight.velocity, PIRATE_SHOT_SPEED)
+		s.at_prey = chasing
+		var spot := lead(s.position, goal, p.prey.velocity if chasing else flight.velocity, PIRATE_SHOT_SPEED)
 		spot += Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * distance * 0.018
 		s.velocity = (spot - s.position).normalized() * PIRATE_SHOT_SPEED
 		s.life = 2.0
@@ -474,6 +543,11 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 					events.append(["spark", s.position, p])
 					spent = true
 					break
+		elif s.at_prey:
+			if convoy != null and _crosses(from, s.position, convoy.position, convoy.radius):
+				hurt(convoy, PREY_DAMAGE, "HULL")
+				events.append(["spark", s.position, convoy])
+				spent = true
 		elif _crosses(from - flight.velocity * delta, s.position, flight.position, 5.0):
 			hurt_player(PIRATE_SHOT_DAMAGE, -s.velocity.normalized())
 			spent = true
@@ -542,7 +616,7 @@ func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 		events.append(["shield_down", from])
 	if hull <= 0.0:
 		lost = RESPAWN_AFTER
-		_lost_to_patrol = patrolled()
+		_lost_to_patrol = patrolled() or raiding()
 		hold_fire = false
 		events.append(["lost", Vector3.ZERO])
 		pirates.clear()
@@ -558,17 +632,21 @@ func _bury() -> void:
 			events.append(["boom", p.position, p])
 			civilians.erase(p)
 			_known.erase(p.civil)
+			if p == convoy:
+				convoy = null
 			if target == p:
 				target = null
 	if pirates.is_empty():
 		return
 	var kept: Array[Pirate] = []
 	var law := false
+	var raid := false
 	for p in pirates:
 		if p.alive():
 			kept.append(p)
 		else:
 			law = law or p.patrol
+			raid = raid or p.raid
 			events.append(["boom", p.position, p])
 	var died := kept.size() < pirates.size()
 	pirates = kept
@@ -579,6 +657,10 @@ func _bury() -> void:
 	if died and pirates.is_empty():
 		if law:
 			say("PATROL DOWN", 4.0)
+			return
+		if raid:
+			countdown = -1.0
+			say("PIRATES DOWN!", 4.0)
 			return
 		# An ambush is one fight; pirates you called out keep coming.
 		countdown = NEXT_WAVE_AFTER if ambush == 0 else -1.0

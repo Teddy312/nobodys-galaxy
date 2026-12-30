@@ -8,7 +8,7 @@ extends RefCounted
 
 const STATIONS := ["kestrel", "picket"]
 const BODIES := ["planet", "moon"]
-const NAMES := {"kestrel": "KESTREL", "picket": "PICKET", "planet": "TALLOW", "moon": "CINDER"}
+const NAMES := {"kestrel": "KESTREL", "picket": "PICKET", "planet": "TALLOW", "moon": "CINDER", "distress": "MAYDAY"}
 const RADIUS := {"planet": 100000.0, "moon": 30000.0}
 const FLOOR := {"planet": 3000.0, "moon": 1000.0}   ## no flying lower than this
 const NEAR := 20000.0           ## this close to something, positions are measured from it
@@ -23,10 +23,14 @@ const ORBITS := {
 var time := 0.0
 var anchor := "kestrel"
 var offset := Vector3.ZERO      ## only used far from everything
+var mark := Vector3.ZERO        ## where a cry for help comes from, from the planet's middle
+var marked := false             ## someone is there
 
 
 ## Position from the middle of the planet.
 func orbit_position(name: String) -> Vector3:
+	if name == "distress":
+		return mark
 	if not ORBITS.has(name):
 		return Vector3.ZERO
 	var o: Dictionary = ORBITS[name]
@@ -59,6 +63,8 @@ func keep(at: Vector3, bound_for := "") -> Vector3:
 	for station in STATIONS:
 		if at.distance_to(local(station)) < NEAR:
 			want = station
+	if marked and at.distance_to(local("distress")) < NEAR:
+		want = "distress"
 	# Under way, and clear of everything else: measure from where we are going.
 	if bound_for != "" and (want == "" or want == bound_for):
 		want = bound_for
@@ -69,6 +75,17 @@ func keep(at: Vector3, bound_for := "") -> Vector3:
 	if want != "":
 		return reframe(want) if want != anchor or offset != Vector3.ZERO else Vector3.ZERO
 	return reframe(anchor, offset + at) if at.length() > NEAR / 2.0 else Vector3.ZERO
+
+
+## A point part of the way from one station to the other, clear of the planet and moon.
+func between(from: String, to: String, part: float) -> Vector3:
+	var at := orbit_position(from).lerp(orbit_position(to), part)
+	for body in BODIES:
+		var c := orbit_position(body)
+		var clear: float = RADIUS[body] * 1.3 + 8000.0
+		if at.distance_to(c) < clear:
+			at = c + (at - c).normalized() * clear
+	return at
 
 
 ## Keeps the ship out of the planet and the moon. True if it had to.

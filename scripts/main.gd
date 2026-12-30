@@ -32,6 +32,10 @@ const PATROL_AFTER := 6.0        ## seconds from the crime to the patrol's arriv
 const PATROL_AGAIN := 30.0       ## and before another one, if you shoot them down
 const ANSWER_TIME := 10.0        ## how long they wait for you to pay
 
+const MEET := 2000.0             ## this close, a hauler in trouble becomes real
+const LEFT_BEHIND := 3500.0
+
+var meeting: Trade.Hauler        ## the hauler the player has come to
 var patrol_due := -1.0
 var answer_left := 0.0
 
@@ -103,6 +107,8 @@ func _begin(fresh: Economy) -> void:
 	combat.hull = economy.hull
 	combat.ammo = economy.ammo
 	_upgrades()
+	meeting = null
+	docking.system.marked = false
 
 
 func restart() -> void:
@@ -173,6 +179,8 @@ func _station_takes_over() -> void:
 	controls.hunting = false
 	controls.damage.clear()
 	controls.flash = 0.0
+	if meeting != null:
+		_end_meeting()
 
 
 func _look(delta: float) -> void:
@@ -203,6 +211,7 @@ func _physics_process(delta: float) -> void:
 	economy.tick(delta)
 	# The stations and the moon move round with the game's clock.
 	docking.system.time = economy.clock
+	_traffic_news()
 	if docked:
 		economy.notes.clear()
 	controls.active = docking.phase == Docking.Phase.FREE
@@ -269,6 +278,7 @@ func _physics_process(delta: float) -> void:
 	elif not controls.tuning_open:
 		# The fight waits while the tuning panel is open.
 		combat.watch(space.docking.traffic, docking.mouth(), delta)
+		_meet()
 		_police(delta)
 		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())
 		combat_view.advance(combat, delta, flight.position)
@@ -290,7 +300,8 @@ func _shift(by: Vector3) -> void:
 	if by == Vector3.ZERO:
 		return
 	flight.position += by
-	for list in [combat.pirates, combat.shots, combat.missiles]:
+	var convoy: Array = [combat.convoy] if combat.convoy != null else []
+	for list in [combat.pirates, combat.shots, combat.missiles, convoy]:
 		for thing in list:
 			thing.position += by
 	space.shift(by)
@@ -348,6 +359,98 @@ func _trouble() -> void:
 						_dropped("PULLED OUT! ARM OR RUN")
 
 
+## What the haulers have been up to.
+func _traffic_news() -> void:
+	var t := economy.trade
+	for event in t.events:
+		var h: Trade.Hauler = event[1]
+		match event[0]:
+			"mayday":
+				_mark(h)
+				combat.say("MAYDAY FROM %s" % h.name, 5.0)
+				sound.play("warning")
+			"lost", "escaped", "report":
+				combat.say(t.news[-1], 5.0)
+				if event[0] != "report":
+					_unmark()
+	t.events.clear()
+
+
+func _mark(h: Trade.Hauler) -> void:
+	# Never move the mark out from under the ship.
+	if docking.system.anchor == "distress":
+		_shift(docking.system.reframe("planet"))
+	docking.system.mark = docking.system.between(h.from, h.to, h.progress)
+	docking.system.marked = true
+
+
+func _unmark() -> void:
+	if not docking.system.marked:
+		return
+	docking.system.marked = false
+	if cruise.active() and cruise.target == "distress":
+		var was := cruise.cruising()
+		cruise.drop(flight)
+		if was:
+			_dropped("TOO LATE TO HELP")
+
+
+## Turns a hauler in trouble into ships when you get there, and settles what happens.
+func _meet() -> void:
+	var t := economy.trade
+	if meeting == null:
+		var h := t.mayday()
+		if h == null or not docking.system.marked or cruise.cruising() or combat.lost > 0.0:
+			return
+		var at := docking.system.local("distress")
+		if flight.position.distance_to(at) > MEET:
+			return
+		meeting = h
+		t.meet(h)
+		var heading := docking.system.orbit_position(h.to) - docking.system.orbit_position(h.from)
+		combat.meet(h, at, heading, true)
+		sound.play("warning")
+		return
+	# Gone, one way or another.
+	if combat.convoy == null or combat.convoy.trader != meeting:
+		_end_meeting()
+		return
+	if meeting.state == Trade.State.ATTACKED and not combat.raiding() and combat.lost <= 0.0:
+		var paid := t.reward(meeting)
+		economy.credits += paid
+		economy.law.like(meeting.faction, 6.0)
+		t.rescue(meeting)
+		combat.say("%s: THANK YOU! +%d CR" % [meeting.name, paid], 5.0)
+		sound.play("cleared")
+		_unmark()
+		save()
+	if flight.position.distance_to(combat.convoy.position) > LEFT_BEHIND or cruise.cruising():
+		_end_meeting()
+
+
+func _end_meeting() -> void:
+	combat.part_company()
+	economy.trade.part()
+	meeting = null
+
+
+## Shot down where only you saw it: no bounty, and some of the load is yours.
+func _hauler_down(p: Combat.Pirate) -> void:
+	var h := p.trader
+	if h.state == Trade.State.PORT:
+		return
+	var by_player := p.hits >= p.full_hull * 0.5
+	var taken := mini(h.load / 2, economy.hold() - economy.used()) if by_player else 0
+	economy.cargo[h.good] += taken
+	var message := "%s IS LOST" % h.name
+	if by_player:
+		message = "SCOOPED %d %s" % [taken, Economy.GOODS[h.good][0]] if taken > 0 else "NO ROOM FOR THE CARGO"
+	economy.trade.lose(h, economy)
+	combat.say(message, 5.0)
+	_unmark()
+	save()
+
+
 ## Kestrel's law: sends the patrol out, and runs the clock on its offer.
 func _police(delta: float) -> void:
 	var near := flight.position.distance_to(docking.mouth()) < PATROL_REACH
@@ -395,6 +498,11 @@ func settle() -> void:
 
 ## A shot of yours landed on somebody who is not a pirate.
 func _offence(p: Combat.Pirate) -> void:
+	if p.trader != null:
+		if p.hits >= Law.WARNING and not p.trader.grudge:
+			p.trader.grudge = true
+		combat.say("%s: HOLD YOUR FIRE!" % p.name)
+		return
 	if p.civil != null:
 		docking.traffic.flee(p.civil)
 		if p.charged:
@@ -419,7 +527,9 @@ func _offence(p: Combat.Pirate) -> void:
 
 
 func _shot_down(p: Combat.Pirate) -> void:
-	if p.civil != null:
+	if p.trader != null:
+		_hauler_down(p)
+	elif p.civil != null:
 		docking.traffic.destroy(p.civil)
 		economy.law.destroyed(p.faction)
 		combat.say("%s DESTROYED. BOUNTY %d" % [p.name, economy.law.fine])
@@ -498,6 +608,8 @@ func _feel() -> void:
 			"shield_down":
 				sound.play("shield_down")
 			"lost":
+				if meeting != null:
+					_end_meeting()
 				sound.play("lost")
 				controls.damage.lose()
 				controls.flash = 1.5

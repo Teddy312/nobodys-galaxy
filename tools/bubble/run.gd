@@ -14,7 +14,80 @@ func _initialize() -> void:
 		_escape(runs, count)
 	for kind in 4:
 		_hunt(runs, kind)
+	for upgrades in [0, 1, 2]:
+		_raid(runs, upgrades)
+	_lanes(runs)
 	quit()
+
+
+## A hauler is jumped. The bot drops out of cruise 500 m short and goes to help.
+func _raid(runs: int, upgrades: int) -> void:
+	var saved := 0
+	var lived := 0
+	var time := 0.0
+	var hurt := 0.0
+	for i in runs:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = i + 1
+		var k := Combat.new(i + 1)
+		k.gun_power = Economy.GUN_POWER[upgrades]
+		k.shield_power = Economy.SHIELD_POWER[upgrades]
+		var f := Flight.new()
+		f.position = Vector3(0, 0, 500)
+		f.throttle = 0.45
+		var h := Trade.Hauler.new()
+		h.name = "TEST"
+		k.meet(h, Vector3.ZERO, Vector3.RIGHT, true)
+		var hauler := k.convoy
+		var wobble := Vector2.ZERO
+		var t := 0.0
+		# Arriving, arming and getting going.
+		var ready := rng.randf_range(2.0, 9.0)
+		while t < 150.0:
+			t += DT
+			if k.target != null and k.target.raid and t > ready:
+				if rng.randf() < 0.06:
+					wobble = Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
+				_aim(f, Combat.lead(f.position, k.target.position, k.target.velocity, Combat.SHOT_SPEED), wobble)
+				if rng.randf() < 0.004:
+					k.launch(f)
+			f.step(DT)
+			hauler.position += hauler.velocity * DT
+			k.step(DT, f, k.target != null and k.target.raid and t > ready and f.forward().angle_to(k.target.position - f.position) < 0.2, [2, 2, 2])
+			k.events.clear()
+			if k.lost > 0.0 or not hauler.alive():
+				break
+			if not k.raiding():
+				saved += 1
+				time += t
+				hurt += hauler.parts["HULL"] / hauler.full_hull
+				break
+		lived += int(k.lost <= 0.0)
+	print("help a hauler (upgrades %d): saved %d%%, player survived %d%%, %.0fs, hauler hull left %d%%" % [upgrades,
+		roundi(saved * 100.0 / runs), roundi(lived * 100.0 / runs), time / maxi(saved, 1), roundi(hurt * 100.0 / maxi(saved, 1))])
+
+
+## An hour of the run with nobody helping: how often haulers are attacked and lost,
+## and how far that moves prices.
+func _lanes(runs: int) -> void:
+	var maydays := 0
+	var lost := 0
+	var spread := 0.0
+	var samples := 0
+	for i in runs:
+		var e := Economy.new(i + 1)
+		for s in 3600:
+			e.tick(1.0)
+			for event in e.trade.events:
+				maydays += int(event[0] == "mayday")
+				lost += int(event[0] == "lost")
+			e.trade.events.clear()
+			if s % 60 == 0:
+				for good in 5:
+					spread += absf(e.price("kestrel", good) - e.price("picket", good)) / float(Economy.GOODS[good][1])
+					samples += 1
+	print("an hour unaided: %.1f maydays, %.1f haulers lost; price gap between the stations %d%% of base" % [
+		maydays / float(runs), lost / float(runs), roundi(spread * 100.0 / samples)])
 
 
 func _aim(f: Flight, at: Vector3, wobble: Vector2) -> void:

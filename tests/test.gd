@@ -240,6 +240,7 @@ func _run_all() -> void:
 	_test_orbits()
 	_test_traffic()
 	await _test_law(main, c)
+	await _test_trade(main, c)
 	_test_real_ships(main)
 	_test_economy()
 	await _test_loop(main, c)
@@ -967,3 +968,112 @@ func _test_law(main: Node, c: Controls) -> void:
 	main.restart()
 	await process_frame
 	check(not main.economy.law.wanted() and main.economy.law.standing[Law.LAWGIVER] == 0.0, "starting over wipes the slate")
+
+
+## A hauler part of the way along, with pirates on it.
+func _jumped(main: Node) -> Trade.Hauler:
+	var t: Trade = main.economy.trade
+	var h: Trade.Hauler = t.haulers[0]
+	h.state = Trade.State.ATTACKED
+	h.wait = Trade.RAID_TIME
+	h.from = "kestrel"
+	h.to = "picket"
+	h.progress = 0.5
+	h.good = 0
+	h.load = 16
+	t.events.append(["mayday", h])
+	main._physics_process(1.0 / 60.0)
+	return h
+
+
+func _test_trade(main: Node, c: Controls) -> void:
+	var e := Economy.new(4)
+	var moved := 0
+	var was := {}
+	for i in 1200:
+		e.tick(1.0)
+		for h in e.trade.haulers:
+			if was.get(h, h.from) != h.from:
+				moved += 1
+			was[h] = h.from
+	check(moved >= 8, "haulers carry goods back and forth (%d runs in 20 minutes)" % moved)
+	var fair := Economy.new(5)
+	var robbed := Economy.new(5)
+	robbed.go_short("picket", 0, 16)
+	for i in 60:
+		fair.tick(1.0)
+		robbed.tick(1.0)
+	check(robbed.price("picket", 0) > fair.price("picket", 0), "a lost load makes its destination dearer")
+
+	main.restart()
+	await process_frame
+	main.docking.traffic.ships.clear()
+	_home(main)
+	var t: Trade = main.economy.trade
+	t.raid_in = 10000.0
+	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
+	var h := _jumped(main)
+	var system: StarSystem = main.docking.system
+	check(system.marked and main.combat.message == "MAYDAY FROM %s" % h.name, "a hauler in trouble calls, and is marked")
+	var far: float = system.local("distress").distance_to(main.flight.position)
+	check(far > 50000.0 and main.combat.convoy == null, "far off, out on the run")
+	main.flight.basis = Basis.looking_at((system.local("distress") - main.flight.position).normalized())
+	_tap_art(c, Cockpit.CRUISE_HIT)
+	check(main.cruise.target == "distress", "pointing at the red mark aims the drive at it")
+	_tap_art(c, Cockpit.DOCK_HIT)
+	_cruise_for(main, 200.0)
+	main._physics_process(1.0 / 60.0)
+	check(main.combat.convoy != null and main.combat.raiding() and main.flight.position.distance_to(main.combat.convoy.position) < 900.0,
+		"arriving, you find the hauler and the pirates")
+	var left: float = h.wait
+	for i in 60 * 12:
+		main._physics_process(1.0 / 60.0)
+	check(main.combat.convoy.shield < main.combat.convoy.full_shield and main.combat.shield == 100.0, "they are after the hauler, not you")
+	check(h.wait == left, "and its clock waits for you")
+	var money: int = main.economy.credits
+	for p in main.combat.pirates:
+		main.combat.hurt(p, 1000.0, "HULL")
+	main.combat._bury()
+	main._feel()
+	main._physics_process(1.0 / 60.0)
+	check(h.state == Trade.State.ROUTE and main.economy.credits > money and not system.marked, "beat them and it pays you")
+	check(main.combat.countdown < 0.0, "no further waves follow")
+
+	# Turning on it yourself: nobody sees, and some of the load is yours.
+	var hauler: Combat.Pirate = main.combat.convoy
+	hauler.hits = hauler.full_hull
+	main.combat.hurt(hauler, 1000.0, "HULL")
+	main.combat._bury()
+	main._feel()
+	main._physics_process(1.0 / 60.0)
+	check(main.economy.cargo[0] == 8 and not main.economy.law.wanted() and main.combat.convoy == null, "rob one in deep space and there is no bounty")
+
+	# One that gets away tells on you.
+	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
+	h = t.haulers[1]
+	h.state = Trade.State.ROUTE
+	h.grudge = true
+	h.progress = 0.999
+	for i in 60:
+		main._physics_process(1.0 / 60.0)
+	check(main.economy.law.fine == Law.ASSAULT_FINE, "a hauler you only shot reports you when it gets in")
+
+	# Too late.
+	main.economy.law.fine = 0
+	h = _jumped(main)
+	h.wait = 0.01
+	t._rng.seed = 1
+	var short: float = main.economy.short[h.to][h.good]
+	var name := h.name
+	for i in 5:
+		main._physics_process(1.0 / 60.0)
+	check(h.state != Trade.State.ATTACKED and not system.marked, "ignore the call and it is decided without you")
+	check(h.name == name or main.economy.short["picket"][0] > short, "either it got away, or the goods never arrive")
+
+	h = _jumped(main)
+	main.economy.save("user://test_trade.cfg")
+	var again := Economy.new(9)
+	again.load_save("user://test_trade.cfg")
+	check(again.trade.haulers[0].name == h.name and again.trade.haulers[0].state == Trade.State.ROUTE, "haulers are saved")
+	main.restart()
+	await process_frame
