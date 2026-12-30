@@ -179,13 +179,13 @@ func press(finger: int, at: Vector2) -> void:
 		set_armed(not armed)
 		return
 	if not cruise.active() and docking.can_hail(flight) and Cockpit.DOCK_HIT.has_point(art):
-		if docking.in_reach(flight) == "kestrel" and economy.law.wanted():
+		if StarSystem.hangar(docking.in_reach(flight)) and economy.law.wanted():
 			card_time = 8.0
 			combat.say("REFUSED: YOU HAVE A BOUNTY")
 			sound.play("deny")
 			return
 		docking.hail(flight)
-		combat.say("CLEARED TO DOCK" if docking.cleared_for == "kestrel" else "%s: COME ON DOWN" % Economy.PORT_SHORT.picket)
+		combat.say("CLEARED TO DOCK" if StarSystem.hangar(docking.cleared_for) else "%s: COME ON DOWN" % Economy.PORT_SHORT[docking.cleared_for])
 		sound.play("cleared")
 		Input.vibrate_handheld(30)
 		return
@@ -561,7 +561,7 @@ func _draw_hud() -> void:
 	if not active:
 		# The station is flying, or the ship is parked.
 		if docking.phase != Docking.Phase.PARKED:
-			var landing := "LANDING AT %s" % Economy.PORT_NAMES.picket if docking.port == "picket" else "LANDING ON PAD %02d" % (docking.pad + 1)
+			var landing := "LANDING AT %s" % Economy.PORT_NAMES[docking.port] if StarSystem.outpost(docking.port) else "LANDING ON PAD %02d" % (docking.pad + 1)
 			var doing := "LIFTING OFF" if docking.phase == Docking.Phase.LIFTING else landing
 			Pixel.centred(self, Vector2(180, top_row() + 92), "STATION HAS CONTROL", 1, Holo.GREEN)
 			Pixel.centred(self, Vector2(180, top_row() + 110), doing, 1, Holo.CREAM)
@@ -595,7 +595,7 @@ func _draw_hud() -> void:
 		_button(Cockpit.DOCK_HIT, "REQUEST DOCK", Holo.CYAN)
 	elif docking.cleared and not docking.inside:
 		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
-		var way := "FLY INTO THE HANGAR" if docking.cleared_for == "kestrel" else "FLY CLOSE TO THE DECK"
+		var way := "FLY INTO THE HANGAR" if StarSystem.hangar(docking.cleared_for) else "FLY CLOSE TO THE DECK"
 		var advice := way if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED)
 		Pixel.centred(self, Vector2(180, 390), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
 	var set_to := speed_text(flight.throttle * flight.top_speed)
@@ -662,7 +662,7 @@ static func speed_text(speed: float) -> String:
 
 
 func _place_at(place: String) -> Vector3:
-	return docking.mouth() if place == "kestrel" else docking.system.local(place)
+	return docking.system.local(place) + Docking.MOUTH_AT if StarSystem.hangar(place) else docking.system.local(place)
 
 
 ## A diamond on the place you are heading for, since it is too far to see.
@@ -837,7 +837,7 @@ func _draw_window_marks() -> void:
 		_draw_streaks(c)
 	if docking.leaving:
 		_pointer(docking.mouth() + Vector3(0, 0, 60 if off.z > 100.0 else -200), Holo.GREEN)
-	elif docking.cleared and docking.cleared_for == "picket":
+	elif docking.cleared and StarSystem.outpost(docking.cleared_for):
 		_pointer(docking.picket(), Holo.GREEN)
 	elif docking.cleared:
 		var straight := off.z > -10.0 or (off.z < 0.0 and Vector2(off.x, off.y).length() < maxf(40.0, -off.z * 0.3))

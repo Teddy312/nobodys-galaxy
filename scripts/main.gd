@@ -134,6 +134,8 @@ func _begin(fresh: Economy) -> void:
 	economy = fresh
 	Law.OWNERS = {"kestrel": Faction.Culture.COMBINE, "picket": Faction.Culture.CLANS}
 	Law.LAWGIVER = Faction.Culture.COMBINE
+	Economy.PORTS = ["kestrel", "picket"]
+	Economy.HUB = ""
 	Economy.PORT_SHORT = {"kestrel": "KESTREL", "picket": "PICKET"}
 	economy.load_save(save_path)
 	if economy.galaxy_seed == 0:
@@ -149,6 +151,11 @@ func _begin(fresh: Economy) -> void:
 	elif economy.last_settled < 0:
 		economy.last_settled = atlas.home()
 	_name_places(economy.system)
+	var usual := atlas.natural(economy.system)
+	for p: String in usual:
+		if not economy.natural.has(p):
+			economy.natural[p] = usual[p]
+	economy.open_ports()
 	_dress_system()
 	star_map.atlas = atlas
 	_show_course()
@@ -169,6 +176,7 @@ func _begin(fresh: Economy) -> void:
 func restart() -> void:
 	DirAccess.remove_absolute(save_path)
 	var galaxy := economy.galaxy_seed
+	Economy.PORTS = ["kestrel", "picket"]
 	var fresh := Economy.new()
 	fresh.galaxy_seed = galaxy
 	star_map.close()
@@ -192,11 +200,22 @@ func _name_places(id: int) -> void:
 	var look := atlas.look(id)
 	# Out in the wild, the law you carry is that of the last place with any.
 	var owner := atlas.owner(id if atlas.settled(id) else economy.last_settled)
-	Law.OWNERS = {"kestrel": owner, "picket": Faction.Culture.CLANS if id == atlas.home() else owner}
+	Law.OWNERS = {}
 	Law.LAWGIVER = owner
-	var rock: String = (look.outpost as String).trim_suffix(" ROCK")
-	Economy.PORT_NAMES = {"kestrel": "%s STATION" % look.station, "picket": look.outpost}
-	Economy.PORT_SHORT = {"kestrel": look.station, "picket": rock}
+	Economy.PORTS = []
+	Economy.HUB = ""
+	Economy.PORT_NAMES = {}
+	Economy.PORT_SHORT = {}
+	for port: Dictionary in atlas.ports(id):
+		var small := StarSystem.outpost(port.id)
+		Economy.PORTS.append(port.id)
+		Economy.PORT_SHORT[port.id] = port.name
+		var sort := "DEN" if port.den else "ROCK" if small else "HUB" if port.hub else "STATION"
+		Economy.PORT_NAMES[port.id] = "%s %s" % [port.name, sort]
+		# The outposts at home are the Clans', and so is every den.
+		Law.OWNERS[port.id] = Faction.Culture.CLANS if port.den or (small and id == atlas.home()) else owner
+		if port.hub:
+			Economy.HUB = port.id
 
 func _dress_system() -> void:
 	var look := atlas.look(economy.system)
@@ -206,6 +225,11 @@ func _dress_system() -> void:
 	economy.scoopable = atlas.scoopable(economy.system)
 	docking.system.build(atlas.layout(economy.system))
 	docking.system.wild = wild
+	docking.host = "kestrel"
+	docking.rock = "picket"
+	if economy.dens.has(economy.system):
+		for p: Dictionary in docking.system.places.values():
+			p.erase("hidden")
 	economy.picked = ""
 	docking.traffic.belong(owner, economy.system)
 	combat.forget()
@@ -536,7 +560,7 @@ func _physics_process(delta: float) -> void:
 			sound.play("cleared")
 			combat.say("STATION HAS CONTROL")
 		"exited":
-			combat.say("CLEAR OF %s" % Economy.PORT_NAMES.kestrel)
+			combat.say("CLEAR OF %s" % Economy.PORT_NAMES[economy.port])
 		"slow down":
 			if controls.flash <= 0.0 and combat.message == "":
 				combat.say("SLOW TO %d" % roundi(Docking.DOCK_SPEED))
@@ -635,7 +659,7 @@ func _trouble() -> void:
 	# Disarmed and clear: nobody else comes looking.
 	if not controls.armed and not combat.fighting() and combat.ambush == 0:
 		combat.countdown = -1.0
-	var gone := home if economy.port == "kestrel" else away
+	var gone := home if StarSystem.hangar(economy.port) else away
 	if _ambush_due and minf(home, away) > AMBUSH_CLEAR and gone / (home + away) > _ambush_at:
 		_ambush_due = false
 		var value := economy.cargo_value()
@@ -810,7 +834,7 @@ func _offence(p: Combat.Pirate) -> void:
 			return
 		p.charged = true
 		economy.law.patrol_assault()
-	if docking.cleared_for == "kestrel":
+	if StarSystem.hangar(docking.cleared_for):
 		docking.cleared = false
 	sound.play("warning")
 	save()

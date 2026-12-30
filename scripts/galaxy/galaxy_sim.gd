@@ -8,7 +8,7 @@ extends RefCounted
 
 const C := Faction.Culture
 
-const BUBBLE := 60             ## settled systems at the start
+const BUBBLE := 300            ## settled systems at the start
 const MAX_POWERS := 12         ## breakaways stop founding new states past this
 const TRUCE_MONTHS := 72
 const THARN_WARNING := 28.0    ## clues can be found this close to the nest

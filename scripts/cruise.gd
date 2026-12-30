@@ -37,12 +37,16 @@ var doing := ""              ## "ACCELERATING", "HOLDING", "BRAKING" or "SLOWING
 
 func centre(place: String) -> Vector3:
 	# Kestrel's lock covers the whole station, hull to ring.
-	if place == "kestrel":
+	if StarSystem.hangar(place):
 		return system.local(place) + Docking.MOUTH_AT + Vector3(0, 0, 400)
 	return system.local(place)
 
 
 func lock_of(place: String) -> float:
+	if StarSystem.hangar(place):
+		return LOCK.kestrel
+	if StarSystem.outpost(place):
+		return LOCK.picket
 	if LOCK.has(place):
 		return LOCK[place]
 	if not system.is_body(place):
@@ -61,10 +65,9 @@ func places() -> Array:
 ## Where the autopilot lets go: in front of Kestrel's door, on Kestrel's side of the
 ## outpost, or straight above the ground of a planet or moon.
 func approach(place: String, at: Vector3) -> Vector3:
-	match place:
-		"kestrel":
-			return centre(place) + Vector3(0, 0, -lock_of(place))
-		"picket":
+	if StarSystem.hangar(place):
+		return centre(place) + Vector3(0, 0, -lock_of(place))
+	if StarSystem.outpost(place):
 			return centre(place) + (centre("kestrel") - centre(place)).normalized() * lock_of(place)
 	return centre(place) + (at - centre(place)).normalized() * lock_of(place)
 
@@ -92,7 +95,8 @@ func pick(flight: Flight, course: String) -> String:
 		if cry < 0.06 and (not places().has(course) or cry < flight.forward().angle_to(centre(course) - flight.position)):
 			return "distress"
 	var best := ""
-	var best_angle := 0.15
+	# Squarely: with a sky full of stations, a near miss means your course.
+	var best_angle := 0.06
 	for place: String in places():
 		if system.is_body(place) or clear_of(place, flight.position) <= 0.0:
 			continue
@@ -294,7 +298,7 @@ func _steer(delta: float, flight: Flight) -> float:
 ## whatever is in the way.
 func waypoint(at: Vector3, place: String) -> Vector3:
 	var goal := approach(place, at)
-	if place == "kestrel":
+	if StarSystem.hangar(place):
 		# Aim short of the approach, so the path swings in from dead ahead of the door.
 		goal += Vector3(0, 0, -minf(at.distance_to(goal) * 0.4, 4000.0))
 	# Deal with whatever comes first along the way.

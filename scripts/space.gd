@@ -18,6 +18,8 @@ var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
 var _picket_sign := Label3D.new()
+var _named := ""                  ## the two names now painted up
+var _owner := ""
 var gate := Node3D.new()         ## the ring you fly through to another system
 var _sun := DirectionalLight3D.new()
 var _dust_view := MultiMeshInstance3D.new()
@@ -95,6 +97,8 @@ func dress(look: Dictionary, owner: String) -> void:
 	sky.dress(look)
 	_sun.light_color = (look.sun as Color).lerp(Color.WHITE, 0.2)
 	_picket_sign.text = look.outpost
+	_named = ""
+	_owner = owner
 	station.rename("%s STATION" % look.station, owner)
 
 
@@ -270,10 +274,21 @@ func _near_station(at: Vector3, size: float) -> bool:
 	return at.distance_to(close) < 100.0 + size
 
 
+## Only the nearest station and outpost are there to see: they wear their own names.
+func _name_stations() -> void:
+	var names := docking.host + docking.rock
+	if names == _named or not Economy.PORT_NAMES.has(docking.host):
+		return
+	_named = names
+	station.rename(Economy.PORT_NAMES[docking.host], _owner)
+	_picket_sign.text = Economy.PORT_NAMES[docking.rock]
+
+
 ## Puts the stations where they now are.
 func place() -> void:
 	var system := docking.system
 	_picket.position = docking.picket()
+	_name_stations()
 	# Only one gate is ever near enough to see: the nearest.
 	var nearest := INF
 	for name: String in system.gates():

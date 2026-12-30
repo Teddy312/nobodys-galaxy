@@ -70,6 +70,16 @@ func build(layout: Array) -> void:
 	marked = false
 
 
+## A station with a hangar to fly into. Every settled system's first is "kestrel".
+static func hangar(name: String) -> bool:
+	return name.begins_with("kestrel")
+
+
+## A small outpost in a rock, with a deck. Every settled system's first is "picket".
+static func outpost(name: String) -> bool:
+	return name.begins_with("picket")
+
+
 func is_station(name: String) -> bool:
 	return places.has(name) and places[name].radius == 0.0
 
@@ -85,7 +95,7 @@ func bodies() -> Array:
 
 ## Stations and gates: the places a ship can be called to.
 func calls() -> Array:
-	return [] if wild else places.keys().filter(is_station)
+	return [] if wild else places.keys().filter(func(n: String) -> bool: return is_station(n) and not places[n].get("hidden", false))
 
 
 func gates() -> Array:

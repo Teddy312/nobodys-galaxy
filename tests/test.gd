@@ -662,6 +662,8 @@ func _home(main: Node) -> void:
 	main.economy.clock = 0.0
 	main.docking.system.time = 0.0
 	main.docking.system.reframe("kestrel")
+	main.docking.host = "kestrel"
+	main.docking.rock = "picket"
 
 
 func _test_orbits() -> void:
@@ -1099,7 +1101,33 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	for star in atlas.stars:
 		if atlas.settled(star.id):
 			settled += 1
-	check(atlas.stars.size() == 300 and settled == 60, "three hundred systems, sixty of them settled")
+	check(atlas.stars.size() == 600 and settled == 300, "six hundred systems, three hundred of them settled")
+	var hubs := 0
+	var stations := 0
+	var rocks := 0
+	var apart := true
+	var named: Dictionary = StarSystem.NAMES
+	for star in atlas.stars:
+		if not atlas.settled(star.id):
+			continue
+		var lay := StarSystem.new()
+		lay.build(atlas.layout(star.id))
+		for port: Dictionary in atlas.ports(star.id):
+			apart = apart and lay.places.has(port.id)
+			if port.hub:
+				hubs += 1
+			elif StarSystem.outpost(port.id):
+				rocks += 1
+			else:
+				stations += 1
+		for place: String in lay.places:
+			if lay.places[place].kind == "station":
+				for body: String in lay.bodies():
+					apart = apart and lay.offset_between(place, body).length() > lay.radius(body) * 1.05
+	StarSystem.NAMES = named
+	check(hubs == Atlas.HUBS and stations > 450 and stations < 560 and rocks > 360 and rocks < 440,
+		"eight hubs, about five hundred stations and four hundred outposts (%d, %d, %d)" % [hubs, stations, rocks])
+	check(apart, "every one of them is in its system, clear of the ground")
 	check(main.economy.system == home and Economy.PORT_SHORT.kestrel == "KESTREL", "a new pilot starts at Kestrel")
 	var sol: GalaxyMap.Star
 	var sirius: GalaxyMap.Star
