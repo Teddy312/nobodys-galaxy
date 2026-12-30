@@ -81,7 +81,7 @@ Green circle: where the ship is really going. Amber arrow: your course.
 
 ## The galaxy and its gates
 
-A new game makes a galaxy of 300 star systems, 60 of them settled. The near real
+A new game makes a galaxy of 600 star systems, 300 of them settled. The near real
 stars sit in their real places. You start at Kestrel in the Meridian Combine's
 capital system.
 
@@ -91,9 +91,13 @@ capital system.
 - Settled systems are coloured by faction and joined by gates. **SET COURSE** on
   one, then fly (or cruise) to your system's gate and through the ring. A course
   several jumps long is taken one gate at a time.
-- Every system has its own station, outpost, sun, planets, owner and prices.
+- Every system has its own stations, outposts, sun, planets, owner and prices:
+  one to three stations with a hangar and one to three small outposts in rocks,
+  about 500 and 400 in all. Eight are great hubs (the five capitals, Sol and busy
+  crossroads) with deeper shelves and better pay. About twenty systems hide a
+  pirates' den, which you only learn of over a drink at an outpost there.
 - Systems are full size. Suns, planets and moons have real radii and real
-  distances (Sol is laid out as it is). The two stations are hundreds of light
+  distances (Sol is laid out as it is). Stations are hundreds of light
   seconds apart, and there is one gate for each linked system: fly into a gate
   and you come out at the one leading back.
 - Tap the **NAV** monitor for a list of everything in the system, and tap a place
@@ -105,6 +109,11 @@ capital system.
 - Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
   Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
 - About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 200 galaxies.
+- **SYSTEM MAP** (on the star map, for the system picked) draws it as a line: the
+  sun, the planets going out with their moons below, stations beside what they
+  circle, and the gates at the end. Tap anything and the GPS leads there; in
+  another system it sets the course and finds the place on arrival. The drawing
+  is `scripts/system_map.gd`.
 
 ## Trading, jobs and upgrades
 
