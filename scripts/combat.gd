@@ -29,6 +29,10 @@ const ESCAPE_RANGE := 750.0
 const ARRIVE_AFTER := 3.0      ## seconds from first arming to the first pirates
 const NEXT_WAVE_AFTER := 8.0
 const RESPAWN_AFTER := 4.0
+const PATROL_SHIELD := 80.0
+const PATROL_HULL := 110.0
+## Shield and hull of the station's ships: shuttle, escort, freighter, hauler.
+const CIVIL := [[20.0, 50.0], [40.0, 80.0], [40.0, 160.0], [60.0, 200.0]]
 
 
 class Pirate:
@@ -41,12 +45,21 @@ class Pirate:
 	var burst := 0
 	var breaking := 0.0      ## seconds left flying away before turning back
 	var away := Vector3.ZERO
+	var radius := PIRATE_RADIUS
+	var full_shield := 40.0
+	var full_hull := 80.0
+	var faction := -1        ## -1 is a pirate
+	var patrol := false      ## Kestrel's law, not a pirate
+	var civil: Traffic.Ship  ## set for the station's own traffic
+	var name := ""
+	var hits := 0.0          ## damage taken from the player
+	var charged := false     ## the player has been fined for attacking this one
 
 	func alive() -> bool:
 		return parts["HULL"] > 0.0
 
 	func health(part: String) -> float:
-		var full := 80.0 if part == "HULL" else 30.0
+		var full := full_hull if part == "HULL" else 30.0
 		return parts[part] / full
 
 
@@ -65,7 +78,11 @@ class Missile:
 	var life := 6.0
 
 
-var pirates: Array[Pirate] = []
+var pirates: Array[Pirate] = []      ## everyone who is after you: pirates or a patrol
+var civilians: Array[Pirate] = []    ## ships outside the station that mind their own business
+var hold_fire := false               ## the patrol is waiting for an answer
+var _known := {}                     ## Traffic.Ship -> Pirate, so damage sticks
+var _lost_to_patrol := false
 var shots: Array[Shot] = []
 var missiles: Array[Missile] = []
 var target: Pirate = null
@@ -117,10 +134,93 @@ func lie_in_wait(count: int) -> bool:
 	return true
 
 
+## Keeps the station's ships that are out in the open where they really are.
+func watch(traffic: Traffic, mouth: Vector3, delta: float) -> void:
+	civilians.clear()
+	for ship in traffic.ships:
+		if ship.state == Traffic.State.AWAY:
+			_known.erase(ship)
+			continue
+		if ship.position.z >= 0.0:
+			continue
+		var p: Pirate = _known.get(ship)
+		if p == null:
+			p = Pirate.new()
+			p.civil = ship
+			p.name = ship.name
+			p.faction = ship.faction
+			p.radius = Traffic.RADIUS[ship.kind]
+			p.full_shield = CIVIL[ship.kind][0]
+			p.full_hull = CIVIL[ship.kind][1]
+			p.shield = p.full_shield
+			p.parts["HULL"] = p.full_hull
+			p.position = mouth + ship.position
+			_known[ship] = p
+		var at := mouth + ship.position
+		p.velocity = -ship.basis.z * ship.speed
+		p.forward = -ship.basis.z
+		p.position = at
+		civilians.append(p)
+	if target != null and target.civil != null and not civilians.has(target):
+		target = pirates[0] if not pirates.is_empty() else null
+
+
+## The bill is settled: attacking any of them again is a new offence.
+func forgive() -> void:
+	for p: Pirate in _known.values():
+		p.charged = false
+		p.hits = 0.0
+
+
+## Everything a shot can hit.
+func everyone() -> Array[Pirate]:
+	var all: Array[Pirate] = pirates.duplicate()
+	all.append_array(civilians)
+	return all
+
+
+func patrolled() -> bool:
+	return pirates.any(func(p: Pirate) -> bool: return p.patrol)
+
+
+## Kestrel's patrol arrives from the given places.
+func call_patrol(from: Array, at: Vector3) -> void:
+	for spot: Vector3 in from:
+		var p := Pirate.new()
+		p.patrol = true
+		p.faction = Law.LAWGIVER
+		p.name = "PATROL %d" % (pirates.size() + 1)
+		p.full_shield = PATROL_SHIELD
+		p.shield = PATROL_SHIELD
+		p.full_hull = PATROL_HULL
+		p.parts["HULL"] = PATROL_HULL
+		p.position = spot
+		p.forward = (at - spot).normalized()
+		p.cooldown = 1.5 + pirates.size() * 0.6
+		pirates.append(p)
+	if target == null:
+		target = pirates[0]
+	events.append(["wave", at])
+
+
+func stand_down() -> void:
+	var kept: Array[Pirate] = []
+	for p in pirates:
+		if not p.patrol:
+			kept.append(p)
+	pirates = kept
+	hold_fire = false
+	shots = shots.filter(func(s: Shot) -> bool: return s.mine)
+	if target != null and target.patrol:
+		target = null
+
+
 ## The ship has docked: pirates give up, and the same wave waits for the next time you arm.
 func leave() -> void:
-	if not pirates.is_empty() and ambush == 0:
+	if ambush == 0 and pirates.any(func(p: Pirate) -> bool: return not p.patrol):
 		wave -= 1
+	hold_fire = false
+	civilians.clear()
 	ambush = 0
 	pirates.clear()
 	shots.clear()
@@ -193,7 +293,11 @@ func aim(flight: Flight) -> Vector3:
 	var forward := flight.forward()
 	var best := forward
 	var best_angle := ASSIST_ANGLE
-	for p in pirates:
+	# Never bends onto a bystander unless you have picked them yourself.
+	var marks: Array[Pirate] = pirates.duplicate()
+	if target != null and target.civil != null:
+		marks.append(target)
+	for p in marks:
 		var to := (lead(flight.position, p.position, p.velocity, SHOT_SPEED) - flight.position).normalized()
 		var angle := forward.angle_to(to)
 		# The chosen target wins whenever it is inside the cone.
@@ -242,7 +346,7 @@ func step(delta: float, flight: Flight, firing: bool, power: Array, rocks: Array
 		lost -= delta
 		if lost <= 0.0:
 			# The pilot got out; a new ship, and the same pirates' friends come again.
-			if ambush == 0:
+			if ambush == 0 and not _lost_to_patrol:
 				wave -= 1
 				countdown = NEXT_WAVE_AFTER
 			ambush = 0
@@ -275,14 +379,15 @@ func step(delta: float, flight: Flight, firing: bool, power: Array, rocks: Array
 
 ## Ambushers left far enough behind stop following.
 func _give_up(flight: Flight) -> void:
-	if ambush == 0 or pirates.is_empty():
+	if pirates.is_empty() or (ambush == 0 and not pirates[0].patrol):
 		return
 	for p in pirates:
 		if flight.position.distance_to(p.position) < ESCAPE_RANGE:
 			return
 	pirates.clear()
 	missiles.clear()
-	target = null
+	if target != null and target.civil == null:
+		target = null
 	ambush = 0
 	say("YOU LOST THEM")
 
@@ -319,7 +424,7 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 		p.forward = p.forward.rotated(axis, minf(angle, turn)).normalized()
 	var speed := PIRATE_SPEED * (1.0 if engines else 0.15)
 	# Ones left far behind hurry back into the fight.
-	if engines and distance > 500.0 and ambush == 0:
+	if engines and distance > 500.0 and ambush == 0 and not p.patrol:
 		speed *= 2.0
 	p.velocity = p.velocity.lerp(p.forward * speed, 1.0 - exp(-1.5 * delta))
 	p.position += p.velocity * delta
@@ -331,6 +436,8 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 
 	p.cooldown -= delta
 	var aimed := p.forward.angle_to(to) < deg_to_rad(22.0)
+	if p.patrol and hold_fire:
+		return
 	if p.parts["GUNS"] > 0.0 and p.cooldown <= 0.0 and distance < PIRATE_RANGE and aimed:
 		var s := Shot.new()
 		s.mine = false
@@ -359,10 +466,11 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 		s.life -= delta
 		var spent := s.life <= 0.0
 		if s.mine:
-			for p in pirates:
-				if p.alive() and _crosses(from, s.position, p.position, PIRATE_RADIUS):
+			for p in everyone():
+				if p.alive() and _crosses(from, s.position, p.position, p.radius):
 					var damage: float = SHOT_DAMAGE * (0.5 + 0.25 * power[0]) * gun_power
 					hurt(p, damage, PARTS[part] if p == target else "HULL")
+					_struck(p, damage)
 					events.append(["spark", s.position, p])
 					spent = true
 					break
@@ -389,12 +497,20 @@ func _move_missiles(delta: float) -> void:
 			m.velocity = m.velocity.lerp(wanted, 1.0 - exp(-4.0 * delta))
 		var from := m.position
 		m.position += m.velocity * delta
-		if m.target != null and m.target.alive() and _crosses(from, m.position, m.target.position, PIRATE_RADIUS + 2.0):
+		if m.target != null and m.target.alive() and _crosses(from, m.position, m.target.position, m.target.radius + 2.0):
 			hurt(m.target, MISSILE_DAMAGE * gun_power, m.part)
+			_struck(m.target, MISSILE_DAMAGE * gun_power)
 			events.append(["blast", m.position])
 		elif m.life > 0.0:
 			kept.append(m)
 	missiles = kept
+
+
+## Lets the law know the player has hit something that is not a pirate.
+func _struck(p: Pirate, damage: float) -> void:
+	p.hits += damage
+	if p.faction >= 0:
+		events.append(["struck", p.position, p])
 
 
 ## Shields soak damage first. A hit on guns or engines also dents the hull a little.
@@ -426,6 +542,8 @@ func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 		events.append(["shield_down", from])
 	if hull <= 0.0:
 		lost = RESPAWN_AFTER
+		_lost_to_patrol = patrolled()
+		hold_fire = false
 		events.append(["lost", Vector3.ZERO])
 		pirates.clear()
 		shots.clear()
@@ -435,20 +553,33 @@ func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 
 
 func _bury() -> void:
+	for p in civilians.duplicate():
+		if not p.alive():
+			events.append(["boom", p.position, p])
+			civilians.erase(p)
+			_known.erase(p.civil)
+			if target == p:
+				target = null
 	if pirates.is_empty():
 		return
 	var kept: Array[Pirate] = []
+	var law := false
 	for p in pirates:
 		if p.alive():
 			kept.append(p)
 		else:
-			events.append(["boom", p.position])
+			law = law or p.patrol
+			events.append(["boom", p.position, p])
+	var died := kept.size() < pirates.size()
 	pirates = kept
 	if target != null and not target.alive():
 		target = null
 	if target == null and not pirates.is_empty():
 		target = pirates[0]
-	if pirates.is_empty():
+	if died and pirates.is_empty():
+		if law:
+			say("PATROL DOWN", 4.0)
+			return
 		# An ambush is one fight; pirates you called out keep coming.
 		countdown = NEXT_WAVE_AFTER if ambush == 0 else -1.0
 		ambush = 0

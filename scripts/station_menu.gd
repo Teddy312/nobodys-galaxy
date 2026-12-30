@@ -350,5 +350,10 @@ func _draw_ship() -> void:
 		var price := economy.cost(part)
 		_button(upgrade_rect(i), "BUY %d" % price if price > 0 else "DONE", price > 0 and economy.credits >= price)
 	_write(22, 612, "HULL %d%%   SHIELD %d%%   MISSILES %d/%d" % [ceili(combat.hull), ceili(combat.shield), combat.ammo, Combat.MISSILES], Holo.ORANGE)
+	var names := []
+	for i in Law.SHORT.size():
+		names.append("%s %+d" % [Law.SHORT[i], roundi(economy.law.standing[i])])
+	_write(22, 626, "  ".join(names.slice(0, 3)), Holo.BLUE)
+	_write(22, 640, "  ".join(names.slice(3)), Holo.BLUE)
 	_button(RESTART_HIT, "SURE?" if _sure else "START OVER", true)
 	_write(22, 654, note, Holo.CYAN)

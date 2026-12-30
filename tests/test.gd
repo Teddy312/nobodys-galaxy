@@ -239,6 +239,7 @@ func _run_all() -> void:
 	_test_station_shape()
 	_test_orbits()
 	_test_traffic()
+	await _test_law(main, c)
 	_test_real_ships(main)
 	_test_economy()
 	await _test_loop(main, c)
@@ -373,10 +374,13 @@ func _test_docking(main: Node, c: Controls) -> void:
 	check(main.docking.phase == Docking.Phase.LIFTING, "and you can launch again")
 	main.docking.phase = Docking.Phase.FREE
 	main.docking.inside = false
-	main.flight.position = Vector3.ZERO
+	main.flight.position = main.docking.mouth() + Vector3(0, 0, -900)
 	main._physics_process(1.0 / 60.0)
 	c.set_armed(true)
-	check(main.combat.countdown > 0.0, "arming outside brings pirates again")
+	check(main.combat.countdown < 0.0, "pirates stay away from the station")
+	main.flight.position = main.docking.mouth() + Vector3(0, 0, -5000)
+	main._physics_process(1.0 / 60.0)
+	check(main.combat.countdown > 0.0, "and find you once you are clear of it, still armed")
 	c.set_armed(false)
 	main.combat.leave()
 	main.combat.wave = 0
@@ -860,8 +864,106 @@ func _test_real_ships(main: Node) -> void:
 	f.position = d.mouth() + flyer.position + Vector3(2, 0, 0)
 	check(d.step(0.0, f) == "bumped", "you cannot fly through another ship")
 
-	var space: Space = main.space
-	space.docking.traffic = d.traffic
-	space.place()
-	check(space.obstacles().any(func(o: Node3D) -> bool:
-		return o.position.is_equal_approx(space.docking.mouth() + flyer.position)), "and a ship stops shots")
+	var k := Combat.new()
+	f.position = d.mouth() + flyer.position + Vector3(0, 0, -200)
+	f.basis = Basis.looking_at(Vector3.BACK)
+	k.watch(d.traffic, d.mouth(), 1.0 / 60.0)
+	var seen: Array = k.civilians.filter(func(p: Combat.Pirate) -> bool: return p.civil == flyer)
+	check(seen.size() == 1 and k.aim(f).is_equal_approx(f.forward()), "a passing ship can be seen, and aim assist leaves it alone")
+	k.target = seen[0]
+	var full: float = seen[0].shield
+	for i in 30:
+		k.step(1.0 / 60.0, f, true, [2, 2, 2])
+	check(seen[0].shield < full, "and shots hurt it")
+	check(k.events.is_empty() == false and k.events.any(func(e: Array) -> bool: return e[0] == "struck"), "which the law hears about")
+
+
+## A ship of Kestrel's traffic, held still out in front of the door.
+func _bystander(main: Node, kind: int) -> Traffic.Ship:
+	var t: Traffic = main.docking.traffic
+	var ship: Traffic.Ship = t.ships[kind]
+	for other in t.ships:
+		other.state = Traffic.State.AWAY
+		other.wait = 10000.0
+	ship.state = Traffic.State.LEAVING
+	ship.fleeing = false
+	ship.position = Vector3(0, 0, -600)
+	ship.path = PackedVector3Array([ship.position, Vector3(0, 0, -20000)])
+	ship.leg = 1
+	ship.speed = 0.0
+	return ship
+
+
+func _test_law(main: Node, c: Controls) -> void:
+	main.restart()
+	await process_frame
+	main.docking.traffic = Traffic.new(3)
+	_home(main)
+	var e: Economy = main.economy
+	var law: Law = e.law
+	check(not law.wanted() and law.standing[Law.LAWGIVER] == 0.0, "a new pilot owes nobody")
+
+	var ship := _bystander(main, 3)
+	_free_at(main, main.docking.mouth() + Vector3(0, 0, -900), main.docking.mouth() + ship.position)
+	main._physics_process(1.0 / 60.0)
+	check(main.combat.civilians.size() == 1, "the hauler outside is on the scope")
+	var hauler: Combat.Pirate = main.combat.civilians[0]
+	hauler.hits = 5.0
+	main.combat.events.append(["struck", hauler.position, hauler])
+	main._feel()
+	check(not law.wanted() and ship.fleeing, "one stray shot gets a warning, and it runs")
+	hauler.hits = 30.0
+	main.combat.events.append(["struck", hauler.position, hauler])
+	main._feel()
+	check(law.fine == Law.ASSAULT_FINE and law.standing[ship.faction] < 0.0, "keep shooting and there is a bounty")
+	for i in int((main.PATROL_AFTER + 0.5) * 60):
+		main._physics_process(1.0 / 60.0)
+	check(main.combat.patrolled() and main.combat.hold_fire and c.card_shown(), "the patrol comes and asks for the money first")
+	var shield: float = main.combat.shield
+	for i in 60 * 5:
+		main._physics_process(1.0 / 60.0)
+	check(main.combat.shield == shield, "they hold their fire while you think")
+	var money: int = e.credits
+	_tap_art(c, c.pay_rect())
+	check(not law.wanted() and e.credits == money - Law.ASSAULT_FINE and not main.combat.patrolled(), "paying sends them home")
+	check(not hauler.charged, "and attacking the same ship again is a new offence")
+
+	# Destroying a ship.
+	ship = _bystander(main, 2)
+	_free_at(main, main.docking.mouth() + Vector3(0, 0, -900), main.docking.mouth() + ship.position)
+	main._physics_process(1.0 / 60.0)
+	var freighter: Combat.Pirate = main.combat.civilians[0]
+	main.combat.hurt(freighter, 1000.0, "HULL")
+	main.combat._bury()
+	main._feel()
+	check(ship.state == Traffic.State.AWAY and law.fine == Law.KILL_FINE, "a destroyed ship is gone, and costs far more")
+	check(law.distrusted("kestrel") == false, "one freighter does not make Kestrel cold")
+	for i in int((main.PATROL_AFTER + main.ANSWER_TIME + 8.0) * 60):
+		main.combat.shield = 100.0
+		main.combat.hull = 100.0
+		main._physics_process(1.0 / 60.0)
+	check(main.combat.patrolled() and not main.combat.hold_fire, "ignore them and they open fire")
+	main.flight.position = main.docking.mouth() + Vector3(0, 0, -6000)
+	main._physics_process(1.0 / 60.0)
+	check(not main.combat.patrolled() and law.wanted(), "you can run, but the bounty stays")
+
+	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200), main.docking.mouth())
+	_tap_art(c, Cockpit.DOCK_HIT)
+	check(not main.docking.cleared and c.card_shown(), "Kestrel will not take you with a bounty, and offers to settle")
+	e.credits = 100
+	e.cargo[0] = 4
+	_tap_art(c, c.pay_rect())
+	check(e.credits == 0 and e.cargo[0] == 0 and not law.wanted(), "short of money, the cargo goes too")
+	_tap_art(c, Cockpit.DOCK_HIT)
+	check(main.docking.cleared, "and then the door opens again")
+
+	law.like(Law.LAWGIVER, -100.0)
+	check(law.distrusted("kestrel") and not law.distrusted("picket") and e.take(0) != "", "a bad name at Kestrel closes its job board")
+	e.law.fine = 77
+	e.save("user://test_law.cfg")
+	var again := Economy.new(2)
+	again.load_save("user://test_law.cfg")
+	check(again.law.fine == 77 and again.law.standing[Law.LAWGIVER] == law.standing[Law.LAWGIVER], "standing and bounty are saved")
+	main.restart()
+	await process_frame
+	check(not main.economy.law.wanted() and main.economy.law.standing[Law.LAWGIVER] == 0.0, "starting over wipes the slate")

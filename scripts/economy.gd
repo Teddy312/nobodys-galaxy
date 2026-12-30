@@ -74,6 +74,7 @@ var ammo := 6
 var seen := {}                  ## port -> {"prices": Array, "at": seconds}
 var clock := 0.0
 var notes: Array[String] = []   ## things to tell the player
+var law := Law.new()
 
 var _shock := SHOCK_EVERY
 var _spoil := SPOIL_EVERY
@@ -109,7 +110,8 @@ func price(p: String, good: int) -> int:
 
 
 func sell_price(p: String, good: int) -> int:
-	return maxi(1, floori(price(p, good) * SELL_SHARE))
+	var share := SELL_SHARE - (0.1 if law.distrusted(p) else 0.0)
+	return maxi(1, floori(price(p, good) * share))
 
 
 func hold() -> int:
@@ -260,6 +262,8 @@ func _offer(p: String, slot: int) -> Job:
 ## Returns "" or why not.
 func take(slot: int) -> String:
 	var job: Job = boards[port][slot]
+	if law.distrusted(port):
+		return "NOBODY HERE WILL HIRE YOU."
 	if job.kind == "":
 		return "NOTHING POSTED THERE YET."
 	if jobs.size() >= MAX_JOBS:
@@ -298,6 +302,7 @@ func arrive(at: String) -> Array[String]:
 		if job.kind != "HUNT" and job.to == at:
 			jobs.erase(job)
 			credits += job.pay
+			law.delivered(at)
 			news.append("DELIVERED: %d CR" % job.pay)
 	if at == "kestrel" and cargo[5] > 0 and _rng.randf() < SCAN_CHANCE:
 		var fine := mini(credits, cargo[5] * FINE_PER_UNIT)
@@ -326,7 +331,8 @@ func upgrade(part: String) -> bool:
 
 
 func repair_cost(hull: float, missiles_short: int) -> int:
-	return ceili((100.0 - hull) * REPAIR_PER_POINT) + missiles_short * MISSILE_PRICE
+	var cost := (100.0 - hull) * REPAIR_PER_POINT + missiles_short * MISSILE_PRICE
+	return ceili(cost * (1.5 if law.distrusted(port) else 1.0))
 
 
 ## Pays what it can. The mechanic never leaves a pilot stuck.
@@ -343,6 +349,19 @@ func lose_ship() -> void:
 		if job.kind != "HUNT":
 			jobs.erase(job)
 	credits -= credits / 10
+
+
+## Pays the bounty. A pilot who is short gives up all they have, cargo too.
+func settle_fine() -> int:
+	var short := law.fine > credits
+	var paid := pay(law.fine)
+	law.fine = 0
+	if short:
+		cargo.fill(0)
+		for job in jobs.duplicate():
+			if job.kind != "HUNT":
+				jobs.erase(job)
+	return paid
 
 
 # --- saving ---
@@ -362,6 +381,7 @@ func save(path := SAVE_PATH) -> void:
 	for job in jobs:
 		list.append([job.kind, job.from, job.to, job.size, job.pay, job.left])
 	cfg.set_value("ship", "jobs", list)
+	law.save_to(cfg)
 	cfg.save(path)
 
 
@@ -380,6 +400,7 @@ func load_save(path := SAVE_PATH) -> bool:
 	for p in saved:
 		stock[p].assign(saved[p])
 	seen = cfg.get_value("world", "seen", seen)
+	law.load_from(cfg)
 	jobs.clear()
 	for row in cfg.get_value("ship", "jobs", []):
 		var job := Job.new()

@@ -34,6 +34,21 @@ paid, upgrade.
 - Every ship you see flying is a real one: it is solid, stops shots, shows on the
   radar, and only comes or goes by lighting its drive far out from the station.
 
+## Other ships and the law
+
+- Tap any ship outside the station to see who it is. Tap it again to let it go.
+- Every ship belongs to a faction. Aim assist only helps against a bystander you
+  have picked yourself.
+- One stray hit gets a warning. More is an attack, and destroying a ship is far
+  worse: both put a bounty on you and lower your standing.
+- Kestrel is the Combine's. Its patrol gives you ten seconds to pay, then fires.
+  Pay, run or fight. Kestrel won't dock you until the bounty is paid.
+- Picket Rock belongs to the Drift Clans and does not care about that bounty.
+- Below -30 standing a place pays less, charges more and gives you no jobs.
+- YOUR SHIP in the station menu shows your standing with the five factions.
+- Pirates keep their distance from both stations. Arm and fly out to meet them.
+- The rules are in `scripts/law.gd`; `tools/bubble/run.gd` balances them.
+
 Green circle: where the ship is really going. Amber arrow: your course.
 
 ## Super cruise
