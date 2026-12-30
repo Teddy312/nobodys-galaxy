@@ -14,6 +14,15 @@ const APPROACHING := 3.0e6   ## closer than this, positions are measured from a 
 const DRIFT := 10000.0          ## further than this from the measuring point, measure anew
 const NOWHERE := Vector3(0, 2.0e8, 0)  ## where a station is in a system that has none
 const PORTS := ["kestrel", "picket"]
+const J2000 := 946728000.0      ## the calendar's zero, noon on 1 January 2000, in Unix seconds
+const G := 6.674e-11
+const SUN_PULL := 1.32712e20    ## our own sun's gravity, G times its mass
+const SUN_RADIUS := 6.96e8
+## Kilograms to the cubic metre, to weigh a world by its size.
+const DENSITY := {"planet": 5500.0, "giant": 1330.0, "moon": 3000.0}
+## How oval an orbit is when nobody has said: least and most.
+const OVAL := {"planet": [0.01, 0.09], "giant": [0.01, 0.06], "moon": [0.003, 0.03],
+	"station": [0.002, 0.012], "gate": [0.0, 0.0]}
 static var NAMES := {}          ## place -> what it is called here
 
 var time := 0.0:
@@ -24,7 +33,8 @@ var time := 0.0:
 var _known := {}                ## name -> where it is, until the clock moves on
 var anchor := "kestrel"
 var offset := PackedFloat64Array([0.0, 0.0, 0.0])
-var mark := PackedFloat64Array([0.0, 0.0, 0.0])  ## where a cry for help comes from
+var mark := PackedFloat64Array([0.0, 0.0, 0.0])  ## where a cry for help comes from,
+var mark_by := "sun"         ## measured from this world, which it rides along with
 var marked := false             ## someone is there
 var wild := false               ## nobody has settled here: no stations and no gates
 var places := {}                ## name -> what it is and where, round its parent
@@ -35,12 +45,32 @@ func _init() -> void:
 
 
 ## One place: its kind ("star", "planet", "giant", "moon", "station" or "gate"), what it
-## circles, how far out, at what angle and tilt, how big, and seconds for one orbit.
+## circles, how far out, where round it was when the calendar began, how big, and how far
+## its orbit is tipped. The rest of the orbit (how long it takes, how oval it is and which
+## way it leans) is worked out by build(), unless `more` says.
 static func place(name: String, kind: String, parent: String, distance: float, angle: float,
-		radius := 0.0, label := "", tilt := 0.0, period := 0.0) -> Dictionary:
-	return {"name": name, "kind": kind, "parent": parent, "distance": distance, "angle": angle,
-		"tilt": tilt, "radius": radius, "period": period, "label": label}
+		radius := 0.0, label := "", tilt := 0.0, more := {}) -> Dictionary:
+	var out := {"name": name, "kind": kind, "parent": parent, "distance": distance, "angle": angle,
+		"tilt": tilt, "radius": radius, "label": label}
+	out.merge(more, true)
+	return out
 
+
+## The calendar everything turns by: seconds since it began, from the device's clock.
+static func calendar() -> float:
+	return Time.get_unix_time_from_system() - J2000
+
+
+## What a sun or world pulls with: G times its mass, judged from its size.
+static func pull(p: Dictionary) -> float:
+	if p.kind == "star":
+		return SUN_PULL * pow(p.radius / SUN_RADIUS, 1.25)
+	return G * DENSITY[p.kind] * 4.0 / 3.0 * PI * pow(p.radius, 3)
+
+
+## A fraction from 0 to 1 that is always the same for the same place.
+static func _chance(p: Dictionary, what: String) -> float:
+	return (hash("%s %s %d %s" % [p.name, p.label, int(p.distance), what]) % 100000) / 100000.0
 
 ## Kestrel's own system, and what any system is until another is built.
 static func home_layout() -> Array:
@@ -52,8 +82,8 @@ static func home_layout() -> Array:
 		place("moon", "moon", "giant", 9.0e8, 0.7, 1.9e6, "CINDER", 0.08),
 		place("m2", "moon", "giant", 1.6e9, 3.6, 1.1e6, "WICK", -0.05),
 		place("p4", "giant", "sun", 5.4 * AU, 4.9, 2.6e7, "PALLID", -0.04),
-		place("kestrel", "station", "planet", 7.6e6, 4.6, 0.0, "KESTREL", 0.45, 86400.0),
-		place("picket", "station", "moon", 2.2e6, 5.0, 0.0, "PICKET", 0.3, 86400.0),
+		place("kestrel", "station", "planet", 7.6e6, 4.6, 0.0, "KESTREL", 0.45),
+		place("picket", "station", "moon", 2.2e6, 5.0, 0.0, "PICKET", 0.3),
 		place("gate", "gate", "sun", 1.3 * AU, 2.9, 0.0, "GATE", 0.04),
 	]
 
@@ -63,8 +93,11 @@ func build(layout: Array) -> void:
 	_known.clear()
 	NAMES = {"distress": "MAYDAY"}
 	for p: Dictionary in layout:
-		places[p.name] = p
+		places[p.name] = p.duplicate()
 		NAMES[p.name] = p.label
+	for p: Dictionary in places.values():
+		if p.parent != "":
+			_set_orbit(p, places[p.parent])
 	anchor = "kestrel"
 	offset = PackedFloat64Array([0.0, 0.0, 0.0])
 	marked = false
@@ -78,6 +111,52 @@ static func hangar(name: String) -> bool:
 ## A small outpost in a rock, with a deck. Every settled system's first is "picket".
 static func outpost(name: String) -> bool:
 	return name.begins_with("picket")
+
+
+func _set_orbit(p: Dictionary, parent: Dictionary) -> void:
+	if not p.has("period"):
+		p.period = TAU * sqrt(pow(p.distance, 3) / pull(parent))
+	if not p.has("oval"):
+		var span: Array = OVAL[p.kind]
+		p.oval = lerpf(span[0], span[1], _chance(p, "oval"))
+	# Which way it leans: where it crosses the flat, and where it comes closest in.
+	if not p.has("node"):
+		p.node = _chance(p, "node") * TAU
+	if not p.has("near"):
+		p.near = _chance(p, "near") * TAU
+	p.start = p.angle - p.node - p.near
+
+
+## Where a place is from the middle of what it circles: an oval, tipped its own way.
+func _round_parent(p: Dictionary) -> PackedFloat64Array:
+	var e: float = p.oval
+	var mean := fposmod(p.start + fmod(time / p.period, 1.0) * TAU, TAU)
+	var swung := mean
+	for i in 5:
+		swung -= (swung - e * sin(swung) - mean) / (1.0 - e * cos(swung))
+	var a: float = p.distance
+	var x := a * (cos(swung) - e)
+	var y := a * sqrt(1.0 - e * e) * sin(swung)
+	var u := x * cos(p.near) - y * sin(p.near)
+	var v := x * sin(p.near) + y * cos(p.near)
+	return PackedFloat64Array([u * cos(p.node) - v * cos(p.tilt) * sin(p.node), v * sin(p.tilt),
+		u * sin(p.node) + v * cos(p.tilt) * cos(p.node)])
+
+
+## Which way a world is turned just now. Moons keep one face to what they circle.
+func turn(name: String) -> Basis:
+	if not places.has(name):
+		return Basis.IDENTITY
+	var p: Dictionary = places[name]
+	if p.kind == "moon":
+		var face := offset_between(p.parent, name).normalized()
+		var up := Vector3(sin(p.node) * sin(p.tilt), cos(p.tilt), -cos(p.node) * sin(p.tilt))
+		var side := face.cross(up).normalized()
+		return Basis(face, side.cross(face), side)
+	var day: float = p.get("day", lerpf(9.0, 40.0, _chance(p, "day")) * 3600.0)
+	var lean: float = p.get("lean", _chance(p, "lean") * 0.5)
+	var axis := Basis(Vector3.RIGHT.rotated(Vector3.UP, _chance(p, "axis") * TAU), lean)
+	return axis * Basis(Vector3.UP, fmod(time / day, 1.0) * TAU)
 
 
 func is_station(name: String) -> bool:
@@ -120,7 +199,8 @@ func scoop_range() -> float:
 ## Where something is from the middle of the sun, in full precision.
 func absolute(name: String) -> PackedFloat64Array:
 	if name == "distress":
-		return mark
+		var base := absolute(mark_by)
+		return PackedFloat64Array([base[0] + mark[0], base[1] + mark[1], base[2] + mark[2]])
 	var seen: Variant = _known.get(name)
 	if seen != null:
 		return seen
@@ -130,13 +210,9 @@ func absolute(name: String) -> PackedFloat64Array:
 	if p.parent == "":
 		return PackedFloat64Array([0.0, 0.0, 0.0])
 	var out := absolute(p.parent).duplicate()
-	var angle: float = p.angle
-	if p.period > 0.0:
-		angle += fmod(time / p.period, 1.0) * TAU
-	var d: float = p.distance
-	out[0] += d * cos(p.tilt) * cos(angle)
-	out[1] += d * sin(p.tilt)
-	out[2] += d * cos(p.tilt) * sin(angle)
+	var round := _round_parent(p)
+	for i in 3:
+		out[i] += round[i]
 	_known[name] = out
 	return out
 
@@ -172,29 +248,51 @@ func _measure(to: String, extra: PackedFloat64Array) -> Vector3:
 	return shift
 
 
-## Keeps the measurements close to the ship.
-func keep(at: Vector3) -> Vector3:
+## Keeps the measurements close to the ship. Everything is on the move, so what they are
+## taken from is what the ship goes along with: the station, world or sun it is by.
+## `heading` is what the drive is making for.
+func keep(at: Vector3, heading := "") -> Vector3:
 	# At a station or a cry for help, it is the thing that holds still; coming up on one
 	# it is what positions are measured from, or it would slide out of your sights.
 	var want := anchor
 	var closest := APPROACHING
+	var called := INF
 	for name: String in calls() + (["distress"] if marked else []):
 		var d := at.distance_to(local(name))
 		if d < NEAR:
 			return reframe(name) if name != anchor or offset != PackedFloat64Array([0.0, 0.0, 0.0]) else Vector3.ZERO
+		called = minf(called, d)
 		if d < closest:
 			closest = d
 			want = name
-	if closest == APPROACHING:
-		for body: String in bodies():
-			if at.distance_to(local(body)) < radius(body) * 1.5:
-				want = body
+	# A world wins when you are nearer its ground than any of those, and near enough
+	# for its size.
+	var ground := called
+	for body: String in bodies():
+		var height := at.distance_to(local(body)) - radius(body)
+		if height < ground and height < radius(body) + APPROACHING:
+			ground = height
+			want = body
+	# What you are making for, once near enough that its own motion matters.
+	if called > NEAR * 10.0 and (places.has(heading) or heading == "distress" and marked):
+		if at.distance_to(local(heading)) < maxf(radius(heading) * 6.0, APPROACHING):
+			want = heading
 	if want == anchor and at.length() <= DRIFT:
 		return Vector3.ZERO
 	var old := absolute(anchor)
 	var new := absolute(want)
 	return _measure(want, PackedFloat64Array([old[0] + offset[0] + at.x - new[0],
 		old[1] + offset[1] + at.y - new[1], old[2] + offset[2] + at.z - new[2]]))
+
+
+## Puts the cry for help part of the way from one station to another.
+func set_mark(from: String, to: String, part: float) -> void:
+	var at := between(from, to, part)
+	var near := from if part < 0.5 else to
+	mark_by = places[near].parent if places.has(near) else "sun"
+	var base := absolute(mark_by)
+	mark = PackedFloat64Array([at[0] - base[0], at[1] - base[1], at[2] - base[2]])
+	marked = true
 
 
 ## A point part of the way from one place to another, clear of every body.

@@ -28,7 +28,7 @@ func _initialize() -> void:
 		var cruise := Cruise.new()
 		var sys := cruise.system
 		sys.build(atlas.layout(id))
-		sys.time = rng.randf_range(0.0, 100000.0)
+		sys.time = rng.randf_range(7.0e8, 1.0e9)
 		var from: String = leg[0]
 		var to: String = leg[1]
 		sys.reframe(from)
@@ -51,7 +51,7 @@ func _initialize() -> void:
 			t += DT
 			sys.time += DT
 			if cruise.cruising():
-				f.position += sys.keep(f.position)
+				f.position += sys.keep(f.position, to)
 			else:
 				f.step(DT)
 			var result := cruise.step(DT, f)

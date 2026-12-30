@@ -1,6 +1,8 @@
 ## Run with: godot --headless --path . -s tests/test.gd
 extends SceneTree
 
+const DAY := 8.52e8  ## a fixed date for the sky, late in 2026
+
 var _failed := 0
 
 
@@ -64,6 +66,7 @@ func _run_all() -> void:
 	var main: Node = load("res://main.tscn").instantiate()
 	main.save_path = "user://test_save.cfg"
 	DirAccess.remove_absolute(main.save_path)
+	main.today = func() -> float: return DAY
 	root.add_child(main)
 	await process_frame
 	await process_frame
@@ -597,6 +600,7 @@ func _test_loop(main: Node, c: Controls) -> void:
 	main.flight.position += Vector3(0, 0, 3000)
 	main._physics_process(1.0 / 60.0)
 	check(not main.combat.fighting() and main.combat.countdown < 0.0, "you can outrun them")
+	main.docking.system.reframe("picket")  # exact numbers need measuring from close by
 	main.flight.position = main.docking.picket() + Vector3(0, 30, 250)
 	main.flight.velocity = Vector3.ZERO
 	c.press(5, c.to_canvas(Cockpit.DOCK_HIT.get_center()))
@@ -661,7 +665,8 @@ func _free_at(main: Node, at: Vector3, facing: Vector3) -> void:
 ## Measures from Kestrel again, with the clock back at the start.
 func _home(main: Node) -> void:
 	main.economy.clock = 0.0
-	main.docking.system.time = 0.0
+	main.sky_time = DAY
+	main.docking.system.time = DAY
 	main.docking.system.reframe("kestrel")
 	main.docking.host = "kestrel"
 	main.docking.rock = "picket"
@@ -670,13 +675,13 @@ func _home(main: Node) -> void:
 func _test_orbits() -> void:
 	var sys := StarSystem.new()
 	var au := StarSystem.AU
-	check(absf(sys.offset_between("planet", "sun").length() - 0.92 * au) < 1.0e6, "Tallow is as far from its sun as a real world")
+	check(absf(sys.offset_between("planet", "sun").length() - 0.92 * au) < 0.1 * au, "Tallow is as far from its sun as a real world")
 	check(sys.radius("sun") > 3.0e8 and sys.radius("planet") > 3.0e6 and sys.radius("moon") > 5.0e5, "suns, planets and moons are full size")
 	var apart := sys.offset_between("picket", "kestrel").length()
 	check(apart > 0.5 * au, "the stations are %d light seconds apart" % roundi(apart / StarSystem.LS))
 	var kestrel := sys.offset_between("kestrel", "planet")
 	sys.time = 300.0
-	check(absf(sys.offset_between("kestrel", "planet").length() - kestrel.length()) < 10.0
+	check(absf(sys.offset_between("kestrel", "planet").length() - kestrel.length()) < kestrel.length() * 0.03
 		and sys.offset_between("kestrel", "planet").distance_to(kestrel) > 50000.0, "Kestrel circles the planet")
 	# Measuring from somewhere else does not move anything, however far it is.
 	sys.reframe("kestrel")
@@ -685,7 +690,7 @@ func _test_orbits() -> void:
 	check(sys.local("picket").distance_to(before + shift) < before.length() * 1.0e-6 and sys.local("moon") == Vector3.ZERO,
 		"changing the measuring point moves nothing")
 	sys.reframe("picket")
-	check(sys.local("picket") == Vector3.ZERO and absf(sys.local("moon").length() - 2.2e6) < 1.0, "and close by, it is exact")
+	check(sys.local("picket") == Vector3.ZERO and absf(sys.local("moon").length() - 2.2e6) < 2.2e6 * 0.013, "and close by, it is exact")
 
 
 func _test_cruise(main: Node, c: Controls) -> void:
@@ -810,6 +815,11 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	# Pirates on the way pull the ship out.
 	_home(main)
 	main.economy.port = "kestrel"
+	# No cry for help on the way, or the drive would go to that instead.
+	main.economy.trade.raid_in = 10000.0
+	for hauler in main.economy.trade.haulers:
+		hauler.state = Trade.State.ROUTE
+	main._unmark()
 	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
 	main.cruise.engage(main.flight, "picket")
 	main.cruise.autopilot = true
@@ -1171,6 +1181,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	var ring := "gate:%d" % next
 	check(main.docking.system.gates().size() == atlas.gates(home).size(), "one gate for each system linked to")
 	main.set_course(-1)
+	main._shift(main.docking.system.reframe(ring))  # exact numbers need measuring from close by
 	_free_at(main, main.docking.system.local(ring) + Vector3(0, 0, 300), main.docking.system.local(ring))
 	main.flight.throttle = 0.5
 	for i in 1200:

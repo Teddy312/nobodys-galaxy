@@ -101,13 +101,13 @@ func _more_stations(out: Array, id: int) -> void:
 			spots = out.filter(func(p: Dictionary) -> bool: return p.kind == "planet" or p.kind == "giant" or p.kind == "moon")
 		var host: Dictionary = spots[rng.randi() % spots.size()]
 		used[host.name] = true
-		# Round on the day side, wherever its world is on its way round the sun.
+		# Starting on the day side, wherever its world is on its way round the sun.
 		var top := host
 		while top.parent != "sun":
 			top = by[top.parent]
 		var height: float = host.radius + maxf(3.0e5 if small else 1.5e6, host.radius * (0.2 if small else 0.3))
 		var made := StarSystem.place(port.id, "station", host.name, height, top.angle + PI + rng.randf_range(-0.7, 0.7),
-			0.0, port.name, 0.3 if small else 0.45, 86400.0)
+			0.0, port.name, 0.3 if small else 0.45)
 		if port.den:
 			made.hidden = true
 		out.append(made)
@@ -321,9 +321,9 @@ func layout(id: int) -> Array:
 		for p: Dictionary in out:
 			day[p.name] = p.angle
 		out.append(StarSystem.place("kestrel", "station", "planet", world + 1.5e6, day["planet"] + PI + rng.randf_range(-0.7, 0.7), 0.0,
-			look.station, 0.45, 86400.0))
+			look.station, 0.45))
 		out.append(StarSystem.place("picket", "station", "moon", rock + 3.0e5, day["giant"] + PI + rng.randf_range(-0.7, 0.7), 0.0,
-			(look.outpost as String).trim_suffix(" ROCK"), 0.3, 86400.0))
+			(look.outpost as String).trim_suffix(" ROCK"), 0.3))
 	if settled(id):
 		_more_stations(out, id)
 	# One gate for each system this one is linked to, out on the side it lies.
@@ -334,15 +334,27 @@ func layout(id: int) -> Array:
 	return out
 
 
+## Our own system, with the planets where they are on the calendar's day: NASA's figures
+## for each orbit at the start of 2000 (angles in degrees), and how long a day lasts.
 func _sol() -> Array:
 	var au := StarSystem.AU
-	var out: Array = [StarSystem.place("sun", "star", "", 0.0, 0.0, 6.96e8, "SOL")]
-	for w: Array in [["p1", "planet", 0.387, 2.44e6, 1.1, "MERCURY"], ["p2", "planet", 0.723, 6.05e6, 4.0, "VENUS"],
-			["planet", "planet", 1.0, 6.37e6, 0.6, "EARTH"], ["p4", "planet", 1.52, 3.39e6, 2.5, "MARS"],
-			["giant", "giant", 5.2, 6.99e7, 1.9, "JUPITER"], ["p6", "giant", 9.58, 5.82e7, 3.7, "SATURN"],
-			["p7", "giant", 19.2, 2.54e7, 5.2, "URANUS"], ["p8", "giant", 30.0, 2.46e7, 0.2, "NEPTUNE"]]:
-		out.append(StarSystem.place(w[0], w[1], "sun", w[2] * au, w[4], w[3], w[5]))
-	out.append(StarSystem.place("m0", "moon", "planet", 3.844e8, 2.0, 1.737e6, "LUNA", 0.09))
+	var out: Array = [StarSystem.place("sun", "star", "", 0.0, 0.0, StarSystem.SUN_RADIUS, "SOL")]
+	# name, kind, label, radius, AU, oval, tilt, longitude, closest at, crosses at, day in hours, lean
+	for w: Array in [
+			["p1", "planet", "MERCURY", 2.44e6, 0.3871, 0.2056, 7.0, 252.25, 77.46, 48.33, 1407.6, 0.0],
+			["p2", "planet", "VENUS", 6.05e6, 0.7233, 0.0068, 3.39, 181.98, 131.6, 76.68, -5832.5, 3.1],
+			["planet", "planet", "EARTH", 6.37e6, 1.0, 0.0167, 0.0, 100.46, 102.94, 0.0, 23.93, 23.4],
+			["p4", "planet", "MARS", 3.39e6, 1.5237, 0.0934, 1.85, 355.45, 336.06, 49.56, 24.62, 25.2],
+			["giant", "giant", "JUPITER", 6.99e7, 5.2029, 0.0484, 1.3, 34.4, 14.73, 100.47, 9.93, 3.1],
+			["p6", "giant", "SATURN", 5.82e7, 9.5367, 0.0539, 2.49, 49.95, 92.6, 113.66, 10.66, 26.7],
+			["p7", "giant", "URANUS", 2.54e7, 19.189, 0.0473, 0.77, 313.24, 170.95, 74.02, -17.24, 82.2],
+			["p8", "giant", "NEPTUNE", 2.46e7, 30.07, 0.0086, 1.77, 304.88, 44.96, 131.78, 16.11, 28.3]]:
+		out.append(StarSystem.place(w[0], w[1], "sun", w[4] * au, deg_to_rad(w[7]), w[3], w[2], deg_to_rad(w[6]),
+			{"oval": w[5], "node": deg_to_rad(w[9]), "near": deg_to_rad(w[8] - w[9]),
+			"day": w[10] * 3600.0, "lean": deg_to_rad(w[11])}))
+	# The Moon is named for its month: its size alone would get it a few hours wrong.
+	out.append(StarSystem.place("m0", "moon", "planet", 3.844e8, deg_to_rad(218.32), 1.737e6, "LUNA", 0.09,
+		{"period": 27.321661 * 86400.0, "oval": 0.0549}))
 	out.append(StarSystem.place("moon", "moon", "giant", 1.07e9, 0.8, 2.63e6, "GANYMEDE", 0.01))
 	out.append(StarSystem.place("m2", "moon", "giant", 1.88e9, 3.9, 2.41e6, "CALLISTO", -0.01))
 	for m: Array in [["p4", 9.38e6, 1.1e4, "PHOBOS"], ["p4", 2.35e7, 6.2e3, "DEIMOS"], ["giant", 4.22e8, 1.82e6, "IO"],
@@ -350,8 +362,8 @@ func _sol() -> Array:
 			["p6", 5.27e8, 7.64e5, "RHEA"], ["p7", 4.36e8, 7.88e5, "TITANIA"], ["p7", 5.83e8, 7.61e5, "OBERON"],
 			["p8", 3.55e8, 1.35e6, "TRITON"]]:
 		out.append(StarSystem.place("s_%s" % (m[3] as String).to_lower(), "moon", m[0], m[1], fmod(m[1] * 1.0e-7, TAU), m[2], m[3]))
-	out.append(StarSystem.place("kestrel", "station", "planet", 7.9e6, 4.3, 0.0, "GALILEO", 0.45, 86400.0))
-	out.append(StarSystem.place("picket", "station", "moon", 2.95e6, 5.0, 0.0, "CASSINI", 0.3, 86400.0))
+	out.append(StarSystem.place("kestrel", "station", "planet", 7.9e6, 4.3, 0.0, "GALILEO", 0.45))
+	out.append(StarSystem.place("picket", "station", "moon", 2.95e6, 5.0, 0.0, "CASSINI", 0.3))
 	return out
 
 
