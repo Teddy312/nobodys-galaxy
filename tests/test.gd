@@ -1757,7 +1757,7 @@ func _test_history(main: Node, c: Controls) -> void:
 			far = id
 	var was: int = h.known[far]
 	var now := (was + 1) % 5
-	h.pending.clear()
+	h.pending = h.pending.filter(func(p: Dictionary) -> bool: return not p.has("text"))
 	h.pending.append({"t": e.clock, "at": far, "date": h.now(e.clock), "star": far, "owner": now, "done": true})
 	h.pending.append({"t": e.clock, "at": far, "date": h.now(e.clock), "text": "A TEST OF THE NEWS.", "weight": 2, "done": true})
 	var wait := h.hops(home, far) * History.HOP
@@ -1775,7 +1775,7 @@ func _test_history(main: Node, c: Controls) -> void:
 
 	# The month's news does not all come at once: it happens as the hours go by.
 	var start := h.next - h.turn_length()
-	h.pending.clear()
+	h.pending = h.pending.filter(func(p: Dictionary) -> bool: return not p.has("text"))
 	h.news.clear()
 	h.next_small = start - 6.0 * 3600.0
 	for i in 6 * 20:
