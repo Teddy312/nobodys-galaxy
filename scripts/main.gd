@@ -42,6 +42,7 @@ var meeting: Trade.Hauler        ## the hauler the player has come to
 var atlas: Atlas
 var star_map := StarMap.new()
 var place_list := PlaceList.new()
+var system_map := SystemMap.new()
 var jumping := 0.0               ## seconds left in the gate tunnel
 var jump_to := -1
 var _by_gate := true             ## how the jump under way is made
@@ -107,6 +108,14 @@ func _ready() -> void:
 		hangar.map_open = false)
 	controls.open_map = func() -> void: star_map.open(economy.system, economy.course)
 	layer.add_child(star_map)
+	system_map.top_row = controls.top_row
+	system_map.system = docking.system
+	system_map.flight = flight
+	system_map.cruise = cruise
+	system_map.chosen.connect(set_gps)
+	system_map.closed_all.connect(star_map.close)
+	star_map.system_asked.connect(system_map.open)
+	layer.add_child(system_map)
 	place_list.system = docking.system
 	place_list.flight = flight
 	place_list.top_row = controls.top_row
@@ -151,6 +160,8 @@ func _begin(fresh: Economy) -> void:
 	_name_places(economy.system)
 	_dress_system()
 	star_map.atlas = atlas
+	system_map.atlas = atlas
+	system_map.economy = economy
 	_show_course()
 	docking.system.time = economy.clock
 	controls.economy = economy
@@ -172,6 +183,7 @@ func restart() -> void:
 	var fresh := Economy.new()
 	fresh.galaxy_seed = galaxy
 	star_map.close()
+	system_map.close()
 	place_list.close()
 	_begin(fresh)
 	combat.wave = 0
@@ -181,10 +193,35 @@ func restart() -> void:
 ## A place chosen from the list: the drive and the autopilot make for it.
 func pick_place(place: String) -> void:
 	economy.picked = place
+	economy.goal_system = economy.system
+	economy.goal_place = place
 	if cruise.active():
 		cruise.target = place
 	combat.say("COURSE: %s" % StarSystem.NAMES[place])
 	sound.play("target")
+	save()
+
+
+## A place tapped on a system map. Here it is where the nose goes; in another system
+## the course is set for it, and the GPS finds the place on arrival.
+func set_gps(system: int, place: String) -> void:
+	if system == economy.system:
+		pick_place(place)
+		return
+	if atlas.plot(economy.system, system).is_empty():
+		combat.say("OUT OF REACH")
+		sound.play("deny")
+		return
+	set_course(system)
+	economy.goal_system = system
+	economy.goal_place = place
+	sound.play("target")
+	save()
+
+
+func _forget_goal() -> void:
+	economy.goal_system = -1
+	economy.goal_place = ""
 
 
 ## The names and owners of the system, before anything is written with them.
@@ -206,7 +243,10 @@ func _dress_system() -> void:
 	economy.scoopable = atlas.scoopable(economy.system)
 	docking.system.build(atlas.layout(economy.system))
 	docking.system.wild = wild
-	economy.picked = ""
+	var goal := economy.goal_place
+	var there: bool = economy.goal_system == economy.system and docking.system.places.has(goal) \
+		and not (wild and docking.system.is_station(goal))
+	economy.picked = goal if there else ""
 	docking.traffic.belong(owner, economy.system)
 	combat.forget()
 	space.dress(look, (Faction.NAMES[owner] as String).to_upper())
@@ -214,9 +254,16 @@ func _dress_system() -> void:
 
 ## Sets where the gates are to take you; -1 for nowhere.
 func set_course(to: int) -> void:
+	# A new course takes over from a place picked earlier.
+	if economy.goal_system != to and (to >= 0 or economy.goal_system != economy.system):
+		_forget_goal()
+	if to >= 0:
+		economy.picked = ""
 	economy.course = to
 	star_map.course = to
 	_show_course()
+	if to >= 0 and cruise.active() and cruise.target != "distress":
+		cruise.target = economy.usual_course()
 	if to >= 0:
 		combat.say("COURSE SET. FIND THE GATE")
 	save()
@@ -280,6 +327,8 @@ func _come_out() -> void:
 	if atlas.settled(jump_to):
 		economy.last_settled = jump_to
 	_name_places(jump_to)
+	if economy.goal_system == from:
+		_forget_goal()
 	economy.travel(jump_to, atlas.natural(jump_to))
 	economy.port = "kestrel"
 	if economy.course == economy.system:
@@ -469,6 +518,7 @@ func _layout() -> void:
 	controls.size = size
 	hangar.size = size
 	star_map.size = size
+	system_map.size = size
 	place_list.size = size
 	var view := controls.view_rect()
 	_screen.position = view.position
@@ -519,8 +569,7 @@ func _physics_process(delta: float) -> void:
 		controls.damage.shake(3.0)
 		Input.vibrate_handheld(80)
 	elif drive == "arrived":
-		if cruise.target == economy.picked:
-			economy.picked = ""
+		_reached(cruise.target)
 		_dropped("ARRIVING AT %s" % StarSystem.NAMES[cruise.target])
 	elif not cruise.cruising():
 		flight.step(delta)
@@ -601,6 +650,15 @@ func _shift(by: Vector3) -> void:
 	space.shift(by)
 	for child in combat_view.get_children():
 		(child as Node3D).position += by
+
+
+## The GPS has done its job once you get to the place picked.
+func _reached(place: String) -> void:
+	if place != economy.picked:
+		return
+	economy.picked = ""
+	if economy.goal_system == economy.system:
+		_forget_goal()
 
 
 ## Out of cruise and back to ordinary flying.
@@ -846,6 +904,7 @@ func _station_step(delta: float) -> void:
 		"docked":
 			sound.play("dock")
 			Input.vibrate_handheld(150)
+			_reached(docking.port)
 			_parked(economy.arrive(docking.port))
 		"released":
 			sound.play("cleared")

@@ -92,6 +92,8 @@ var scoopable := false           ## this sun gives fuel
 var by_gate := false             ## the course goes on through a gate here
 var next_gate := ""              ## which one
 var picked := ""                 ## a place in this system chosen from the list
+var goal_system := -1            ## the system of the place last chosen for the GPS
+var goal_place := ""             ## and the place
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
 var trade: Trade
@@ -511,6 +513,8 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "seed", galaxy_seed)
 	cfg.set_value("galaxy", "system", system)
 	cfg.set_value("galaxy", "course", course)
+	cfg.set_value("galaxy", "goal_system", goal_system)
+	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "elsewhere", elsewhere)
 	cfg.set_value("galaxy", "natural", natural)
 	trade.save_to(cfg)
@@ -539,6 +543,8 @@ func load_save(path := SAVE_PATH) -> bool:
 	galaxy_seed = cfg.get_value("galaxy", "seed", galaxy_seed)
 	system = cfg.get_value("galaxy", "system", system)
 	course = cfg.get_value("galaxy", "course", -1)
+	goal_system = cfg.get_value("galaxy", "goal_system", -1)
+	goal_place = cfg.get_value("galaxy", "goal_place", "")
 	elsewhere = cfg.get_value("galaxy", "elsewhere", {})
 	natural = cfg.get_value("galaxy", "natural", natural)
 	trade.load_from(cfg)
