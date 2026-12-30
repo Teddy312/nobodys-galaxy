@@ -48,9 +48,11 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 	for rock in space.rocks:
 		if rock.visible and rock.position.distance_to(flight.position) < RADAR_RANGE:
 			blips.append([rock.position, Color(0.6, 0.6, 0.62), 2.0])
-	blips.append([space.beacon.global_position, Holo.CYAN, 4.0])
+	for ship in space.docking.traffic.ships:
+		var at := space.docking.mouth() + ship.position
+		if ship.state != Traffic.State.AWAY and at.distance_to(flight.position) < RADAR_RANGE:
+			blips.append([at, Holo.CYAN, 3.0])
 	blips.append([space.docking.mouth(), Holo.LIGHT, 6.0])
-	blips.append([space.rings[space.next_ring].global_position, Holo.ORANGE, 4.0])
 	blips.append([space.docking.picket(), Color("#ffb340"), 6.0])
 	for p in combat.pirates:
 		blips.append([p.position, Holo.RED, 5.0 if p == combat.target else 3.0])
@@ -209,12 +211,9 @@ static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space) -> v
 		var home := space.docking.system.local("kestrel")
 		var p := area.get_center() + (Vector2(world.x - home.x, world.z - home.z) - (low + high) / 2.0) * scale
 		return p.clamp(area.position + Vector2(2, 2), area.end - Vector2(2, 2)).round()
-	for i in space.rings.size():
-		var color := Holo.ORANGE if i == space.next_ring else Holo.DIM
-		on.draw_rect(Rect2(place.call(space.rings[i].global_position) - Vector2(2, 2), Vector2(4, 4)), color)
-	var beacon: Vector2 = place.call(space.beacon.global_position)
-	on.draw_rect(Rect2(beacon - Vector2(5, 1), Vector2(10, 2)), Holo.CYAN)
-	on.draw_rect(Rect2(beacon - Vector2(1, 4), Vector2(2, 8)), Holo.CYAN)
+	for ship in space.docking.traffic.ships:
+		if ship.state != Traffic.State.AWAY and ship.position.z < 0.0:
+			on.draw_rect(Rect2(place.call(space.docking.mouth() + ship.position) - Vector2(1, 1), Vector2(2, 2)), Holo.CYAN)
 	var port: Vector2 = place.call(space.docking.mouth())
 	on.draw_arc(port, 6, 0, TAU, 12, Holo.LIGHT, 1)
 	on.draw_rect(Rect2(port - Vector2(2, 2), Vector2(4, 4)), Holo.LIGHT)

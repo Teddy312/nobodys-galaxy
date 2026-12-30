@@ -160,7 +160,7 @@ func _station_takes_over() -> void:
 
 func _look(delta: float) -> void:
 	space.station.update(delta)
-	space.advance(flight, flight.position, delta)
+	space.advance(flight, delta)
 	controls.queue_redraw()
 
 
@@ -195,7 +195,6 @@ func _physics_process(delta: float) -> void:
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = (0.7 + 0.15 * controls.power[2]) * Economy.ENGINE_POWER[economy.levels["ENGINE"]]
 	_shift(docking.system.keep(flight.position, cruise.target if cruise.cruising() else ""))
-	var before := flight.position
 	var drive := ""
 	if not controls.tuning_open or not cruise.cruising():
 		drive = cruise.step(delta, flight)
@@ -236,8 +235,7 @@ func _physics_process(delta: float) -> void:
 					combat.say("TOO FAST TO DOCK")
 			controls.flash = maxf(controls.flash, 0.6)
 	space.station.update(delta)
-	var ring := space.next_ring
-	if space.advance(flight, before, delta):
+	if space.advance(flight, delta):
 		if controls.flash <= 0.0:
 			Input.vibrate_handheld(60)
 			sound.play("bump")
@@ -259,8 +257,6 @@ func _physics_process(delta: float) -> void:
 		_trouble()
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())
-	if space.next_ring != ring:
-		sound.play("ring")
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
 	var pace := minf(cruise.speed / 6000.0, 1.0) + 0.6 if cruise.cruising() else flight.velocity.length() / flight.top_speed
 	sound.engine(not controls.tuning_open, pace, flight.throttle, flight.drifting)

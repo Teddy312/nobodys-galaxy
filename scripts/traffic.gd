@@ -10,6 +10,11 @@ const RADIUS := [7.0, 7.0, 13.0, 16.0]
 const SHIPS := 22
 const CRUISE := 34.0                          ## speed out in the open
 const HOVER := 12.0                           ## speed when lifting and settling
+const RUN := 200.0                            ## speed well clear of the station
+const CLEAR := 650.0                          ## this far out from the entrance is well clear
+## How far out ships light their drives when leaving, and drop out when arriving.
+const JUMP_NEAR := 2200.0
+const JUMP_FAR := 3200.0
 
 
 class Ship:
@@ -37,7 +42,7 @@ func _init(seed := 11) -> void:
 		ships.append(ship)
 		if i % 4 == 3:
 			ship.state = State.AWAY
-			ship.wait = _rng.randf_range(0.0, 12.0)
+			ship.wait = _rng.randf_range(0.0, 8.0)
 		else:
 			_settle(ship, _free_pad())
 			ship.wait = _rng.randf_range(1.0, 45.0)
@@ -140,13 +145,18 @@ func _settle(ship: Ship, pad: int) -> void:
 	ship.basis = Basis(Vector3.UP, 0.0 if ship.pad % 4 < 2 else PI) * Basis(Vector3.UP, -PI / 2.0)
 
 
+## A spot far out in front where a drive catches or lets go; side is -1 or 1.
+func _jump_point(side: float) -> Vector3:
+	return Vector3(side * _rng.randf_range(300.0, 1600.0), _rng.randf_range(-400.0, 900.0), -_rng.randf_range(JUMP_NEAR, JUMP_FAR))
+
+
 ## Outgoing ships use one side of the entrance and incoming ones the other, above the middle.
 func _depart(ship: Ship) -> void:
 	var up := Vector3(ship.position.x, _rng.randf_range(-22.0, 6.0), ship.position.z)
 	var side := -32.0
 	ship.path = PackedVector3Array([ship.position, up,
 		Vector3(side, 11, Docking.TUNNEL + 50), Vector3(side, 11, -30),
-		Vector3(_rng.randf_range(-500, -150), _rng.randf_range(-80, 200), -700)])
+		Vector3(_rng.randf_range(-500, -150), _rng.randf_range(-80, 200), -700), _jump_point(-1.0)])
 	ship.leg = 1
 	ship.state = State.LEAVING
 
@@ -160,12 +170,15 @@ func _arrive(ship: Ship) -> void:
 	ship.pad = pad
 	var rest := _rest(pad, ship.kind)
 	var side := 32.0
-	ship.position = Vector3(_rng.randf_range(150, 500), _rng.randf_range(-80, 200), -700)
-	ship.path = PackedVector3Array([ship.position, Vector3(side, 11, -30), Vector3(side, 11, Docking.TUNNEL + 50),
+	ship.position = _jump_point(1.0)
+	var approach := Vector3(_rng.randf_range(150, 500), _rng.randf_range(-80, 200), -700)
+	ship.path = PackedVector3Array([ship.position, approach, Vector3(side, 11, -30), Vector3(side, 11, Docking.TUNNEL + 50),
 		Vector3(rest.x, _rng.randf_range(-22.0, 6.0), rest.z), rest])
 	ship.leg = 1
 	ship.state = State.ARRIVING
 	ship.basis = Basis.looking_at((ship.path[1] - ship.position).normalized())
+	# Out of cruise, still carrying speed.
+	ship.speed = RUN
 
 
 func _move(ship: Ship, delta: float) -> void:
@@ -174,9 +187,13 @@ func _move(ship: Ship, delta: float) -> void:
 	# Straight up and down is done gently.
 	var gentle := Vector2(off.x, off.z).length() < 1.0
 	var wanted := HOVER if gentle else CRUISE
-	if ship.path[ship.leg].z < -400.0 or ship.position.z < -400.0:
+	var brake := 30.0
+	if target.z < -400.0 or ship.position.z < -400.0:
 		wanted = CRUISE * 3.0
-	ship.speed = move_toward(ship.speed, wanted, delta * 30.0)
+	if ship.position.z < -CLEAR:
+		wanted = RUN
+		brake = 80.0
+	ship.speed = move_toward(ship.speed, wanted, delta * brake)
 	var step := ship.speed * delta
 	if off.length() > 0.5:
 		var flat := Vector3(off.x, off.y * 0.3, off.z)
@@ -201,4 +218,4 @@ func _move(ship: Ship, delta: float) -> void:
 		ship.basis = basis
 	else:
 		ship.state = State.AWAY
-		ship.wait = _rng.randf_range(3.0, 16.0)
+		ship.wait = _rng.randf_range(1.0, 8.0)

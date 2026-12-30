@@ -664,7 +664,7 @@ func _draw_window_marks() -> void:
 		else:
 			_pointer(ahead, Color(Holo.GREEN, 0.7))
 	# Cleared to dock, the arrow leads to the front of the entrance, then into it.
-	# Leaving, it leads back out. The ring course steps aside for both, and for a fight.
+	# Leaving, it leads back out. The course to the other place steps aside for both, and for a fight.
 	var off := flight.position - docking.mouth()
 	if cruise.cruising():
 		_draw_streaks(c)

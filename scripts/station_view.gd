@@ -1,12 +1,12 @@
 ## Kestrel Station as you see it: an enormous hull around a lit hangar, with ships,
-## trucks, people and far off traffic. Far away things are painted or are plain lights.
+## trucks and people. Every ship that flies is one of Traffic's, solid where you see it.
 class_name StationView
 extends Node3D
 
 const SHIP_SCALE := 1.7
 const PEOPLE := 320
 const TRUCKS := 24
-const FAR_LIGHTS := 220
+const JUMP_FLASH := 0.6    ## seconds of light when a ship's drive takes it away or brings it
 
 var field := MeshInstance3D.new()      ## the glow across the entrance
 var guides := Node3D.new()             ## frames to fly through on the way in
@@ -17,10 +17,11 @@ var _docking: Docking
 var _rng := RandomNumberGenerator.new()
 var _people := MultiMesh.new()
 var _trucks := MultiMesh.new()
-var _lights := MultiMesh.new()
 var _walkers: Array = []
 var _drivers: Array = []
-var _streams: Array = []
+var _engines: Array[Node3D] = []
+var _states: Array[int] = []
+var _jumps: Array = []           ## [halo, seconds left]
 var _field_mat := StandardMaterial3D.new()
 var _pad_lamps: Node3D
 var _time := 0.0
@@ -530,8 +531,9 @@ func _build_ships() -> void:
 		add_child(node)
 		var engine := Glow.add(node, Color(1.0, 0.7, 0.3, 0.7), 7.0 if ship.kind < 2 else 12.0,
 			Vector3(0, 0, [5.0, 5.0, 11.0, 10.5][ship.kind]))
-		engine.name = "Engine"
+		_engines.append(engine)
 		ship_nodes.append(node)
+		_states.append(ship.state)
 	# Two giants berthed high against the far wall.
 	for x in [-90.0, 90.0]:
 		var giant := MeshInstance3D.new()
@@ -580,24 +582,6 @@ func _build_life() -> void:
 		var x: float = [-91.0, -30.0, 30.0, 91.0][i % 4]
 		_drivers.append([x + _rng.randf_range(-1.5, 1.5), _rng.randf() * 1000.0, _rng.randf_range(7, 15) * (1.0 if i % 2 else -1.0)])
 		_trucks.set_instance_color(i, Color("#e8b040") if i % 3 else Color("#d8dce8"))
-	# Far off traffic is only lights: high in the roof, and streams past the hull.
-	_multi(_lights, Vector3(1.0, 1.0, 3.0), FAR_LIGHTS)
-	for i in FAR_LIGHTS:
-		var indoors := i % 4 == 0
-		var from: Vector3
-		var span: float
-		if indoors:
-			from = Vector3(_rng.randf_range(-150, 150), _rng.randf_range(58, 76), Docking.TUNNEL + 10.0)
-			span = Docking.HALL_END - Docking.TUNNEL - 20.0
-		else:
-			var lane := i % 3
-			from = [Vector3(-700, 120, -90), Vector3(600, -420, -160), Vector3(-80, 480, -120)][lane]
-			from += Vector3(_rng.randf_range(-30, 30), _rng.randf_range(-20, 20), _rng.randf_range(-30, 30))
-			span = 1400.0
-		_streams.append([from, span, _rng.randf() * span, _rng.randf_range(14, 45), indoors, i % 2 == 0])
-		_lights.set_instance_color(i, Color("#ffd080") if i % 2 == 0 else Color("#8fdcff"))
-
-
 func _painted(words: String, color: Color, scale: float) -> MeshInstance3D:
 	var img := Image.create(int(Pixel.width(words, 1)), 7, false, Image.FORMAT_RGBA8)
 	for i in words.length():
@@ -635,7 +619,25 @@ func update(delta: float) -> void:
 		node.visible = ship.state != Traffic.State.AWAY
 		node.position = ship.position
 		node.basis = ship.basis.scaled_local(Vector3.ONE * SHIP_SCALE)
-		(node.get_node("Engine") as Node3D).visible = ship.state != Traffic.State.PARKED
+		var engine := _engines[i]
+		engine.visible = ship.state != Traffic.State.PARKED
+		# Far off, the burn is what you see of a ship.
+		var far := 0.0
+		if is_inside_tree() and get_viewport().get_camera_3d() != null:
+			far = get_viewport().get_camera_3d().global_position.distance_to(node.global_position)
+		engine.scale = Vector3.ONE * maxf(7.0 if ship.kind < 2 else 12.0, far * 0.012)
+		var was := _states[i]
+		_states[i] = ship.state
+		if was != ship.state and (was == Traffic.State.AWAY or ship.state == Traffic.State.AWAY):
+			_jumps.append([Glow.add(self, Color(0.6, 0.85, 1.0, 0.95), 1.0, ship.position), JUMP_FLASH])
+	for k in range(_jumps.size() - 1, -1, -1):
+		var jump: Array = _jumps[k]
+		jump[1] -= delta
+		if jump[1] <= 0.0:
+			jump[0].queue_free()
+			_jumps.remove_at(k)
+		else:
+			jump[0].scale = Vector3.ONE * 120.0 * jump[1] / JUMP_FLASH
 
 	for i in _walkers.size():
 		var w: Array = _walkers[i]
@@ -646,17 +648,3 @@ func update(delta: float) -> void:
 		var d: Array = _drivers[i]
 		var z := Docking.TUNNEL + 15.0 + fposmod(d[1] + _time * d[2], run)
 		_trucks.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(d[0], Docking.FLOOR + 1.4, z)))
-	var small := Basis.from_scale(Vector3(0.7, 0.7, 0.7))
-	var big := Basis.from_scale(Vector3(3.0, 3.0, 4.0))
-	var across := Basis(Vector3.UP, PI / 2.0)
-	for i in _streams.size():
-		var s: Array = _streams[i]
-		var way := 1.0 if s[5] else -1.0
-		var along := fposmod(s[2] + _time * s[3] * way, s[1])
-		var from: Vector3 = s[0]
-		if s[4]:
-			_lights.set_instance_transform(i, Transform3D(small, from + Vector3(0, 0, along)))
-		elif from.x < -400.0 or from.x > 400.0:
-			_lights.set_instance_transform(i, Transform3D(big, from + Vector3(0, 0, along)))
-		else:
-			_lights.set_instance_transform(i, Transform3D(across * big, from + Vector3(along - s[1] / 2.0, 0, 0)))

@@ -119,7 +119,6 @@ def effects():
     save("target", crush(mix(blip(1320, 0.04), (0.06, blip(1760, 0.05))), 6, 1), 0.35)
     save("cleared", crush(mix(*[(i * 0.09, blip(f, 0.09, "tri")) for i, f in enumerate((523, 659, 784))], (0.27, blip(1047, 0.25, "tri"))), 7, 1), 0.6)
     save("deny", crush(mix(blip(160, 0.14), (0.18, blip(130, 0.22))), 5, 2), 0.55)
-    save("ring", crush(mix(env(sweep(988, 988, 0.5, "tri"), decay=4), (0.08, env(sweep(1319, 1319, 0.55, "tri"), decay=4))), 8, 1), 0.5)
     save("bump", crush(mix(env(low(noise(0.35), 600, 2), decay=5) * 4, env(sweep(90, 45, 0.25, "sine"), decay=3)), 6, 3), 0.9)
     clunk = mix(env(sweep(120, 50, 0.18, "square"), decay=4), env(low(noise(0.12), 900), decay=4) * 2)
     save("dock", crush(mix(clunk, (0.28, clunk * 0.7), (0.45, 0.35 * env(high(noise(0.8), 2500), 0.15, 3))), 6, 2), 0.8)
