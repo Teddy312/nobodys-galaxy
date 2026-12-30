@@ -11,7 +11,7 @@ const WINS_ALL := 0.60     ## share of settled systems that counts as winning
 
 
 func _initialize() -> void:
-	var args := {from = 1000, count = 200, years = 100, story = -1, save = "", merge = ""}
+	var args := {from = 1000, count = 200, years = 100, story = -1, save = "", merge = "", closed = 0}
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=")
 		if kv.size() == 2 and args.has(kv[0]):
@@ -27,7 +27,7 @@ func _initialize() -> void:
 	else:
 		var rows: Array = []
 		for i in args.count:
-			rows.append(measure(args.from + i, args.years))
+			rows.append(measure(args.from + i, args.years, args.closed == 1))
 		if args.save != "":
 			FileAccess.open(args.save, FileAccess.WRITE).store_var(rows)
 		else:
@@ -35,8 +35,10 @@ func _initialize() -> void:
 	quit()
 
 
-func measure(seed_value: int, years: int) -> Dictionary:
+## --closed=1 runs them as the game does: no new systems and no Tharn.
+func measure(seed_value: int, years: int, closed := false) -> Dictionary:
 	var sim := GalaxySim.new(seed_value)
+	sim.expands = not closed
 	var r := {seed = seed_value, share = {}, early_winner = -1, quiet = 0,
 		first_wake = -1, leaders = 0}
 	var leader := -1
