@@ -18,9 +18,11 @@ var docking: Docking
 var cruise := Cruise.new()
 var station := StationView.new()
 var bulk: Array[Node3D] = []    ## the station as something that stops shots and pirates
+var sky := Sky3D.new()
+var _picket := Node3D.new()      ## everything that is Picket Rock
+var _kestrel := Node3D.new()     ## the beacon and the ring course, which go where Kestrel goes
 var _dust_view := MultiMeshInstance3D.new()
 
-var _sky := Node3D.new()
 var _dust := MultiMesh.new()
 var _dust_pos := PackedVector3Array()
 var _spins: Array[Vector3] = []
@@ -38,8 +40,8 @@ func _ready() -> void:
 	add_child(camera)
 
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("#070916")
+	env.background_mode = Environment.BG_SKY
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#46507a")
 	var we := WorldEnvironment.new()
@@ -50,8 +52,12 @@ func _ready() -> void:
 	sun.light_color = Color("#ffe3b8")
 	sun.light_energy = 1.3
 	add_child(sun)
+	env.sky = sky.build(Basis.from_euler(sun.rotation).z)
+	if docking == null:
+		docking = Docking.new()
+	add_child(_picket)
+	add_child(_kestrel)
 
-	_build_sky()
 	_build_dust()
 	_build_rocks()
 	_build_beacon()
@@ -62,8 +68,8 @@ func _ready() -> void:
 
 ## A rough little mining outpost: a rock with a landing deck, huts and lamps.
 func _build_picket() -> void:
-	var at := Docking.PICKET_AT
-	var rock := _instance(_rock_mesh(), _rock_material(Color("#8a6a55"), 32), self)
+	var at := Vector3.ZERO
+	var rock := _instance(_rock_mesh(), _rock_material(Color("#8a6a55"), 32), _picket)
 	rock.position = at + Vector3(0, -Docking.PICKET_ROCK - 8.0, 0)
 	rock.scale = Vector3.ONE * Docking.PICKET_ROCK
 	var metal := _rock_material(Color("#8c93a8"), 32)
@@ -71,7 +77,7 @@ func _build_picket() -> void:
 	var block := func(size: Vector3, pos: Vector3, material: Material) -> void:
 		var mesh := BoxMesh.new()
 		mesh.size = size
-		_instance(mesh, material, self).position = at + pos
+		_instance(mesh, material, _picket).position = at + pos
 	block.call(Vector3(44, 14, 56), Vector3(0, -9, 0), dark)
 	block.call(Vector3(30, 1, 40), Vector3(0, -1.5, 0), metal)
 	# Huts, a gantry and a drill tower, tall enough to see over the console from the pad.
@@ -95,15 +101,15 @@ func _build_picket() -> void:
 	sign.modulate = Color("#aae1ff")
 	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	sign.position = at + Vector3(0, 48, -52)
-	add_child(sign)
+	_picket.add_child(sign)
 	block.call(Vector3(4, 4, 4), Vector3(52, 74, -70), _flat(Color("#ffb340")))
-	Glow.add(self, Color(1.0, 0.65, 0.2, 0.9), 70.0, at + Vector3(52, 74, -70))
+	Glow.add(_picket, Color(1.0, 0.65, 0.2, 0.9), 70.0, at + Vector3(52, 74, -70))
 	for x in [-14.0, 14.0]:
 		for z in [-18.0, 0.0, 18.0]:
 			block.call(Vector3(1.4, 1.4, 1.4), Vector3(x, -0.5, z), _flat(Color("#58d6ff")))
 	for spot in [Vector3(-30, 6, -40.5), Vector3(14, 1, -51.5), Vector3(26, 1, -51.5)]:
 		block.call(Vector3(5, 3, 1), spot, _flat(Color("#ffd27a")))
-	Glow.add(self, Color(0.3, 0.8, 1.0, 0.5), 34.0, at + Vector3(0, -2, 0))
+	Glow.add(_picket, Color(0.3, 0.8, 1.0, 0.5), 34.0, at + Vector3(0, -2, 0))
 
 
 func _random_dir() -> Vector3:
@@ -126,38 +132,6 @@ func _instance(mesh: Mesh, material: Material, parent: Node3D) -> MeshInstance3D
 	mi.material_override = material
 	parent.add_child(mi)
 	return mi
-
-
-func _build_sky() -> void:
-	add_child(_sky)
-	# Pushed out so that a station you are coming up on is never behind the planet.
-	_sky.scale = Vector3.ONE * 3.0
-	var cube := BoxMesh.new()
-	cube.size = Vector3.ONE
-	var tints := [Color("#e8ecff"), Color("#9fb4ff"), Color("#ffd9a0"), Color("#8890b0")]
-	for tint in tints:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = cube
-		mm.instance_count = 220
-		for i in mm.instance_count:
-			# A third of the stars crowd into a band, like the Milky Way.
-			var d := _random_dir()
-			if i % 3 == 0:
-				d = Vector3(d.x, d.y * 0.12 + d.x * 0.3, d.z).normalized()
-			var size := _rng.randf_range(3.0, 7.0)
-			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * size), d * 2500.0))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = _flat(tint)
-		_sky.add_child(mmi)
-	var planet := SphereMesh.new()
-	planet.radius = 260.0
-	planet.height = 520.0
-	planet.radial_segments = 20
-	planet.rings = 12
-	var p := _instance(planet, _rock_material(Color("#7a4f9e"), 64), _sky)
-	p.position = Vector3(-900, 250, -1900)
 
 
 func _build_dust() -> void:
@@ -231,7 +205,7 @@ func _build_rocks() -> void:
 
 
 func _build_beacon() -> void:
-	add_child(beacon)
+	_kestrel.add_child(beacon)
 	beacon.position = Vector3(60, 25, -420)
 	var core := CylinderMesh.new()
 	core.top_radius = 7.0
@@ -262,7 +236,7 @@ func _build_rings() -> void:
 		Vector3(270, -50, -80), Vector3(150, -30, 40), Vector3(20, 40, 110), Vector3(-90, 10, 20),
 	]
 	for i in points.size():
-		var ring := _instance(torus, _flat(Color.WHITE), self)
+		var ring := _instance(torus, _flat(Color.WHITE), _kestrel)
 		ring.position = points[i]
 		var through: Vector3 = (points[(i + 1) % points.size()] - points[(i - 1 + points.size()) % points.size()]).normalized()
 		ring.basis = Basis(Quaternion(Vector3.UP, through))
@@ -281,31 +255,48 @@ func _color_rings() -> void:
 
 
 func _build_station() -> void:
-	if docking == null:
-		docking = Docking.new()
 	add_child(station)
 	station.setup(docking)
 	# Big round stand-ins: cheap for shots and pirates to test against.
 	for part in [[Docking.HULL_AT, Docking.HULL_RADIUS], [Docking.POD_AT, Docking.POD]]:
 		var ball := Node3D.new()
 		add_child(ball)
-		ball.position = Docking.MOUTH_AT + part[0]
+		ball.position = docking.mouth() + part[0]
 		ball.scale = Vector3.ONE * part[1]
 		bulk.append(ball)
 
 
 ## Rocks that would sit in the station or its way in are taken out of the game.
 func _near_station(at: Vector3, size: float) -> bool:
-	var local := at - Docking.MOUTH_AT
+	var local := at - docking.mouth()
 	if local.distance_to(Docking.HULL_AT) < Docking.HULL_RADIUS + 130.0 + size:
 		return true
 	# Nor among the shaft, the ring and the vanes behind.
 	if local.z > Docking.HALL_END and local.z < 1600.0 + size and Vector2(local.x, local.y).length() < Docking.RING_RADIUS + 90.0 + size:
 		return true
-	if at.distance_to(Docking.PICKET_AT) < 150.0 + size:
+	if at.distance_to(docking.picket()) < 150.0 + size:
 		return true
-	var close := Geometry3D.get_closest_point_to_segment(at, Docking.MOUTH_AT, Docking.MOUTH_AT + Vector3(0, 0, -300))
+	var close := Geometry3D.get_closest_point_to_segment(at, docking.mouth(), docking.mouth() + Vector3(0, 0, -300))
 	return at.distance_to(close) < 100.0 + size
+
+
+## Puts the stations where they now are.
+func place() -> void:
+	_kestrel.position = docking.system.local("kestrel")
+	_picket.position = docking.picket()
+	station.position = docking.mouth()
+	var parts := [Docking.HULL_AT, Docking.POD_AT]
+	for i in bulk.size():
+		bulk[i].position = docking.mouth() + parts[i]
+
+
+## Positions are now measured from somewhere else. The loose rocks and dust come along.
+func shift(by: Vector3) -> void:
+	for rock in rocks:
+		rock.position += by
+	for i in _dust_pos.size():
+		_dust_pos[i] += by
+	place()
 
 
 ## Everything that stops pirates and shots.
@@ -321,12 +312,13 @@ func obstacles() -> Array[Node3D]:
 func advance(flight: Flight, previous: Vector3, delta: float) -> bool:
 	var bank := Basis(flight.forward(), flight.stick.x * 0.12)
 	camera.transform = Transform3D(bank * flight.basis, flight.position)
-	_sky.position = flight.position
+	place()
+	sky.look_from(flight.position, docking.system)
 	# No space dust indoors.
-	_dust_view.visible = not Docking.within_hangar(flight.position - Docking.MOUTH_AT)
+	_dust_view.visible = not Docking.within_hangar(flight.position - docking.mouth())
 	_update_dust(flight, delta)
 	if not cruise.cruising():
-		_check_ring(previous, flight.position)
+		_check_ring(previous - _kestrel.position, flight.position - _kestrel.position)
 
 	var hit := false
 	for i in rocks.size():

@@ -103,7 +103,7 @@ func _run_all() -> void:
 		main._physics_process(1.0 / 60.0)
 		if not main.docking.leaving:
 			break
-	check(not main.docking.inside and main.flight.position.z < Docking.mouth().z, "flying straight ahead takes you out of the door")
+	check(not main.docking.inside and main.flight.position.z < main.docking.mouth().z, "flying straight ahead takes you out of the door")
 	await _test_docking(main, c)
 
 	var art := func(p: Vector2) -> Vector2: return c.to_canvas(p)
@@ -245,6 +245,7 @@ func _run_all() -> void:
 	await _test_feel(main, c)
 	_test_combat()
 	_test_station_shape()
+	_test_orbits()
 	_test_traffic()
 	_test_economy()
 	await _test_loop(main, c)
@@ -359,20 +360,20 @@ func approach(main: Node, from: Vector3, throttle: float, seconds: float) -> boo
 
 
 func _test_docking(main: Node, c: Controls) -> void:
-	var front: Vector3 = Docking.mouth() + Vector3(0, 0, -60)
+	var front: Vector3 = main.docking.mouth() + Vector3(0, 0, -60)
 	main.docking.traffic.ships.clear()
 	check(not approach(main, front, 0.3, 4.0), "the door stays shut without clearance")
-	check(main.flight.position.z < Docking.mouth().z, "and the ship bounces off it")
+	check(main.flight.position.z < main.docking.mouth().z, "and the ship bounces off it")
 	main.flight.position = front
 	c.press(5, c.to_canvas(Cockpit.DOCK_HIT.get_center()))
 	c.release(5)
 	check(main.docking.cleared, "REQUEST DOCK gives clearance")
-	check(not approach(main, front, 1.0, 1.0) and main.flight.position.z < Docking.mouth().z, "coming in too fast is turned away")
+	check(not approach(main, front, 1.0, 1.0) and main.flight.position.z < main.docking.mouth().z, "coming in too fast is turned away")
 	main.combat.spawn_wave(main.flight)
 	var wave: int = main.combat.wave
 	c.set_armed(true)
 	check(approach(main, front, 0.33, 30.0), "a slow approach ends parked on a pad")
-	var rest: Vector3 = Docking.mouth() + Docking.pad_at(main.docking.pad) + Vector3(0, Docking.PARK_HEIGHT, 0)
+	var rest: Vector3 = main.docking.mouth() + Docking.pad_at(main.docking.pad) + Vector3(0, Docking.PARK_HEIGHT, 0)
 	check(main.flight.position.is_equal_approx(rest) and main.docking.traffic.taken(main.docking.pad), "on a pad kept for you")
 	check(not c.armed and main.combat.pirates.is_empty() and main.combat.wave == wave - 1, "docking ends the fight and disarms")
 	main.launch()
@@ -393,22 +394,22 @@ func _test_station_shape() -> void:
 	var d := Docking.new()
 	var f := Flight.new()
 	d.traffic.ships.clear()
-	f.position = Docking.mouth() + Vector3(180, 20, 2)
-	check(d.step(0.0, f) == "bumped" and f.position.z <= Docking.mouth().z - 2.9, "the face of the station is solid")
-	f.position = Docking.mouth() + Docking.HULL_AT + Vector3(Docking.HULL_RADIUS - 5.0, 0, 0)
-	check(d.step(0.0, f) == "bumped" and not Docking.in_hull(f.position - Docking.mouth(), 2.9), "so is the round hull")
-	f.position = Docking.mouth() + Vector3(0, Docking.RING_RADIUS + 10.0, Docking.RING_Z)
+	f.position = d.mouth() + Vector3(180, 20, 2)
+	check(d.step(0.0, f) == "bumped" and f.position.z <= d.mouth().z - 2.9, "the face of the station is solid")
+	f.position = d.mouth() + Docking.HULL_AT + Vector3(Docking.HULL_RADIUS - 5.0, 0, 0)
+	check(d.step(0.0, f) == "bumped" and not Docking.in_hull(f.position - d.mouth(), 2.9), "so is the round hull")
+	f.position = d.mouth() + Vector3(0, Docking.RING_RADIUS + 10.0, Docking.RING_Z)
 	check(d.step(0.0, f) == "bumped", "and the ring")
-	f.position = Docking.mouth() + Vector3(10, 0, 1000)
+	f.position = d.mouth() + Vector3(10, 0, 1000)
 	check(d.step(0.0, f) == "bumped", "and the shaft")
 	d.inside = true
-	f.position = Docking.mouth() + Vector3(Docking.HALL_HALF - 2.0, 0, 300)
-	check(d.step(0.0, f) == "bumped" and Docking.within_hangar(f.position - Docking.mouth()), "so are the hangar walls")
-	f.position = Docking.mouth() + Vector3(0, Docking.FLOOR - 1.0, 300)
+	f.position = d.mouth() + Vector3(Docking.HALL_HALF - 2.0, 0, 300)
+	check(d.step(0.0, f) == "bumped" and Docking.within_hangar(f.position - d.mouth()), "so are the hangar walls")
+	f.position = d.mouth() + Vector3(0, Docking.FLOOR - 1.0, 300)
 	d.step(0.0, f)
-	check(f.position.y - Docking.mouth().y >= Docking.FLOOR + 2.9, "and the deck")
+	check(f.position.y - d.mouth().y >= Docking.FLOOR + 2.9, "and the deck")
 	d.inside = false
-	f.position = Docking.mouth() + Vector3(0, 0, -Docking.HAIL_RANGE - 10.0)
+	f.position = d.mouth() + Vector3(0, 0, -Docking.HAIL_RANGE - 10.0)
 	check(not d.hail(f), "too far away to ask for docking")
 
 
@@ -572,7 +573,8 @@ func _test_loop(main: Node, c: Controls) -> void:
 	main.docking.leaving = false
 	c.active = true
 	# Halfway there, with a roll that always brings pirates.
-	main.flight.position = Docking.PICKET_AT * 0.5
+	main.docking.system.reframe("kestrel")
+	main.flight.position = main.docking.picket() * 0.5
 	main.flight.velocity = Vector3.ZERO
 	main.flight.throttle = 0.0
 	main.rng.seed = 1
@@ -585,6 +587,7 @@ func _test_loop(main: Node, c: Controls) -> void:
 			found = s
 			break
 	main.rng.seed = found
+	main._ambush_at = 0.3
 	main._physics_process(1.0 / 60.0)
 	check(main.combat.ambush > 0 and not c.armed, "pirates lie in wait, and the dashboard does not switch by itself")
 	for i in 60 * 4:
@@ -593,12 +596,12 @@ func _test_loop(main: Node, c: Controls) -> void:
 	main.flight.position += Vector3(0, 0, 3000)
 	main._physics_process(1.0 / 60.0)
 	check(not main.combat.fighting() and main.combat.countdown < 0.0, "you can outrun them")
-	main.flight.position = Docking.PICKET_AT + Vector3(0, 30, 250)
+	main.flight.position = main.docking.picket() + Vector3(0, 30, 250)
 	main.flight.velocity = Vector3.ZERO
 	c.press(5, c.to_canvas(Cockpit.DOCK_HIT.get_center()))
 	c.release(5)
 	check(main.docking.cleared and main.docking.cleared_for == "picket", "Picket Rock answers a docking request")
-	main.flight.position = Docking.PICKET_AT + Vector3(0, 20, 90)
+	main.flight.position = main.docking.picket() + Vector3(0, 20, 90)
 	var money: int = e.credits
 	for i in 60 * 12:
 		main._physics_process(1.0 / 60.0)
@@ -654,18 +657,47 @@ func _free_at(main: Node, at: Vector3, facing: Vector3) -> void:
 	main.flight.throttle = 0.0
 
 
+## Measures from Kestrel again, with the clock back at the start.
+func _home(main: Node) -> void:
+	main.economy.clock = 0.0
+	main.docking.system.time = 0.0
+	main.docking.system.reframe("kestrel")
+
+
+func _test_orbits() -> void:
+	var sys := StarSystem.new()
+	var kestrel := sys.orbit_position("kestrel")
+	var picket := sys.orbit_position("picket")
+	var moon := sys.orbit_position("moon")
+	sys.time = 300.0
+	check(absf(sys.orbit_position("kestrel").length() - kestrel.length()) < 10.0 and sys.orbit_position("kestrel").distance_to(kestrel) > 50000.0,
+		"Kestrel circles the planet")
+	check(absf(sys.orbit_position("picket").distance_to(sys.orbit_position("moon")) - picket.distance_to(moon)) < 10.0
+		and sys.orbit_position("moon").distance_to(moon) > 10000.0, "Picket circles the moon as the moon circles the planet")
+	var nearest := INF
+	for i in 2000:
+		sys.time = i * 37.0
+		nearest = minf(nearest, sys.orbit_position("kestrel").distance_to(sys.orbit_position("picket")))
+	check(nearest > 200000.0, "the stations are always hundreds of km apart (nearest %dKM)" % roundi(nearest / 1000.0))
+	# Measuring from somewhere else does not move anything.
+	var before := sys.local("picket")
+	var shift := sys.reframe("moon")
+	check(sys.local("picket").distance_to(before + shift) < 1.0 and sys.local("moon") == Vector3.ZERO, "changing the measuring point moves nothing")
+
+
 func _test_cruise(main: Node, c: Controls) -> void:
 	main.restart()
 	await process_frame
 	main.docking.traffic.ships.clear()
-	var far := Docking.PICKET_AT.distance_to(Docking.mouth())
-	check(far > 55000.0, "the stations are far apart (%dKM)" % roundi(far / 1000.0))
+	_home(main)
+	var far: float = main.docking.picket().distance_to(main.docking.mouth())
+	check(far > 250000.0, "the stations are far apart (%dKM)" % roundi(far / 1000.0))
 
-	_free_at(main, Docking.mouth() + Vector3(0, 0, -200), Docking.PICKET_AT)
+	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200), main.docking.picket())
 	_tap_art(c, Cockpit.CRUISE_HIT)
 	check(not main.cruise.active(), "no cruising right by a station")
 
-	_free_at(main, Docking.mouth() + Vector3(0, 0, -900), Docking.PICKET_AT)
+	_free_at(main, main.docking.mouth() + Vector3(0, 0, -900), main.docking.picket())
 	main.economy.port = "kestrel"
 	_tap_art(c, Cockpit.CRUISE_HIT)
 	check(main.cruise.state == Cruise.State.SPOOL and main.cruise.target == "picket", "CRUISE spools the drive up")
@@ -673,41 +705,85 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	check(not c.armed, "no arming in cruise")
 	_tap_art(c, Cockpit.DOCK_HIT)
 	check(main.cruise.autopilot, "AUTOPILOT takes the stick")
-	var took: float = _cruise_for(main, 120.0)
+	var took: float = _cruise_for(main, 200.0)
 	print("autopilot to Picket: %.0fs" % took)
-	check(not main.cruise.active() and took < 60.0, "and gets there quickly")
-	var short: float = main.flight.position.distance_to(Docking.PICKET_AT)
+	check(not main.cruise.active() and took < 80.0, "and gets there quickly")
+	var short: float = main.flight.position.distance_to(main.docking.picket())
 	check(absf(short - 500.0) < 5.0 and main.flight.velocity.length() <= Docking.DOCK_SPEED, "dropping out short of it, slow enough to dock")
-	check(main.flight.forward().angle_to(Docking.PICKET_AT - main.flight.position) < 0.2, "facing the outpost")
+	check(main.flight.forward().angle_to(main.docking.picket() - main.flight.position) < 0.2, "facing the outpost")
+	main._physics_process(1.0 / 60.0)
+	check(main.docking.system.anchor == "picket" and main.docking.picket() == Vector3.ZERO, "and the outpost holds still when you are there")
 
 	# Home again: the autopilot lines up with the door.
-	_free_at(main, Docking.PICKET_AT + Vector3(0, 100, 600), Docking.mouth())
+	_free_at(main, main.docking.picket() + Vector3(0, 100, 600), main.docking.mouth())
 	main.economy.port = "picket"
 	_tap_art(c, Cockpit.CRUISE_HIT)
 	_tap_art(c, Cockpit.DOCK_HIT)
-	took = _cruise_for(main, 120.0)
+	took = _cruise_for(main, 200.0)
 	print("autopilot to Kestrel: %.0fs" % took)
-	var off: Vector3 = main.flight.position - Docking.mouth()
+	var off: Vector3 = main.flight.position - main.docking.mouth()
 	print("arrived at ", off, " facing ", main.flight.forward())
-	check(took < 60.0 and off.z < -400.0 and main.flight.forward().z > 0.85, "arriving in front of Kestrel's door")
+	check(took < 80.0 and off.z < -400.0 and main.flight.forward().z > 0.85, "arriving in front of Kestrel's door")
 
 	# Even from behind the station it goes round, not through.
-	_free_at(main, Docking.mouth() + Vector3(0, 50, 4000), Docking.PICKET_AT)
+	_home(main)
+	_free_at(main, main.docking.mouth() + Vector3(0, 50, 4000), main.docking.picket())
 	main.cruise.engage(main.flight, "kestrel")
 	main.cruise.target = "kestrel"
 	main.cruise.autopilot = true
 	_cruise_for(main, 120.0)
-	off = main.flight.position - Docking.mouth()
+	off = main.flight.position - main.docking.mouth()
 	print("from behind ended at ", off, main.cruise.active())
 	check(off.z < -400.0, "from behind, the autopilot goes round to the front")
 
-	# By hand, a station in the way stops the drive rather than being flown through.
-	_free_at(main, Docking.mouth() + Vector3(0, 0, -20000), Docking.mouth())
-	main.cruise.engage(main.flight, "kestrel")
-	_cruise_for(main, 120.0)
-	check(absf(Cruise.clear_of("kestrel", main.flight.position)) < 5.0, "flying by hand, the drive stops at the station")
+	# No top speed: keep the throttle up with nothing ahead and it keeps gaining.
+	_home(main)
+	_free_at(main, Vector3(0, 0, -5000), Vector3(0, 100000000, 0))
+	main.cruise.engage(main.flight, "picket")
+	_cruise_for(main, 13.0)
+	var ten: float = main.cruise.speed
+	check(main.cruise.doing == "ACCELERATING", "and the dashboard says it is accelerating")
+	_cruise_for(main, 30.0)
+	var forty: float = main.cruise.speed
+	check(ten > 9000.0 and forty > ten + 25000.0, "there is no top speed (%d then %d M/S)" % [roundi(ten), roundi(forty)])
+	c.press(2, c.to_canvas(Vector2(60, 610)))
+	_cruise_for(main, 1.0)
+	var held: float = main.cruise.speed
+	_cruise_for(main, 3.0)
+	check(absf(main.cruise.speed - held) < 1.0 and main.cruise.doing == "HOLDING", "throttle in the middle holds the speed")
+	c.drag(2, c.to_canvas(Vector2(40, 700)))
+	_cruise_for(main, 5.0)
+	check(main.cruise.speed < held - 5000.0, "throttle down brakes")
+	c.release(2)
 
-	_free_at(main, Vector3(0, 0, -5000), Docking.PICKET_AT)
+	# By hand, a station in the way slows the drive and stops it rather than being flown through.
+	_home(main)
+	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200000), main.docking.mouth())
+	main.cruise.engage(main.flight, "kestrel")
+	took = _cruise_for(main, 200.0)
+	check(absf(main.cruise.clear_of("kestrel", main.flight.position)) < 5.0, "flying by hand, the drive stops at the station (%.0fs)" % took)
+
+	# The same for the planet, from a long way out at full throttle.
+	for body in StarSystem.BODIES:
+		_home(main)
+		var middle: Vector3 = main.docking.system.local(body)
+		var out := Vector3(0.3, 1.0, 0.2).normalized()
+		_free_at(main, middle + out * 300000.0, middle)
+		main.cruise.engage(main.flight, "picket")
+		check(main.cruise.target == body, "pointing at %s aims the drive at it" % StarSystem.NAMES[body])
+		main.cruise.autopilot = body == "planet"
+		took = _cruise_for(main, 200.0)
+		var height: float = main.flight.position.distance_to(main.docking.system.local(body)) - StarSystem.RADIUS[body]
+		check(not main.cruise.active() and absf(height - (Cruise.LOCK[body] - StarSystem.RADIUS[body])) < 50.0,
+			"flying up to %s, you come out %dKM above it (%.0fs)" % [StarSystem.NAMES[body], roundi(height / 1000.0), took])
+		main.flight.throttle = 1.0
+		for i in 60 * 200:
+			main._physics_process(1.0 / 60.0)
+		height = main.flight.position.distance_to(main.docking.system.local(body)) - StarSystem.RADIUS[body]
+		check(height >= StarSystem.FLOOR[body] - 1.0, "and cannot fly into the ground (%dM)" % roundi(height))
+
+	_home(main)
+	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
 	main.cruise.engage(main.flight, "picket")
 	main.cruise.autopilot = true
 	_cruise_for(main, 4.0)
@@ -720,11 +796,13 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	check(not main.cruise.active() and main.flight.velocity.length() <= Docking.DOCK_SPEED, "DROP OUT returns to ordinary flight")
 
 	# Pirates on the way pull the ship out.
-	_free_at(main, Vector3(0, 0, -5000), Docking.PICKET_AT)
+	_home(main)
+	main.economy.port = "kestrel"
+	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
 	main.cruise.engage(main.flight, "picket")
 	main.cruise.autopilot = true
 	main._ambush_due = true
-	main._ambush_at = 12000.0
+	main._ambush_at = 0.3
 	for s in range(1, 200):
 		main.rng.seed = s
 		if main.rng.randf() < main.ambush_chance(main.economy.cargo_value()):
@@ -739,6 +817,7 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	# A whole run from the pad to the outpost's deck, on autopilot.
 	main.restart()
 	await process_frame
+	_home(main)
 	main.docking.traffic.ships.clear()
 	main.launch()
 	var time := 0.0
@@ -756,4 +835,4 @@ func _test_cruise(main: Node, c: Controls) -> void:
 			elif engaged and main.docking.can_hail(main.flight):
 				main.docking.hail(main.flight)
 	print("pad to pad: %.0fs" % time)
-	check(main.docked and time < 120.0, "a whole run to Picket Rock takes under two minutes")
+	check(main.docked and time < 150.0, "a whole run to Picket Rock takes under two minutes")

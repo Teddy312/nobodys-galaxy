@@ -2,7 +2,7 @@
 ## Run with: godot --headless --path . -s tools/loop/run.gd -- [players] [fights]
 extends SceneTree
 
-const LEG := 66.0          ## seconds from one menu to the next by cruise, as measured by tests/test.gd
+const LEG := 80.0          ## seconds from one menu to the next by cruise, as measured by tests/test.gd
 const MENU := 20.0         ## seconds a player spends shopping
 const DT := 1.0 / 30.0
 
