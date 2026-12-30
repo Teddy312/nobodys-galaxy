@@ -85,15 +85,6 @@ func turn() -> Basis:
 	return Basis(Vector3.BACK, spin) if shape().hub() else Basis.IDENTITY
 
 
-## Which way the ship should level itself. Coming in, it keeps level with the
-## entrance, which stands still; on the way out of a hub's drum, towards the axis.
-func up_at(at: Vector3) -> Vector3:
-	var local := at - mouth()
-	if not inside or not leaving or not shape().hub() or Vector2(local.x, local.y).length() < 25.0:
-		return Vector3.UP
-	return -Vector3(local.x, local.y, 0).normalized()
-
-
 ## A parked ship's eye, and the way it looks: down the hangar towards the way out.
 func _pad_eye(i: int) -> Vector3:
 	return shape().pad_at(i) + shape().pad_up(i) * PARK_HEIGHT
@@ -190,6 +181,8 @@ func release(flight: Flight) -> void:
 		_path = PackedVector3Array([flight.position, picket_park() + Vector3(0, PICKET_LIFT, 0)])
 		return
 	_from = turn().inverse() * flight.basis
+	if shape().hub():
+		_roll = Vector3.UP.signed_angle_to(turn() * shape().pad_up(pad), Vector3.FORWARD)
 	# A station's pad only lifts you clear of the deck. A hub's drum sets you out
 	# near the axis, level with its door.
 	var height := Port.Drum.RADIUS - AXIS_GAP if shape().hub() else LIFT_HEIGHT
@@ -401,6 +394,11 @@ func _lift(delta: float, flight: Flight) -> String:
 	var at := _path[0].lerp(_path[1], smoothstep(0.0, 0.8, t))
 	flight.position = at if outpost else mouth() + frame * at
 	flight.basis = frame * _blend(_from, Basis.looking_at(out, up), smoothstep(0.25, 1.0, t))
+	if not outpost and shape().hub():
+		# Off the floor and level with the exit, which stands still.
+		var floor_up := turn() * up
+		_roll += angle_difference(_roll, Vector3.UP.signed_angle_to(floor_up, Vector3.FORWARD))
+		flight.basis = Basis(Vector3.FORWARD, _roll * (1.0 - smoothstep(0.0, 1.0, t)))
 	if t < 1.0:
 		return ""
 	phase = Phase.FREE

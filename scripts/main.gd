@@ -776,7 +776,6 @@ func _physics_process(delta: float) -> void:
 		_reached(cruise.target)
 		_dropped("ARRIVING AT %s" % StarSystem.NAMES[cruise.target])
 	elif not cruise.cruising():
-		flight.up = docking.up_at(flight.position)
 		flight.step(delta)
 	var ground := docking.system.hold_off(flight)
 	if ground != "" and controls.flash <= 0.0:

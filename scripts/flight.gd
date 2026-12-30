@@ -15,7 +15,6 @@ var throttle := 0.5
 var stick := Vector2.ZERO    ## x: right is positive, y: nose up is positive
 var drifting := false
 var boost := 1.0             ## engine power: scales speed and turning
-var up := Vector3.UP         ## what the ship levels itself against
 
 var _turn := Vector2.ZERO
 
@@ -32,11 +31,8 @@ func step(delta: float) -> void:
 	basis = Basis(basis.x.normalized(), _turn.y * rate * delta) * basis
 
 	# Gently roll back to level, except when pointing nearly straight up or down.
-	var level := 1.0 - absf(forward().dot(up))
-	var tilt := asin(clampf(basis.x.dot(up), -1.0, 1.0))
-	if up != Vector3.UP:
-		# In a turning drum, feet go to the floor even from upside down.
-		tilt = atan2(basis.x.dot(up), basis.y.dot(up))
+	var level := 1.0 - absf(forward().dot(Vector3.UP))
+	var tilt := asin(clampf(basis.x.dot(Vector3.UP), -1.0, 1.0))
 	basis = Basis(basis.z.normalized(), -tilt * level * minf(1.5 * delta, 1.0)) * basis
 	basis = basis.orthonormalized()
 
