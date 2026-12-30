@@ -240,6 +240,7 @@ func _run_all() -> void:
 	_test_combat()
 	_test_station_shape()
 	_test_hub_docking()
+	_test_rings()
 	_test_orbits()
 	_test_traffic()
 	await _test_law(main, c)
@@ -401,6 +402,33 @@ func _test_docking(main: Node, c: Controls) -> void:
 	main.combat.leave()
 	main.combat.wave = 0
 	await process_frame
+
+
+## Every hub's rings are a part that turns, and are solid where they now are.
+func _test_rings() -> void:
+	var wheels := 0
+	var follows := 0
+	for faction in [-1, 0, 1, 2, 3, 4]:
+		var port := Port.of(Port.Kind.HUB, faction)
+		var node := port.node()
+		var wheel := node.get_node_or_null("Model/Wheel")
+		if wheel != null and not wheel.find_children("*", "MeshInstance3D", true, false).is_empty():
+			wheels += 1
+		node.free()
+		# A corner of the ring, well clear of the hull, and the same spot a turn later.
+		var at := Vector3.ZERO
+		for p: Vector3 in port._wheel_tris:
+			if Vector2(p.x, p.y).length() > Vector2(at.x, at.y).length():
+				at = p
+		var moved := Basis(Vector3.BACK, 1.0) * (at + Vector3(at.x, at.y, 0).normalized())
+		if Vector2(at.x, at.y).length() > 1000.0 and port.push(moved, 3.0, 1.0).length() > 1.0:
+			follows += 1
+	check(wheels == 6, "every hub design has rings that can turn (%d of 6)" % wheels)
+	check(follows == 6, "and they are solid where they have turned to (%d of 6)" % follows)
+	var d := Docking.new()
+	var f := Flight.new()
+	d.step(15.0, f)
+	check(is_equal_approx(d.ring, PI / 2.0), "a quarter turn every fifteen seconds")
 
 
 ## Coming into a hub the ship keeps level with the entrance, not with the drum's

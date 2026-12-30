@@ -582,6 +582,7 @@ func moot() -> Node3D:
 	hazard(Vector3(0, 165, -2303), Vector3(210, 0, 0), Vector3(0, 30, 0), Vector3.FORWARD, 16)
 	hazard(Vector3(0, -165, -2303), Vector3(210, 0, 0), Vector3(0, 30, 0), Vector3.FORWARD, 16)
 	# The great wheel: thirteen wrecks chained end to end.
+	ring_part()
 	var n := 13
 	var radius := 1600.0
 	for i in n:
@@ -615,6 +616,7 @@ func moot() -> Node3D:
 	for i in 5:
 		var a := PI / 2.0 + TAU * i / 5.0
 		truss(Vector3(cos(a), sin(a), 0) * 320 + Vector3(0, 0, -150), Vector3(cos(a), sin(a), 0) * (radius - 90) + Vector3(0, 0, -150), 90, STEEL)
+	ring_part()
 	# Patchwork sails at the back.
 	for i in 4:
 		var a := PI / 4.0 + PI / 2.0 * i

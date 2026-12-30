@@ -14,6 +14,7 @@ const PICKET_CATCH := 110.0             ## this close and slow, the outpost sets
 const PICKET_LIFT := 120.0              ## high enough to clear the outpost's roofs
 const AXIS_GAP := 40.0                  ## how far off a hub's axis its pads let you go
 
+const RING_TURN := 60.0               ## seconds for a hub's rings to go once round
 const DOCK_SPEED := 35.0
 const HAIL_RANGE := 450.0               ## how close to ask for docking
 const LOSE_RANGE := 800.0               ## clearance runs out this far away
@@ -36,7 +37,8 @@ var rock := "picket"            ## and the outpost
 var cleared := false
 var leaving := false            ## launched and not yet out of the door
 var inside := false             ## past the entrance
-var spin := 0.0                 ## hubs turn
+var spin := 0.0                 ## a hub's drum turns
+var ring := 0.0                 ## and so do the rings outside, faster
 var pad := -1                   ## the player's pad
 var _time := 0.0
 var _path := PackedVector3Array()
@@ -201,6 +203,7 @@ func step(delta: float, flight: Flight) -> String:
 	traffic.step(delta)
 	spin = wrapf(spin + delta * 0.035, 0.0, TAU)
 	traffic.turn = turn()
+	ring = wrapf(ring + delta * TAU / RING_TURN, 0.0, TAU)
 	match phase:
 		Phase.INBOUND:
 			return _inbound(delta, flight)
@@ -438,7 +441,7 @@ func _walls(flight: Flight) -> String:
 
 
 func _solid(flight: Flight, here: Port, local: Vector3) -> bool:
-	var move := here.push(local, SHIP_SIZE)
+	var move := here.push(local, SHIP_SIZE, ring)
 	if move.length() < 0.001:
 		return false
 	_push(flight, move.normalized(), move.length())
