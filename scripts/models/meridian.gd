@@ -577,6 +577,7 @@ func meridian_prime() -> Node3D:
 			var z := -1550.0 + i * 700.0
 			advert(Vector3(s * 440, 0, z), 560, 170, Vector3(s, 0, 0), texts[i * 2 if s < 0 else i * 2 + 1],
 				tints[i * 2 if s < 0 else i * 2 + 1], Color("#10202c") if tints[i * 2 if s < 0 else i * 2 + 1] == MINT else Color.WHITE)
+	ring_part()
 	for w: Array in [[-300.0, 1350.0], [380.0, 1750.0]]:
 		var z: float = w[0]
 		var radius: float = w[1]
@@ -597,6 +598,7 @@ func meridian_prime() -> Node3D:
 			box(out * (radius + 90 + h / 2.0) + Vector3(0, 0, z), Vector3(rng.randf_range(50, 100), h, rng.randf_range(60, 130)),
 				[WHITE, GREY, WHITE, BLUE][rng.randi_range(0, 3)], basis)
 			lamp(out * (radius + 100 + h) + Vector3(0, 0, z), CYAN if i % 3 else PINK, 30)
+	ring_part()
 	# Solar petals round the back.
 	for i in 8:
 		var a := TAU * (i + 0.5) / 8.0

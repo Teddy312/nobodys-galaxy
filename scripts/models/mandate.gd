@@ -615,8 +615,10 @@ func sunthrone() -> Node3D:
 			windows(flat + Vector3(0, 0, -1100), flat + Vector3(0, 0, -180), 30, 12, 16, out, AMBER, 0.45)
 			windows(out * 620 * cos(PI / 8.0) + basis.x * u * 2.0 + Vector3(0, 0, 1230),
 				out * 620 * cos(PI / 8.0) + basis.x * u * 2.0 + Vector3(0, 0, 1570), 10, 16, 18, out, AMBER, 0.55)
+	ring_part()
 	_wheel(-560, 1300, 6, PI / 2.0)
 	_wheel(300, 1750, 8, PI / 8.0)
+	ring_part()
 	# Gun decks on the stern fortress and four great radiator sails.
 	for i in 4:
 		var a := PI / 4.0 + PI / 2.0 * i

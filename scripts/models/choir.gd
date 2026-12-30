@@ -382,6 +382,7 @@ func unison() -> Node3D:
 		shard(out * 700 + Vector3(0, 0, 700), out * 900 + Vector3(0, 0, 2500), 90.0, 0.35, 4, MID)
 		seam(out * 330 + Vector3(0, 0, 1250), out * 735 + Vector3(0, 0, 1150), 14.0)
 	eye(Vector3(0, 300, -2310), 90.0, Vector3.FORWARD)
+	ring_part()
 	for ring_at: Array in [[-700.0, 1250.0, 12, 0.0], [350.0, 1800.0, 18, PI / 18.0]]:
 		var z: float = ring_at[0]
 		var radius: float = ring_at[1]
@@ -402,5 +403,6 @@ func unison() -> Node3D:
 			var a := TAU * k / 6.0 + turn
 			var out := Vector3(cos(a), sin(a), 0)
 			seam(out * 520 + Vector3(0, 0, z), out * (radius - 120) + Vector3(0, 0, z), 14.0)
+	ring_part()
 	voice(Vector3(0, 0, 2340), 150.0)
 	return finish()

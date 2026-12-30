@@ -463,7 +463,7 @@ func update(delta: float) -> void:
 		_build(_docking.shape())
 	_time += delta
 	if _wheel != null:
-		_wheel.rotation.z = _docking.spin
+		_wheel.rotation.z = _docking.ring
 	if _drum != null:
 		_drum.rotation.z = _docking.spin
 	# From beside or behind there is no looking in, so the hangar is not drawn.

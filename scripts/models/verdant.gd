@@ -451,6 +451,7 @@ func heartwood() -> Node3D:
 		var a := rng.randf() * TAU
 		var r := 362.0 + (130.0 if z > 250 and z < 800 else 0.0)
 		sac(Vector3(cos(a) * r, sin(a) * r, z), rng.randf_range(9, 18), GLOWV, i % 8 == 0)
+	ring_part()
 	for ring_at: Array in [[-600.0, 1300.0, 6, 0.0], [350.0, 1780.0, 8, PI / 8.0]]:
 		var z: float = ring_at[0]
 		var radius: float = ring_at[1]
@@ -468,6 +469,7 @@ func heartwood() -> Node3D:
 			lamps.append([mid, GLOWV, 150.0])
 			for t in [-1.0, 1.0]:
 				leaf(out * radius + Vector3(0, 0, z), out * (radius + 260) + side * (t * 300) + Vector3(0, 0, z - 40), 190.0, Vector3.FORWARD, LEAF if t < 0 else MOSS)
+	ring_part()
 	for p: Vector3 in _z_around(5, 1.0, 0.0, 0.3):
 		var out := Vector3(p.x, p.y, 0).normalized()
 		vine(out * 180 + Vector3(0, 0, 1300), out * 500 + Vector3(0, 0, 1500), out * 800 + Vector3(0, 0, 1450), out * 900 + Vector3(0, 0, 1600), 100.0, 40.0, BARK, 14)
