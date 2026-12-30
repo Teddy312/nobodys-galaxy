@@ -16,6 +16,11 @@ FACTIONS = {
         ('4-hub', 'capital hub', [
             ('meridian_prime', 'Meridian Prime', 'Hub, about 4.6 km long'),
             ('meridian_prime_back', 'Meridian Prime from behind', 'Two spinning wheels, solar petals')])]),
+    'clans': ('DRIFT CLANS', (232, 150, 80), [
+        ('1-small-and-medium', 'small, medium', [('magpie', 'Magpie fighter', 'Small, about 25 m'), ('mule', 'Mule scout', 'Small, about 40 m'), ('mastiff', 'Mastiff gunship', 'Medium, about 100 m'), ('packrat', 'Packrat salvage ship', 'Medium, about 200 m')]),
+        ('2-large-and-capital', 'large, capital', [('warhorse', 'Warhorse (two old warships welded together)', 'Large, about 520 m'), ('caravan', 'Caravan hauler', 'Large, about 660 m'), ('homestead', 'Homestead carrier', 'Capital, about 1.7 km'), ('wanderer', 'Wanderer family ark', 'Capital, about 2 km')]),
+        ('3-stations-and-outposts', 'stations, outposts', [('swap_meet', 'Swap Meet station', 'Station, about 1 km wide'), ('breaker_yard', "Breaker's yard", 'Station, about 700 m'), ('hideout', 'Hidden den in an asteroid', 'Outpost, about 500 m'), ('moon_camp', 'Camp over a small moon', 'Outpost, about 450 m wide')]),
+        ('4-hub', 'capital hub', [('moot', 'The Moot', 'Hub, about 4.2 km long'), ('moot_back', 'The Moot from behind', 'A ring of thirteen old hulls, patched sails')])]),
 }
 
 
