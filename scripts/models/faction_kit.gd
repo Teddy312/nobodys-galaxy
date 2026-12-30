@@ -53,7 +53,37 @@ func drive(at: Vector3, r: float, length: float, shell: Color, band: Color, hot:
 
 
 ## The finished model, with its glows.
+var _spare_tools := {}
+var _spare_lamps := []
+var _in_ring := false
+
+
+## Call before and after building a hub's rings: what is built in between becomes
+## its "Wheel", a part of its own that the station can turn.
+func ring_part() -> void:
+	var tools := _tools
+	_tools = _spare_tools
+	_spare_tools = tools
+	var lit := lamps
+	lamps = _spare_lamps
+	_spare_lamps = lit
+	_in_ring = not _in_ring
+
+
 func finish() -> Node3D:
+	assert(not _in_ring)
+	var node := _lit()
+	if not _spare_tools.is_empty():
+		ring_part()
+		var wheel := _lit()
+		wheel.name = "Wheel"
+		node.add_child(wheel)
+		_in_ring = false
+		_spare_tools = {}
+	return node
+
+
+func _lit() -> Node3D:
 	var node := assemble([])
 	for l: Array in lamps:
 		var c: Color = l[1]

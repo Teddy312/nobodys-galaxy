@@ -22,6 +22,7 @@ const PAD_ROWS := [180.0, 255.0, 330.0, 405.0, 480.0, 555.0, 630.0]
 const HUB_DOOR := 2300.0
 const HUB_TUNNEL := Drum.FRONT + HUB_DOOR
 const HUB_END := Drum.BACK + HUB_DOOR
+const WHEEL_MARGIN := 3.0
 const OUTPOST_SIZE := 320.0          ## the longest side of an outpost beside its deck
 const OUTPOST_TOP := 90.0            ## how high above the deck it stands
 const OUTPOST_GAP := 60.0            ## from the deck's middle to the outpost's face
@@ -38,6 +39,8 @@ var face := Vector2(105, 51)         ## the designed doorway, for the name over 
 var _template: Node3D
 var _tris := PackedVector3Array()    ## everything solid, three corners each
 var _grid := {}
+var _wheel_tris := PackedVector3Array()  ## a hub's rings, which turn
+var _wheel_grid := {}
 var _cell := 40.0
 
 
@@ -178,14 +181,17 @@ static func _bounds_of(model: Node3D) -> AABB:
 
 
 ## Gathers every triangle of a model, as placed.
-func _collect(node: Node3D, xf: Transform3D) -> void:
+func _collect(node: Node3D, xf: Transform3D, turning := false) -> void:
 	var mi := node as MeshInstance3D
 	if mi != null and mi.mesh is ArrayMesh:
 		var verts: PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-		_tris.append_array(xf * verts)
+		if turning:
+			_wheel_tris.append_array(xf * verts)
+		else:
+			_tris.append_array(xf * verts)
 	for child in node.get_children():
 		if child is Node3D:
-			_collect(child, xf * (child as Node3D).transform)
+			_collect(child, xf * (child as Node3D).transform, turning or child.name == "Wheel")
 
 
 ## Every lamp's glow of one colour in one draw call: a phone cannot afford hundreds.
@@ -219,35 +225,47 @@ static func _batch(node: Node3D) -> void:
 ## comes close.
 func ready_solid() -> void:
 	if _grid.is_empty():
-		_sort()
+		_sort(_tris, _grid)
+		_sort(_wheel_tris, _wheel_grid)
 
 
-func _sort() -> void:
-	for i in range(0, _tris.size(), 3):
-		var low := _tris[i].min(_tris[i + 1]).min(_tris[i + 2])
-		var high := _tris[i].max(_tris[i + 1]).max(_tris[i + 2])
+func _sort(tris: PackedVector3Array, grid: Dictionary) -> void:
+	for i in range(0, tris.size(), 3):
+		var low := tris[i].min(tris[i + 1]).min(tris[i + 2])
+		var high := tris[i].max(tris[i + 1]).max(tris[i + 2])
 		var a := Vector3i((low / _cell).floor())
 		var b := Vector3i((high / _cell).floor())
 		for x in range(a.x, b.x + 1):
 			for y in range(a.y, b.y + 1):
 				for z in range(a.z, b.z + 1):
 					var key := Vector3i(x, y, z)
-					if not _grid.has(key):
-						_grid[key] = PackedInt32Array()
-					_grid[key].append(i)
+					if not grid.has(key):
+						grid[key] = PackedInt32Array()
+					grid[key].append(i)
 
 
 ## How far a ship of radius "reach" at "at" has to move to be clear, or zero.
-func push(at: Vector3, reach: float) -> Vector3:
+## "turned" is how far round a hub's rings are.
+func push(at: Vector3, reach: float, turned := 0.0) -> Vector3:
 	ready_solid()
+	var moved := at + _push_out(_tris, _grid, at, reach)
+	if not _wheel_tris.is_empty():
+		var turn := Basis(Vector3.BACK, turned)
+		var local := turn.inverse() * moved
+		# A little extra room, as a ring can close on a ship from its side.
+		moved += turn * _push_out(_wheel_tris, _wheel_grid, local, reach + WHEEL_MARGIN)
+	return moved - at
+
+
+func _push_out(tris: PackedVector3Array, grid: Dictionary, at: Vector3, reach: float) -> Vector3:
 	var moved := at
 	var a := Vector3i(((at - Vector3.ONE * reach) / _cell).floor())
 	var b := Vector3i(((at + Vector3.ONE * reach) / _cell).floor())
 	for x in range(a.x, b.x + 1):
 		for y in range(a.y, b.y + 1):
 			for z in range(a.z, b.z + 1):
-				for i: int in _grid.get(Vector3i(x, y, z), PackedInt32Array()):
-					var close := closest(moved, _tris[i], _tris[i + 1], _tris[i + 2])
+				for i: int in grid.get(Vector3i(x, y, z), PackedInt32Array()):
+					var close := closest(moved, tris[i], tris[i + 1], tris[i + 2])
 					var off := moved - close
 					var far := off.length()
 					if far < reach and far > 0.001:
