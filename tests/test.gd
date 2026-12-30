@@ -2023,3 +2023,10 @@ func _war_fleets(main: Node) -> void:
 	main.debug.press(DebugMenu.war_rect().get_center())
 	check(not main.front.is_empty(), "the debug menu can bring a war here")
 	main.debug.close()
+	main.debug.open()
+	main.debug.press(DebugMenu.reset_rect().get_center())
+	main.debug.press(DebugMenu.confirm_rect().get_center())
+	await process_frame
+	check(not main.combat.battle and main.economy.contracts.all(func(j: Economy.Job) -> bool: return main.history.fronts(main.economy.clock).any(
+		func(f: Dictionary) -> bool: return f.id == j.serial)) and not main.economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "WAR"),
+		"resetting the galaxy leaves no old war behind")
