@@ -17,6 +17,7 @@ const ZOOM_MAX := 16.0
 const TAP_SLOP := 8.0
 
 var atlas: Atlas
+var history: History
 var here := 0
 var course := -1
 var fuel := 0.0
@@ -109,6 +110,18 @@ func close() -> void:
 	_fingers.clear()
 	closed.emit()
 	queue_redraw()
+
+
+## Turns the map to a system and picks it.
+func show_star(id: int) -> void:
+	selected = id
+	focus = atlas.at(id)
+	queue_redraw()
+
+
+## Who you believe holds a star: what you have heard, not what is so.
+func holder(id: int) -> int:
+	return history.known[id]
 
 
 ## Where a place in space lands on the glass.
@@ -266,7 +279,11 @@ func _draw() -> void:
 	for id: int in places:
 		var p: Vector2 = places[id]
 		var at := atlas.at(id)
-		var colour: Color = COLOURS[atlas.owner(id)] if atlas.settled(id) else DARK
+		var colour: Color = history.colour(holder(id)) if atlas.settled(id) else DARK
+		# A square in the old holder's colour marks a system that changed hands lately.
+		var was := history.lately(id)
+		if not was.is_empty():
+			draw_rect(Rect2((p - Vector2.ONE * 4.0).round(), Vector2.ONE * 8), history.colour(was.from), false, 1.0)
 		# A stem down to the plane shows how high or low it sits.
 		var foot := project(Vector3(at.x, 0, at.z))
 		if view.has_point(foot):
@@ -291,7 +308,7 @@ func _draw() -> void:
 		if taken.any(func(r: Rect2) -> bool: return r.intersects(box)):
 			continue
 		taken.append(box)
-		var colour: Color = Holo.CREAM if id == selected else (COLOURS[atlas.owner(id)] if atlas.settled(id) else DARK)
+		var colour: Color = Holo.CREAM if id == selected else (history.colour(holder(id)) if atlas.settled(id) else DARK)
 		Pixel.centred(self, at, text, 1, colour)
 	if places.has(here):
 		draw_arc(places[here], 7, 0, TAU, 16, Holo.GREEN, 1)
@@ -324,8 +341,16 @@ func _draw_info() -> void:
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
 	var colour := DARK
 	if atlas.settled(selected):
-		owner = Faction.NAMES[atlas.owner(selected)].to_upper()
-		colour = COLOURS[atlas.owner(selected)]
+		var power := holder(selected)
+		owner = history.power_name(power).to_upper()
+		colour = history.colour(power)
+		var was := history.lately(selected)
+		if not was.is_empty():
+			owner += " (WAS %s)" % history.power_name(was.from).to_upper()
+		var foes := history.foes(power)
+		if not foes.is_empty():
+			var war := "AT WAR"
+			Pixel.text(self, Vector2(r.end.x - 8 - Pixel.width(war, 1), r.position.y + 42), war, 1, Holo.RED)
 	Pixel.text(self, r.position + Vector2(8, 28), owner, 1, colour)
 	Pixel.text(self, r.position + Vector2(8, 42), "%s SUN  %d LY FROM SOL" % [look["class"], roundi(atlas.at(selected).length())], 1, Holo.BLUE)
 	Pixel.text(self, r.position + Vector2(8, 56), _way(), 1, Holo.ORANGE)

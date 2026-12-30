@@ -44,6 +44,8 @@ const LEFT_BEHIND := 3500.0
 
 var meeting: Trade.Hauler        ## the hauler the player has come to
 var atlas: Atlas
+var history: History
+var _holder := -1              ## who held this system when last looked
 var sky_time := 0.0              ## where the calendar has got to, for the orbits
 var sky_rate := 1.0              ## the debug menu can run the sky fast
 var debug: DebugMenu             ## null when the build leaves it out
@@ -106,6 +108,9 @@ func _ready() -> void:
 		_place_pods()
 		set_job_gps(job))
 	hangar.gps_asked.connect(set_job_gps)
+	hangar.star_asked.connect(func(id: int) -> void:
+		star_map.open(economy.system, economy.course)
+		star_map.show_star(id))
 	layer.add_child(hangar)
 	star_map.top_row = controls.top_row
 	star_map.course_set.connect(set_course)
@@ -165,8 +170,14 @@ func _begin(fresh: Economy) -> void:
 	economy.load_save(save_path)
 	if economy.galaxy_seed == 0:
 		economy.galaxy_seed = randi() % 1000000 + 1
-	if atlas == null or atlas.seed_value != economy.galaxy_seed:
+	# A galaxy that has already moved on is made afresh for another game.
+	if atlas == null or atlas.seed_value != economy.galaxy_seed or atlas.sim.month > 0:
 		atlas = Atlas.new(economy.galaxy_seed)
+	history = History.new(atlas)
+	if economy.history.is_empty():
+		history.begin(economy.clock)
+	else:
+		history.unpack(economy.history, economy.clock, Time.get_unix_time_from_system())
 	if economy.system < 0:
 		economy.settle_in(atlas.home())
 	jumping = 0.0
@@ -184,7 +195,11 @@ func _begin(fresh: Economy) -> void:
 	_find_lost_jobs()
 	_dress_system()
 	star_map.atlas = atlas
+	star_map.history = history
 	system_map.atlas = atlas
+	system_map.history = history
+	hangar.atlas = atlas
+	hangar.history = history
 	system_map.economy = economy
 	_show_course()
 	sky_time = today.call()
@@ -317,7 +332,9 @@ func _dress_system() -> void:
 	economy.picked = goal if there else ""
 	docking.traffic.belong(owner, economy.system)
 	combat.forget()
-	space.dress(look, (Faction.NAMES[owner] as String).to_upper())
+	_holder = atlas.stars[economy.system].owner
+	history.witness(economy.system)
+	space.dress(look, atlas.power(economy.last_settled if wild else economy.system).to_upper())
 
 
 ## The worlds a job from each station can send you to, nearest first. The one a station
@@ -591,7 +608,22 @@ func gate_distance() -> float:
 	return best
 
 
+## The galaxy's months go by; parked, you hear what has arrived.
+func _galaxy_step() -> void:
+	if history.advance(economy.clock):
+		var holder := atlas.stars[economy.system].owner
+		if holder != _holder:
+			_holder = holder
+			history.witness(economy.system)
+			_name_places(economy.system)
+			combat.say("%s NOW HOLDS THIS SYSTEM" % atlas.power(economy.system).to_upper(), 6.0)
+			sound.play("warning")
+	if docked and history.hear(economy.system if atlas.settled(economy.system) else economy.last_settled, economy.clock) > 0:
+		hangar.news_changed()
+
+
 func save() -> void:
+	economy.history = history.pack(economy.clock, Time.get_unix_time_from_system())
 	economy.hull = combat.hull
 	economy.ammo = combat.ammo
 	_upgrades()
@@ -622,6 +654,7 @@ func _parked(news: Array = []) -> void:
 	_station_takes_over()
 	docked = true
 	_ambush_due = false
+	history.hear(economy.system, economy.clock)
 	save()
 	hangar.open(news)
 	_look(0.0)
@@ -699,6 +732,7 @@ func _physics_process(delta: float) -> void:
 	controls.tick(delta)
 	_volumes()
 	economy.tick(delta)
+	_galaxy_step()
 	_turn_sky(delta)
 	_traffic_news()
 	star_map.fuel = economy.fuel

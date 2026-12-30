@@ -14,6 +14,7 @@ const NARROW := 66.0                   ## a column with nothing beside its bodie
 const WIDE := 124.0                    ## and one with stations beside them
 
 var atlas: Atlas
+var history: History
 var economy: Economy
 var system: StarSystem                 ## the one you are in
 var flight: Flight
@@ -384,7 +385,7 @@ func _draw() -> void:
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	var top := -art_origin().y / s
 	draw_rect(Rect2(0, minf(top, 0.0), 360, 780 - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 1.0))
-	var owner: Color = StarMap.COLOURS[atlas.owner(viewing)] if atlas.settled(viewing) else StarMap.DARK
+	var owner: Color = history.colour(history.known[viewing]) if atlas.settled(viewing) else StarMap.DARK
 	var shift := view_rect().position + scroll
 	for line: Array in _lines:
 		draw_line(line[0] + shift, line[1] + shift, Color(Holo.BLUE, 0.45), 1)

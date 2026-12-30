@@ -79,6 +79,10 @@ static func game_rect(i: int) -> Rect2:
 	return Rect2(24 + i * 106, 576, 100, 30)
 
 
+static func news_rect() -> Rect2:
+	return Rect2(24, 612, 312, 24)
+
+
 static func close_rect() -> Rect2:
 	return Rect2(110, 668, 140, 36)
 
@@ -151,6 +155,11 @@ func press(art: Vector2) -> void:
 	elif hit.call(day_rect()):
 		game.sky_time += 86400.0
 		note = "ONE DAY LATER"
+	elif hit.call(news_rect()):
+		game.history.skip(12, e.clock)
+		game._galaxy_step()
+		game.save()
+		note = "A YEAR OF WAR AND NEWS WENT BY"
 	elif hit.call(today_rect()):
 		game.sky_rate = 1.0
 		game.sky_time = game.today.call()
@@ -298,5 +307,6 @@ func _draw() -> void:
 	_heading(564, "GAME SPEED (EVERYTHING)")
 	for i in GAME_RATES.size():
 		_button(game_rect(i), "%dX" % int(GAME_RATES[i]), Engine.time_scale == GAME_RATES[i])
-	Pixel.centred(self, Vector2(180, 640), note, 1, Holo.GREEN)
+	_button(news_rect(), "GALAXY: PASS ONE YEAR")
+	Pixel.centred(self, Vector2(180, 650), note, 1, Holo.GREEN)
 	_button(close_rect(), "CLOSE")

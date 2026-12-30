@@ -252,6 +252,7 @@ func _run_all() -> void:
 	await _test_jobs(main, c)
 	await _test_cruise(main, c)
 	await _test_debug(main, c)
+	await _test_history(main, c)
 	_test_sway(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
@@ -1656,3 +1657,113 @@ func _test_debug(main: Node, c: Controls) -> void:
 	check(map.shown and not map.teleporting, "the ordinary star map is as before")
 	map.close()
 	await main.restart()
+
+
+## Borders move, wars are fought, and the news of it has to travel to you.
+func _test_history(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var h: History = main.history
+	var e: Economy = main.economy
+	var sim := atlas.sim
+	var home: int = atlas.home()
+	check(sim.month == History.PRELUDE and not sim.expands, "a new game finds the galaxy already at it")
+	var settled := sim.map.stars.filter(func(s: GalaxyMap.Star) -> bool: return s.owner >= 0).map(
+		func(s: GalaxyMap.Star) -> int: return s.id)
+	var stations := str(atlas.ports(home))
+
+	# A change far off is true at once, but known only when the news gets here.
+	var far := home
+	for id: int in settled:
+		if h.hops(home, id) > h.hops(home, far):
+			far = id
+	var was: int = h.known[far]
+	var now := (was + 1) % 5
+	h.pending.clear()
+	h.pending.append({"t": e.clock, "at": far, "month": sim.month, "star": far, "owner": now})
+	h.pending.append({"t": e.clock, "at": far, "month": sim.month, "text": "A TEST OF THE NEWS.", "weight": 2})
+	var wait := h.hops(home, far) * History.HOP
+	check(h.hear(home, e.clock + wait - 1.0) == 0 and h.known[far] != now, "far news is not here yet")
+	check(h.hear(home, e.clock + wait + 1.0) == 1 and h.known[far] == now and h.unread() >= 1,
+		"and then it is (%d gates)" % h.hops(home, far))
+	check(h.lately(far).from == was, "the map remembers who held it before")
+
+	# The months go by while you play, and the stations stay where they are.
+	var month := sim.month
+	e.clock = h.next + 1.0
+	main._galaxy_step()
+	check(sim.month == month + 1, "a month passes every %d seconds" % roundi(History.MONTH))
+	h.skip(240, e.clock)
+	var after := sim.map.stars.filter(func(s: GalaxyMap.Star) -> bool: return s.owner >= 0).map(
+		func(s: GalaxyMap.Star) -> int: return s.id)
+	check(after == settled and not sim.tharn_awake, "twenty years on nobody has moved in or out")
+	check(str(atlas.ports(home)) == stations and atlas.home() == home, "and every station is where it was")
+	var stale := 0
+	for id: int in settled:
+		stale += int(sim.map.stars[id].owner != h.known[id])
+	h.hear(home, e.clock)
+	var wrong := 0
+	for id: int in settled:
+		if id != far:
+			wrong += int(sim.map.stars[id].owner != h.known[id])
+	check(wrong == 0 and stale > 0 and not h.news.is_empty(), "heard in the end, the map is right (%d were out of date)" % stale)
+	check(h.news.size() <= History.KEPT and h.news[0].month >= h.news[-1].month, "the newest headline comes first")
+
+	# Saved and loaded, the galaxy carries on exactly as it would have.
+	main.save()
+	var again := Atlas.new(e.galaxy_seed)
+	var copy := History.new(again)
+	var loaded := Economy.new(3)
+	loaded.load_save(main.save_path)
+	copy.unpack(loaded.history, e.clock, float(loaded.history.at))
+	check(again.sim.month == sim.month and copy.known == h.known and copy.news.size() == h.news.size()
+		and copy.war_pairs().size() == h.war_pairs().size(), "what you know is saved")
+	sim.events.clear()
+	sim.run(3)
+	again.sim.run(3)
+	var same := true
+	for id: int in settled:
+		same = same and again.stars[id].owner == atlas.stars[id].owner
+	check(same and str(again.sim.events) == str(sim.events), "and the same things happen after loading")
+
+	# Time away counts, but only so much of it.
+	copy.unpack(loaded.history, e.clock, float(loaded.history.at) + 30.0 * 86400.0)
+	check(copy.sim.month == loaded.history.sim.month + History.AWAY_MOST, "a month away moves the galaxy two years")
+
+	# The news page on the station.
+	var menu: StationMenu = main.hangar
+	main.dock("kestrel")
+	var month_now := sim.month
+	main.debug.open()
+	main.debug.press(DebugMenu.news_rect().get_center())
+	check(sim.month == month_now + 12, "the debug menu can pass a year of news")
+	main.debug.close()
+	h.news.push_front({"month": sim.month + 100, "at": far, "text": "ANOTHER TEST.", "weight": 2, "new": true})
+	menu.press(menu.to_canvas(StationMenu.button_rect(StationMenu.BUTTONS.find("GALAXY NEWS")).get_center()))
+	check(menu.page == "GALAXY NEWS" and h.unread() == 0, "GALAXY NEWS opens and is read")
+	var rows := menu.news_rows()
+	var first := -1
+	for i in rows.size():
+		if first < 0 and rows[i].has("item"):
+			first = i
+	var at := Vector2.ZERO
+	menu.scroll = 0.0
+	menu.scroll = maxf(menu.row_rect(first).end.y - StationMenu.LIST.end.y, 0.0)
+	at = menu.to_canvas(menu.row_rect(first).get_center())
+	menu.press(at)
+	menu.release(at)
+	check(main.star_map.shown and main.star_map.selected == far, "tapping a headline shows the place on the map")
+	main.star_map.close()
+	menu.press(menu.to_canvas(StationMenu.LAUNCH_HIT.get_center()))
+	check(menu.page == "", "BACK returns to the menu")
+
+	# The system you are in changes hands under you.
+	sim.map.stars[home].owner = Faction.Culture.MANDATE
+	main._holder = Faction.Culture.COMBINE
+	e.clock = h.next + 1.0
+	sim.factions[0].capital = home
+	main._galaxy_step()
+	check(Law.LAWGIVER == atlas.owner(home) and atlas.home() == home, "the law is the new holder's")
+	await main.restart()
+	check(main.history.sim.month == History.PRELUDE, "starting over starts the galaxy over")

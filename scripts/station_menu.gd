@@ -8,15 +8,19 @@ signal restart_pressed
 signal changed                  ## something was bought, sold or taken: worth saving
 signal accepted(job: Economy.Job)
 signal gps_asked(job: Economy.Job)
+signal star_asked(system: int)   ## a headline was tapped: show where it happened
 
 ## In the cockpit picture's own 360x780 pixels.
 const PANEL := Rect2(14, 456, 332, 262)
 const TALK := Rect2(20, 482, 320, 66)
-const BUTTONS := ["MECHANIC", "DOCK CHIEF", "MARKET", "JOB BOARD", "BAR", "YOUR SHIP"]
+const BUTTONS := ["MECHANIC", "DOCK CHIEF", "MARKET", "JOB BOARD", "BAR", "YOUR SHIP", "GALAXY NEWS"]
 const LAUNCH_HIT := Rect2(90, 668, 180, 42)     ## also BACK on the inner pages
 const RESTART_HIT := Rect2(236, 640, 100, 20)
 ## The job board needs more room than the rest.
 const TALL := Rect2(14, 250, 332, 468)
+## The front page reaches up a row further, for the news button.
+const FRONT := Rect2(14, 422, 332, 296)
+const NEWS_LINE := 11.0
 const LIST := Rect2(20, 286, 320, 372)
 const ROW := 34.0
 const HEADING := 18.0
@@ -47,6 +51,10 @@ var combat: Combat
 var sound: Sound
 var docking: Docking
 var economy: Economy
+var atlas: Atlas
+var history: History
+var fresh := {}                 ## headlines that were new when the news page opened
+var _news_rows: Array = []      ## the news page laid out, kept until something changes
 var map_open := false          ## the star map is over the menu
 var page := ""                  ## "", "MARKET", "JOB BOARD" or "YOUR SHIP"
 var speaker := ""
@@ -77,7 +85,11 @@ func _ready() -> void:
 
 static func button_rect(i: int) -> Rect2:
 	@warning_ignore("integer_division")
-	return Rect2(20 + (i % 2) * 164, 556 + (i / 2) * 36, 156, 30)
+	var y := 522 + (i / 2) * 36
+	# The last one has a row to itself.
+	if i == BUTTONS.size() - 1 and i % 2 == 0:
+		return Rect2(20, y, 320, 30)
+	return Rect2(20 + (i % 2) * 164, y, 156, 30)
 
 
 static func buy_rect(good: int) -> Rect2:
@@ -112,19 +124,57 @@ func job_rows() -> Array:
 
 
 static func _height(row: Dictionary) -> float:
-	return HEADING if row.has("heading") else ROW
+	if row.has("item"):
+		return (row.lines.size() + 1) * NEWS_LINE + 10.0
+	return HEADING if row.has("heading") else NEWS_LINE + 2.0 if row.has("war") else ROW
+
+
+## The news page, top to bottom: the wars you have heard of, then the headlines.
+## {"heading"}, {"war"} or {"item", "lines", "when"}.
+func news_rows() -> Array:
+	if not _news_rows.is_empty():
+		return _news_rows
+	var rows := _news_rows
+	var pairs := history.war_pairs()
+	if not pairs.is_empty():
+		rows.append({"heading": "AT WAR"})
+		for pair: Array in pairs:
+			for line: String in _wrap("%s - %s" % [history.power_name(pair[0]), history.power_name(pair[1])], 50):
+				rows.append({"war": line, "colour": history.colour(pair[0])})
+	rows.append({"heading": "NEWS"})
+	if history.news.is_empty():
+		rows.append({"war": "NOTHING HAS REACHED US YET.", "colour": Holo.BLUE})
+	for item: Dictionary in history.news:
+		var ago: int = history.sim.month - int(item.month)
+		var away := history.hops(economy.system if atlas.settled(economy.system) else economy.last_settled, item.at)
+		var when := "%s AGO" % ("%d MONTH%s" % [ago, "" if ago == 1 else "S"] if ago < 24 else "%d YEARS" % (ago / 12))
+		if ago == 0:
+			when = "THIS MONTH"
+		when += ", HERE" if away == 0 else ", %d GATE%s AWAY" % [away, "" if away == 1 else "S"]
+		rows.append({"item": item, "lines": _wrap(item.text, 50), "when": when})
+	return rows
+
+
+## Something new has been heard: lay the news out again.
+func news_changed() -> void:
+	_news_rows = []
+	queue_redraw()
+
+
+func _rows() -> Array:
+	return news_rows() if page == "GALAXY NEWS" else job_rows()
 
 
 func _longest_scroll() -> float:
 	var total := 0.0
-	for row: Dictionary in job_rows():
+	for row: Dictionary in _rows():
 		total += _height(row)
 	return maxf(total - LIST.size.y, 0.0)
 
 
 ## Where a row is on the panel just now, in art pixels.
 func row_rect(i: int) -> Rect2:
-	var rows := job_rows()
+	var rows := _rows()
 	var y := LIST.position.y - scroll
 	for n in i:
 		y += _height(rows[n])
@@ -189,7 +239,7 @@ func tick(delta: float) -> void:
 
 ## Keeps the list's own window over its place on the panel.
 func _process(_delta: float) -> void:
-	_list.visible = visible and page == "JOB BOARD" and viewing == null and economy != null
+	_list.visible = visible and (page == "JOB BOARD" and viewing == null or page == "GALAXY NEWS") and economy != null
 	if not _list.visible:
 		return
 	_list.position = to_canvas(LIST.position)
@@ -253,6 +303,9 @@ func press(at: Vector2) -> void:
 			_press_jobs(art)
 		"YOUR SHIP":
 			_press_ship(art)
+		"GALAXY NEWS":
+			if LIST.has_point(art):
+				_touch_list(art)
 	queue_redraw()
 
 
@@ -284,9 +337,7 @@ func _press_market(art: Vector2) -> void:
 func _press_jobs(art: Vector2) -> void:
 	if viewing == null:
 		if LIST.has_point(art):
-			_down = art
-			_from = scroll
-			_dragged = false
+			_touch_list(art)
 		return
 	var mine := economy.jobs.has(viewing)
 	var slot: int = economy.boards[here()].find(viewing)
@@ -328,6 +379,12 @@ func _press_jobs(art: Vector2) -> void:
 		changed.emit()
 
 
+func _touch_list(art: Vector2) -> void:
+	_down = art
+	_from = scroll
+	_dragged = false
+
+
 func drag(at: Vector2) -> void:
 	if _down == null:
 		return
@@ -344,10 +401,14 @@ func release(at: Vector2) -> void:
 	drag(at)
 	var art: Vector2 = _down
 	_down = null
-	if _dragged or page != "JOB BOARD":
+	if _dragged or page != "JOB BOARD" and page != "GALAXY NEWS":
 		return
-	var rows := job_rows()
+	var rows := _rows()
 	for i in rows.size():
+		if rows[i].has("item") and row_rect(i).has_point(art):
+			sound.play("click")
+			star_asked.emit(rows[i].item.at)
+			return
 		if rows[i].has("job") and row_rect(i).has_point(art):
 			viewing = rows[i].job
 			note = ""
@@ -441,6 +502,14 @@ func _choose(what: String) -> void:
 			viewing = null
 			scroll = 0.0
 			_reward = []
+			if what == "GALAXY NEWS":
+				fresh = {}
+				for item: Dictionary in history.news:
+					if item.new:
+						fresh[item] = true
+				history.read_all()
+				news_changed()
+				changed.emit()
 
 
 ## Over a drink at an outpost you may hear where the pirates put in.
@@ -481,8 +550,8 @@ func _draw() -> void:
 		return
 	var s := art_scale()
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
-	var panel := PANEL
-	if page == "JOB BOARD":
+	var panel := FRONT if page == "" else PANEL
+	if page == "JOB BOARD" or page == "GALAXY NEWS":
 		panel = TALL
 	elif page == "MARKET" and not economy.loot.is_empty():
 		panel = Rect2(PANEL.position.x, 388, PANEL.size.x, PANEL.end.y - 388)
@@ -503,6 +572,8 @@ func _draw() -> void:
 			_draw_jobs()
 		"YOUR SHIP":
 			_draw_ship()
+		"GALAXY NEWS":
+			_write(22, 270, "TAP A HEADLINE TO SEE WHERE.", Holo.CYAN)
 
 	Pixel.plate(self, LAUNCH_HIT, Color("#b8551a"), Color("#ffb340"), Color("#5a2408"))
 	Pixel.centred(self, LAUNCH_HIT.get_center(), "LAUNCH" if page == "" else "BACK", 3, Holo.CREAM)
@@ -520,15 +591,19 @@ func _draw() -> void:
 
 
 func _draw_front() -> void:
-	Pixel.plate(self, TALK, Holo.GLASS, Holo.DIM, Holo.INK)
-	_write(TALK.position.x + 8, TALK.position.y + 7, speaker, Holo.ORANGE)
+	var talk := Rect2(TALK.position.x, FRONT.position.y + 26, TALK.size.x, TALK.size.y)
+	Pixel.plate(self, talk, Holo.GLASS, Holo.DIM, Holo.INK)
+	_write(talk.position.x + 8, talk.position.y + 7, speaker, Holo.ORANGE)
 	for i in lines.size():
-		_write(TALK.position.x + 8, TALK.position.y + 22 + i * 14, lines[i], Holo.CREAM)
+		_write(talk.position.x + 8, talk.position.y + 22 + i * 14, lines[i], Holo.CREAM)
 	for i in BUTTONS.size():
 		var text: String = BUTTONS[i]
 		if text == "JOB BOARD" and economy.jobs.any(economy.can_complete):
 			Pixel.plate(self, button_rect(i), Holo.GLASS, Holo.ORANGE, Holo.INK)
 			Pixel.centred(self, button_rect(i).get_center(), "JOB BOARD !", 1, Holo.ORANGE)
+		elif text == "GALAXY NEWS" and history.unread() > 0:
+			Pixel.plate(self, button_rect(i), Holo.GLASS, Holo.ORANGE, Holo.INK)
+			Pixel.centred(self, button_rect(i).get_center(), "GALAXY NEWS  %d NEW" % history.unread(), 1, Holo.ORANGE)
 		else:
 			_button(button_rect(i), text, true)
 
@@ -575,10 +650,24 @@ func _draw_jobs() -> void:
 func _draw_list() -> void:
 	var s := art_scale()
 	_list.draw_set_transform(-LIST.position * s, 0.0, Vector2(s, s))
-	var rows := job_rows()
+	var rows := _rows()
 	for i in rows.size():
 		var r := row_rect(i)
 		if r.end.y < LIST.position.y or r.position.y > LIST.end.y:
+			continue
+		if rows[i].has("war"):
+			Pixel.text(_list, r.position + Vector2(7, 3), rows[i].war, 1, rows[i].colour)
+			continue
+		if rows[i].has("item"):
+			var item: Dictionary = rows[i].item
+			var plate := Rect2(r.position, Vector2(r.size.x - 6, r.size.y - 2))
+			var new_one := fresh.has(item)
+			Pixel.plate(_list, plate, Holo.GLASS, Holo.ORANGE if new_one else Holo.DIM, Holo.INK)
+			var y := plate.position.y + 5
+			for line: String in rows[i].lines:
+				Pixel.text(_list, Vector2(plate.position.x + 6, y), line, 1, Holo.LIGHT if item.weight >= 2 else Holo.CREAM)
+				y += NEWS_LINE
+			Pixel.text(_list, Vector2(plate.position.x + 6, y), rows[i].when, 1, Holo.BLUE)
 			continue
 		if rows[i].has("heading"):
 			Pixel.text(_list, Vector2(r.position.x + 2, r.position.y + 7), rows[i].heading, 1, Holo.ORANGE)

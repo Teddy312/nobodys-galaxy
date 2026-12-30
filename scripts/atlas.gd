@@ -26,12 +26,18 @@ var sim: GalaxySim
 var stars: Array[GalaxyMap.Star]
 var _gates := {}               ## settled id -> Array[int]
 var hubs := {}                 ## system id -> true
+## Borders move as the game goes on; these stay as they were when the galaxy was made.
+var _capitals := {}
+var _home := 0
 
 
 func _init(new_seed: int) -> void:
 	seed_value = new_seed
 	sim = GalaxySim.new(new_seed)
 	stars = sim.map.stars
+	for f in sim.factions:
+		_capitals[f.capital] = true
+	_home = sim.factions[Faction.Culture.COMBINE].capital
 	_link_gates()
 	_pick_hubs()
 
@@ -51,9 +57,9 @@ func _pick_hubs() -> void:
 		hubs[id] = true
 
 
-## Whether a system is one of the five powers' capitals.
+## Whether a system was one of the five powers' capitals.
 func capital(id: int) -> bool:
-	return sim.factions.any(func(f: Variant) -> bool: return f.capital == id)
+	return _capitals.has(id)
 
 
 ## Where you can dock in a system, the main station first: one to three stations with a
@@ -127,13 +133,20 @@ func settled(id: int) -> bool:
 	return stars[id].owner >= 0
 
 
+## The culture that holds a system now, or -1. A breakaway keeps its parent's ways.
 func owner(id: int) -> int:
-	return stars[id].owner
+	var power := stars[id].owner
+	return -1 if power < 0 else int(sim.factions[power].culture)
+
+
+## The name of the power that holds it, which may be a breakaway.
+func power(id: int) -> String:
+	return "" if stars[id].owner < 0 else sim.factions[stars[id].owner].name
 
 
 ## Where a new pilot starts: the Combine's capital.
 func home() -> int:
-	return sim.factions[Faction.Culture.COMBINE].capital
+	return _home
 
 
 ## The systems a gate here leads to.

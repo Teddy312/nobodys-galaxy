@@ -134,6 +134,7 @@ var system := -1                 ## the star system you are in
 var course := -1                 ## the system you have set a course for
 var elsewhere := {}              ## system -> its market as you left it
 var dens := {}                   ## system -> true once someone has told you of its den
+var history := {}                ## the galaxy's doings, as History packs them
 const TANK := 50.0               ## light years of fuel the jump drive holds
 const FUEL_PRICE := 2            ## credits for a light year of it
 const RESCUE_PRICE := 200
@@ -749,6 +750,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "seed", galaxy_seed)
 	cfg.set_value("galaxy", "shape", SHAPE)
 	cfg.set_value("galaxy", "dens", dens)
+	cfg.set_value("galaxy", "history", history)
 	cfg.set_value("galaxy", "system", system)
 	cfg.set_value("galaxy", "course", course)
 	cfg.set_value("galaxy", "goal_system", goal_system)
@@ -804,6 +806,7 @@ func load_save(path := SAVE_PATH) -> bool:
 		jobs.append(job)
 	loot.assign(cfg.get_value("ship", "loot", []))
 	dens = cfg.get_value("galaxy", "dens", {})
+	history = cfg.get_value("galaxy", "history", {})
 	if galaxy_seed != 0 and cfg.get_value("galaxy", "shape", 1) != SHAPE:
 		_move_house()
 	return true
@@ -816,6 +819,7 @@ func _move_house() -> void:
 	last_settled = -1
 	elsewhere = {}
 	dens = {}
+	history = {}
 	seen = {}
 	port = "kestrel"
 	natural = HOME_NATURAL.duplicate(true)
