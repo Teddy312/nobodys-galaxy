@@ -79,6 +79,21 @@ Green circle: where the ship is really going. Amber arrow: your course.
   and the planet, moon and stars are painted by `scripts/sky_3d.gd`.
   `tools/cruise/run.gd` flies the autopilot 500 times each way.
 
+## The galaxy and its gates
+
+A new game makes a galaxy of 300 star systems, 60 of them settled. The near real
+stars sit in their real places. You start at Kestrel in the Meridian Combine's
+capital system.
+
+- **MAP** (top right) opens the star map, docked or flying. Drag to turn it, pinch
+  or use + and - to zoom, tap a star. A tap or swipe up on the dashboard's MAP
+  page opens it too. The ship flies on while you look.
+- Settled systems are coloured by faction and joined by gates. **SET COURSE** on
+  one, then fly (or cruise) to your system's gate and through the ring. A course
+  several jumps long is taken one gate at a time.
+- Every system has its own station, outpost, sun, planets, owner and prices.
+- Unsettled stars cannot be reached yet.
+
 ## Trading, jobs and upgrades
 
 - Two places: Kestrel Station, which orbits the planet Tallow, and the small
@@ -118,9 +133,9 @@ Signing keys are never stored in this repository. Pass them with the
 ## The living galaxy (side test)
 
 `scripts/galaxy/` runs the whole galaxy as numbers, with no graphics and no
-player: the five factions, their wars and breakaways, and the Tharn. One step is
-one game month, and a seed always gives the same history. The playable game does
-not use it yet; the living bubble (stage 2) is meant to build on it.
+player: the five factions, their wars and breakaways, and the Tharn. The game
+uses its stars and starting borders; its wars are not playing out in it yet. One step is
+one game month, and a seed always gives the same history.
 
     godot --headless --path . -s tools/galaxy/run.gd -- --from=40000 --count=500
     godot --headless --path . -s tools/galaxy/run.gd -- --story=40050

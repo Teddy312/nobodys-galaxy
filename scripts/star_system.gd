@@ -6,9 +6,9 @@
 class_name StarSystem
 extends RefCounted
 
-const STATIONS := ["kestrel", "picket"]
+const STATIONS := ["kestrel", "picket", "gate"]
 const BODIES := ["planet", "moon"]
-const NAMES := {"kestrel": "KESTREL", "picket": "PICKET", "planet": "TALLOW", "moon": "CINDER", "distress": "MAYDAY"}
+static var NAMES := {"kestrel": "KESTREL", "picket": "PICKET", "planet": "TALLOW", "moon": "CINDER", "distress": "MAYDAY", "gate": "GATE"}
 const RADIUS := {"planet": 100000.0, "moon": 30000.0}
 const FLOOR := {"planet": 3000.0, "moon": 1000.0}   ## no flying lower than this
 const NEAR := 20000.0           ## this close to something, positions are measured from it
@@ -18,9 +18,11 @@ const ORBITS := {
 	"kestrel": {"round": "planet", "at": Vector3(108000, 45000, 137000), "period": 2400.0},
 	"moon": {"round": "planet", "at": Vector3(300000, 56000, -396000), "period": 10800.0},
 	"picket": {"round": "moon", "at": Vector3(30000, 8000, 46000), "period": 1800.0},
+	"gate": {"round": "planet", "at": Vector3(-170000, 30000, 100000), "period": 1.0e12},
 }
 
 var time := 0.0
+var turn := 0.0                 ## how this system's orbits are swung round
 var anchor := "kestrel"
 var offset := Vector3.ZERO      ## only used far from everything
 var mark := Vector3.ZERO        ## where a cry for help comes from, from the planet's middle
@@ -34,7 +36,7 @@ func orbit_position(name: String) -> Vector3:
 	if not ORBITS.has(name):
 		return Vector3.ZERO
 	var o: Dictionary = ORBITS[name]
-	var start: Vector3 = o.at
+	var start: Vector3 = (o.at as Vector3).rotated(Vector3.UP, turn)
 	var out := start.normalized()
 	var axis := (Vector3.UP - out * out.y).normalized()
 	return orbit_position(o.round) + start.rotated(axis, fmod(time / o.period, 1.0) * TAU)

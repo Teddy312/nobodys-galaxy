@@ -26,7 +26,9 @@ var _ambush_due := false       ## this trip has not been looked over by pirates 
 var _ambush_at := AMBUSH_NEAR  ## how far along they are waiting
 var _towing := false
 ## Pirates keep their distance from the two places.
-const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0}
+const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0, "gate": 1500.0}
+const GATE_CATCH := 70.0         ## fly this close to the middle of the ring to go through
+const JUMP_TIME := 6.0           ## seconds in the tunnel
 const PATROL_REACH := 3500.0     ## Kestrel's patrol does not go further than this to fetch you
 const PATROL_AFTER := 6.0        ## seconds from the crime to the patrol's arrival
 const PATROL_AGAIN := 30.0       ## and before another one, if you shoot them down
@@ -36,6 +38,10 @@ const MEET := 2000.0             ## this close, a hauler in trouble becomes real
 const LEFT_BEHIND := 3500.0
 
 var meeting: Trade.Hauler        ## the hauler the player has come to
+var atlas: Atlas
+var star_map := StarMap.new()
+var jumping := 0.0               ## seconds left in the gate tunnel
+var jump_to := -1
 var patrol_due := -1.0
 var answer_left := 0.0
 
@@ -85,6 +91,17 @@ func _ready() -> void:
 	hangar.restart_pressed.connect(restart)
 	hangar.changed.connect(save)
 	layer.add_child(hangar)
+	star_map.top_row = controls.top_row
+	star_map.course_set.connect(set_course)
+	star_map.opened.connect(func() -> void:
+		controls.release_all()
+		controls.map_open = true
+		hangar.map_open = true)
+	star_map.closed.connect(func() -> void:
+		controls.map_open = false
+		hangar.map_open = false)
+	controls.open_map = func() -> void: star_map.open(economy.system, economy.course)
+	layer.add_child(star_map)
 	rng.randomize()
 	_begin(Economy.new())
 
@@ -96,7 +113,22 @@ func _ready() -> void:
 
 func _begin(fresh: Economy) -> void:
 	economy = fresh
+	Law.OWNERS = {"kestrel": Faction.Culture.COMBINE, "picket": Faction.Culture.CLANS}
+	Law.LAWGIVER = Faction.Culture.COMBINE
+	Economy.PORT_SHORT = {"kestrel": "KESTREL", "picket": "PICKET"}
 	economy.load_save(save_path)
+	if economy.galaxy_seed == 0:
+		economy.galaxy_seed = randi() % 1000000 + 1
+	if atlas == null or atlas.seed_value != economy.galaxy_seed:
+		atlas = Atlas.new(economy.galaxy_seed)
+	if economy.system < 0:
+		economy.settle_in(atlas.home())
+	jumping = 0.0
+	controls.jumping = 0.0
+	_name_places(economy.system)
+	_dress_system()
+	star_map.atlas = atlas
+	_show_course()
 	docking.system.time = economy.clock
 	controls.economy = economy
 	hangar.economy = economy
@@ -113,9 +145,108 @@ func _begin(fresh: Economy) -> void:
 
 func restart() -> void:
 	DirAccess.remove_absolute(save_path)
-	_begin(Economy.new())
+	var galaxy := economy.galaxy_seed
+	var fresh := Economy.new()
+	fresh.galaxy_seed = galaxy
+	star_map.close()
+	_begin(fresh)
 	combat.wave = 0
 	dock("kestrel")
+
+
+## The names and owners of the system, before anything is written with them.
+func _name_places(id: int) -> void:
+	var look := atlas.look(id)
+	var owner := atlas.owner(id)
+	Law.OWNERS = {"kestrel": owner, "picket": Faction.Culture.CLANS if id == atlas.home() else owner}
+	Law.LAWGIVER = owner
+	var rock: String = (look.outpost as String).trim_suffix(" ROCK")
+	Economy.PORT_NAMES = {"kestrel": "%s STATION" % look.station, "picket": look.outpost}
+	Economy.PORT_SHORT = {"kestrel": look.station, "picket": rock}
+	StarSystem.NAMES = {"kestrel": look.station, "picket": rock, "planet": look.planet, "moon": look.moon,
+		"distress": "MAYDAY", "gate": "GATE"}
+
+
+func _dress_system() -> void:
+	var look := atlas.look(economy.system)
+	var owner := atlas.owner(economy.system)
+	docking.system.turn = look.turn
+	docking.system.marked = false
+	docking.traffic.belong(owner, economy.system)
+	combat.forget()
+	space.dress(look, (Faction.NAMES[owner] as String).to_upper())
+
+
+## Sets where the gates are to take you; -1 for nowhere.
+func set_course(to: int) -> void:
+	economy.course = to
+	star_map.course = to
+	_show_course()
+	if to >= 0:
+		combat.say("COURSE SET. FIND THE GATE")
+	save()
+
+
+func _show_course() -> void:
+	star_map.here = economy.system
+	star_map.course = economy.course
+	var path: Array = atlas.route(economy.system, economy.course) if economy.course >= 0 else []
+	controls.course_text = "" if path.is_empty() else "GATE TO %s  (%d)" % [atlas.stars[path[0]].name.to_upper(), path.size()]
+
+
+## Into the ring: the tunnel plays in the window while the other side is got ready.
+func start_jump() -> void:
+	var path := atlas.route(economy.system, economy.course)
+	if path.is_empty():
+		return
+	jump_to = path[0]
+	jumping = JUMP_TIME
+	controls.jumping = jumping
+	cruise.stop()
+	controls.release_all()
+	controls.set_armed(false)
+	controls.hunting = false
+	combat.leave()
+	if meeting != null:
+		_end_meeting()
+	patrol_due = -1.0
+	_ambush_due = false
+	combat.say("GATE TRANSIT TO %s" % atlas.stars[jump_to].name.to_upper(), JUMP_TIME)
+	sound.play("launch")
+	Input.vibrate_handheld(200)
+
+
+## Out of the other ring.
+func _come_out() -> void:
+	_name_places(jump_to)
+	economy.travel(jump_to, atlas.natural(jump_to))
+	economy.port = "kestrel"
+	if economy.course == economy.system:
+		economy.course = -1
+	_dress_system()
+	_shift(docking.system.reframe("gate"))
+	# Out of the ring, nose towards the station.
+	var out := (docking.mouth() - docking.system.local("gate")).normalized()
+	flight.position = docking.system.local("gate") + out * 160.0
+	flight.basis = Basis.looking_at(out)
+	flight.throttle = 0.5
+	flight.velocity = out * flight.throttle * flight.top_speed
+	_show_course()
+	combat.say("ARRIVED: %s" % atlas.stars[economy.system].name.to_upper(), 5.0)
+	sound.play("cleared")
+	controls.damage.shake(4.0)
+	save()
+
+
+## Is the ship at the ring, and does it have somewhere to go?
+func _gate() -> void:
+	if cruise.cruising() or combat.lost > 0.0:
+		return
+	var distance := flight.position.distance_to(docking.system.local("gate"))
+	if distance < GATE_CATCH and economy.course >= 0:
+		start_jump()
+	elif distance < 200.0 and economy.course < 0 and combat.message == "":
+		combat.say("SET A COURSE ON THE MAP")
 
 
 func save() -> void:
@@ -193,6 +324,7 @@ func _layout() -> void:
 	var size := get_viewport().get_visible_rect().size
 	controls.size = size
 	hangar.size = size
+	star_map.size = size
 	var view := controls.view_rect()
 	_screen.position = view.position
 	_screen.size = view.size
@@ -212,6 +344,16 @@ func _physics_process(delta: float) -> void:
 	# The stations and the moon move round with the game's clock.
 	docking.system.time = economy.clock
 	_traffic_news()
+	if jumping > 0.0:
+		jumping -= delta
+		controls.jumping = jumping
+		if jumping <= 0.0:
+			_come_out()
+		combat.fade_message(delta)
+		sound.engine(true, 1.6, 1.0, false)
+		space.advance(flight, delta)
+		controls.queue_redraw()
+		return
 	if docked:
 		economy.notes.clear()
 	controls.active = docking.phase == Docking.Phase.FREE
@@ -244,7 +386,7 @@ func _physics_process(delta: float) -> void:
 			sound.play("cleared")
 			combat.say("STATION HAS CONTROL")
 		"exited":
-			combat.say("CLEAR OF %s" % Docking.NAME)
+			combat.say("CLEAR OF %s" % Economy.PORT_NAMES.kestrel)
 		"slow down":
 			if controls.flash <= 0.0 and combat.message == "":
 				combat.say("SLOW TO %d" % roundi(Docking.DOCK_SPEED))
@@ -284,6 +426,7 @@ func _physics_process(delta: float) -> void:
 		combat_view.advance(combat, delta, flight.position)
 		_feel()
 		_trouble()
+		_gate()
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
@@ -336,7 +479,7 @@ func _trouble() -> void:
 	var home := flight.position.distance_to(docking.mouth())
 	var away := flight.position.distance_to(docking.picket())
 	# Close to a station, pirates stay away. Armed, they find you once you are clear of it.
-	if home < PATROLLED.kestrel or away < PATROLLED.picket:
+	if home < PATROLLED.kestrel or away < PATROLLED.picket or flight.position.distance_to(docking.system.local("gate")) < PATROLLED.gate:
 		if combat.ambush == 0:
 			combat.countdown = -1.0
 	elif controls.armed and controls.hunting:

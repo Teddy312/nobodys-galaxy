@@ -120,6 +120,18 @@ func docked_count() -> int:
 	return count
 
 
+## Another system: other people's ships call at its station.
+func belong(owner: int, system: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d ships" % system)
+	for i in ships.size():
+		var ship := ships[i]
+		var caller: int = CALLERS[i % CALLERS.size()]
+		ship.faction = owner if caller == Faction.Culture.COMBINE else caller
+		ship.name = "%s %d" % [NAMES[rng.randi() % NAMES.size()], rng.randi_range(2, 91)]
+		ship.fleeing = false
+
+
 ## Under attack: drop everything and run for open space.
 func flee(ship: Ship) -> void:
 	if ship.fleeing or ship.state == State.AWAY:

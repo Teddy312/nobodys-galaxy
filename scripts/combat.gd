@@ -175,6 +175,12 @@ func watch(traffic: Traffic, mouth: Vector3, delta: float) -> void:
 		target = pirates[0] if not pirates.is_empty() else null
 
 
+## Nobody here remembers you: these are other ships.
+func forget() -> void:
+	_known.clear()
+	civilians.clear()
+
+
 ## The bill is settled: attacking any of them again is a new offence.
 func forgive() -> void:
 	for p: Pirate in _known.values():

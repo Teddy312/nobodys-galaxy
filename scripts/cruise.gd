@@ -19,7 +19,7 @@ const HOLD_LOW := 0.45       ## the throttle between these two holds the speed
 const HOLD_HIGH := 0.55
 
 ## Mass lock: nobody can cruise within this far of the middle of a place, and cruise ends there.
-const LOCK := {"kestrel": 1100.0, "picket": 500.0, "planet": 112000.0, "moon": 35000.0, "distress": 500.0}
+const LOCK := {"kestrel": 1100.0, "picket": 500.0, "planet": 112000.0, "moon": 35000.0, "distress": 500.0, "gate": 700.0}
 
 var system := StarSystem.new()
 var state := State.OFF

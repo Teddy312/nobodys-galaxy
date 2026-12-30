@@ -31,6 +31,12 @@ var settle: Callable        ## pays the bounty
 var card_time := 0.0        ## seconds the bounty card stays up after a refusal
 var answer_left: Callable   ## seconds the patrol still waits
 var hunting := false        ## armed near a station: pirates find you once you are clear
+var map_open := false       ## the star map has the screen
+var open_map: Callable
+var jumping := 0.0          ## seconds left in a gate tunnel
+var course_text := ""
+var _swipe_y := 0.0
+var _swipe_time := 0.0
 
 var _stick_finger := -1
 var _stick_origin := Vector2.ZERO
@@ -105,7 +111,7 @@ func reset_rect() -> Rect2:
 
 
 func _input(event: InputEvent) -> void:
-	if flight == null or not active:
+	if flight == null or not active or map_open:
 		return
 	if event is InputEventScreenTouch:
 		# Our _input gets window coordinates; bring them into canvas units.
@@ -121,6 +127,7 @@ func _input(event: InputEvent) -> void:
 func tick(delta: float) -> void:
 	_drift_time += delta
 	card_time = maxf(card_time - delta, 0.0)
+	_swipe_time += delta
 	for finger in _taps:
 		_taps[finger][1] += delta
 
@@ -137,6 +144,8 @@ func press(finger: int, at: Vector2) -> void:
 		return
 	if card_shown() and pay_rect().grow(4).has_point(art):
 		settle.call()
+		return
+	if jumping > 0.0 and (Cockpit.ARM_HIT.has_point(art) or Cockpit.CRUISE_HIT.has_point(art)):
 		return
 	if cruise_shown() and Cockpit.CRUISE_HIT.has_point(art):
 		_press_cruise()
@@ -164,7 +173,7 @@ func press(finger: int, at: Vector2) -> void:
 			sound.play("deny")
 			return
 		docking.hail(flight)
-		combat.say("CLEARED TO DOCK" if docking.cleared_for == "kestrel" else "PICKET: COME ON DOWN")
+		combat.say("CLEARED TO DOCK" if docking.cleared_for == "kestrel" else "%s: COME ON DOWN" % Economy.PORT_SHORT.picket)
 		sound.play("cleared")
 		Input.vibrate_handheld(30)
 		return
@@ -193,6 +202,8 @@ func press(finger: int, at: Vector2) -> void:
 		elif _swipe_finger < 0:
 			_swipe_finger = finger
 			_swipe_from = at.x
+			_swipe_y = at.y
+			_swipe_time = 0.0
 	elif art.y < 450.0 and (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE):
 		_taps[finger] = [at, 0.0]
 	elif _stick_finger < 0 and art.x < Cockpit.STEER_EDGE:
@@ -238,7 +249,7 @@ func _press_cruise() -> void:
 		return
 	release_all()
 	set_armed(false)
-	cruise.engage(flight, Economy.other(economy.port))
+	cruise.engage(flight, "gate" if economy.course >= 0 else Economy.other(economy.port))
 	sound.play("arm")
 	Input.vibrate_handheld(30)
 
@@ -274,7 +285,8 @@ func set_armed(value: bool) -> void:
 
 func _clear_of_stations() -> bool:
 	return flight.position.distance_to(docking.mouth()) >= Main.PATROLLED.kestrel \
-		and flight.position.distance_to(docking.picket()) >= Main.PATROLLED.picket
+		and flight.position.distance_to(docking.picket()) >= Main.PATROLLED.picket \
+		and flight.position.distance_to(docking.system.local("gate")) >= Main.PATROLLED.gate
 
 
 func card_shown() -> bool:
@@ -330,6 +342,10 @@ func drag(finger: int, at: Vector2) -> void:
 		flight.stick = Vector2(offset.x, up)
 	elif finger == _throttle_finger:
 		_set_throttle(to_art(at).y)
+	elif finger == _swipe_finger and Screens.PAGES[page] == "MAP" and _swipe_y - at.y >= SWIPE:
+		# A swipe up on the map page opens the whole galaxy.
+		_swipe_finger = -1
+		open_map.call()
 	elif finger == _swipe_finger and absf(at.x - _swipe_from) >= SWIPE:
 		# Swiping left brings the next screen in, like turning a page.
 		page = posmod(page - int(signf(at.x - _swipe_from)), Screens.PAGES.size())
@@ -360,10 +376,13 @@ func release(finger: int) -> void:
 		missile_held = false
 	elif finger == _swipe_finger:
 		_swipe_finger = -1
+		if _swipe_time < TAP_TIME and Screens.PAGES[page] == "MAP" and open_map.is_valid():
+			open_map.call()
 
 
 ## Lets go of everything, for when the app is paused or the panel opens.
 func release_all() -> void:
+	_swipe_time = TAP_TIME
 	for finger in [_stick_finger, _throttle_finger, _drift_finger, _fire_finger, _missile_finger, _swipe_finger]:
 		if finger >= 0:
 			release(finger)
@@ -503,12 +522,17 @@ func _draw_hud() -> void:
 	if not active:
 		# The station is flying, or the ship is parked.
 		if docking.phase != Docking.Phase.PARKED:
-			var landing := "LANDING AT PICKET ROCK" if docking.port == "picket" else "LANDING ON PAD %02d" % (docking.pad + 1)
+			var landing := "LANDING AT %s" % Economy.PORT_NAMES.picket if docking.port == "picket" else "LANDING ON PAD %02d" % (docking.pad + 1)
 			var doing := "LIFTING OFF" if docking.phase == Docking.Phase.LIFTING else landing
 			Pixel.centred(self, Vector2(180, top_row() + 52), "STATION HAS CONTROL", 1, Holo.GREEN)
 			Pixel.centred(self, Vector2(180, top_row() + 70), doing, 1, Holo.CREAM)
 		return
+	if jumping > 0.0:
+		Pixel.centred(self, Vector2(180, top_row() + 70), combat.message, 1, Holo.CREAM)
+		return
 	_draw_cruise()
+	if course_text != "" and not combat.fighting() and not cruise.active():
+		Pixel.centred(self, Vector2(180, top_row() + 134), course_text, 1, Holo.CYAN)
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
 		Pixel.centred(self, Vector2(180, top_row() + 118), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
@@ -600,6 +624,21 @@ func _draw_course_mark(place: String, color := Holo.ORANGE) -> void:
 	var cry := place == "distress"
 	Pixel.centred(self, p + Vector2(0, 16 if cry else -24), "%s %s" % [StarSystem.NAMES[place], far(distance)], 1, Holo.RED if cry else Holo.CREAM)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+## Rings rushing out of the middle while the gate carries you.
+func _draw_tunnel(c: Vector2) -> void:
+	var s := art_scale()
+	var clock := Time.get_ticks_msec() / 1000.0
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#050a1e"))
+	for i in 14:
+		var run := fposmod(clock * 0.9 + i / 14.0, 1.0)
+		draw_arc(c, (12.0 + run * run * 420.0) * s, 0, TAU, 40, Color(Holo.CYAN if i % 3 else Holo.BLUE, 0.15 + 0.7 * run), (1.0 + 7.0 * run) * s)
+	for i in 36:
+		var dir := Vector2.from_angle(i * 2.39996 + clock * 0.4)
+		var run := fposmod(clock * (0.8 + 0.06 * (i % 5)) + i * 0.137, 1.0)
+		var from := (20.0 + run * run * 340.0) * s
+		draw_line(c + dir * from, c + dir * (from + 70.0 * run * s), Color(0.9, 0.95, 1.0, run), s * 2.0)
 
 
 ## Light streaming past the glass while the drive is running.
@@ -697,9 +736,14 @@ func _pointer(world: Vector3, color: Color) -> void:
 	draw_colored_polygon(PackedVector2Array([tip + dir * 30, tip - dir * 20 + side, tip - dir * 20 - side]), color)
 
 
+## The gate once a course is set, else the place you did not last leave.
+func _usual_course() -> String:
+	return "gate" if economy.course >= 0 else Economy.other(economy.port)
+
+
 ## Where you are headed: the drive's target, or the place you did not last leave.
 func course_point() -> Vector3:
-	return _place_at(cruise.target if cruise.active() else Economy.other(economy.port))
+	return _place_at(cruise.target if cruise.active() else _usual_course())
 
 
 ## Marks on the glass, drawn under the cockpit picture so its frame covers them.
@@ -727,6 +771,11 @@ func _draw_window_marks() -> void:
 	# Cleared to dock, the arrow leads to the front of the entrance, then into it.
 	# Leaving, it leads back out. The course to the other place steps aside for both, and for a fight.
 	var off := flight.position - docking.mouth()
+	if jumping > 0.0:
+		_draw_tunnel(c)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
+		_art_space()
+		return
 	if cruise.cruising():
 		_draw_streaks(c)
 	if docking.leaving:
@@ -747,7 +796,7 @@ func _draw_window_marks() -> void:
 			if flight.position.distance_to(cry) > Docking.HAIL_RANGE:
 				_pointer(cry, Holo.RED)
 	if not docking.leaving and not docking.cleared:
-		var heading: String = cruise.target if cruise.active() else Economy.other(economy.port)
+		var heading: String = cruise.target if cruise.active() else _usual_course()
 		if combat.convoy == null:
 			_draw_course_mark(heading)
 		if docking.system.marked and heading != "distress":

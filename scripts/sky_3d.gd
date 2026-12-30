@@ -15,6 +15,15 @@ uniform float planet_far = 3.0;   // distance over radius
 uniform vec3 moon_dir;
 uniform float moon_far = 20.0;
 uniform bool moon_in_front;
+uniform vec3 sun_tint : source_color = vec3(1.0, 0.92, 0.75);
+uniform float hue = 0.0;       // turns the planet's colours round
+uniform float moon_hue = 0.0;
+
+vec3 turned(vec3 c, float by) {
+	vec3 k = vec3(0.57735);
+	float a = by * TAU;
+	return max(c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a)), 0.0);
+}
 
 float paint(sampler2D tex, vec3 n, float scale) {
 	vec3 w = n * n;
@@ -57,7 +66,7 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, bool is_moon) {
 	float miss = length(c - ray * b);
 	if (miss < 1.0) {
 		vec3 n = normalize(ray * (b - sqrt(1.0 - miss * miss)) - c);
-		vec3 color = is_moon ? moon_ground(n) : planet_ground(n);
+		vec3 color = is_moon ? turned(moon_ground(n), moon_hue) : turned(planet_ground(n), hue);
 		float day = smoothstep(-0.12, 0.45, dot(n, sun_dir));
 		color *= 0.07 + 1.08 * day;
 		if (!is_moon) {
@@ -82,7 +91,7 @@ void sky() {
 		vec2 uv = vec2(atan(ray.x, ray.z) / TAU + 0.5, acos(clamp(ray.y, -1.0, 1.0)) / PI);
 		vec3 color = vec3(0.027, 0.035, 0.086) + textureLod(stars, uv, 0.0).rgb;
 		float sun = dot(ray, sun_dir);
-		color += vec3(1.0, 0.92, 0.75) * (smoothstep(0.99965, 0.9998, sun) + pow(max(sun, 0.0), 600.0) * 0.5);
+		color += sun_tint * (smoothstep(0.99965, 0.9998, sun) + pow(max(sun, 0.0), 600.0) * 0.5);
 		if (moon_in_front) {
 			color = body(ray, color, planet_dir, planet_far, false);
 			color = body(ray, color, moon_dir, moon_far, true);
@@ -110,6 +119,13 @@ func build(sun_dir: Vector3) -> Sky:
 	sky.sky_material = material
 	sky.radiance_size = Sky.RADIANCE_SIZE_32
 	return sky
+
+
+## Another system: its sun and the colours of its worlds.
+func dress(look: Dictionary) -> void:
+	material.set_shader_parameter("sun_tint", look.sun)
+	material.set_shader_parameter("hue", look.hue)
+	material.set_shader_parameter("moon_hue", look.moon_hue)
 
 
 ## Call each frame with where the camera is.

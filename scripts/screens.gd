@@ -70,7 +70,7 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 ## Where the course goes.
 static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy, cruise: Cruise) -> void:
 	clear(on, size)
-	var to: String = cruise.target if cruise.active() else Economy.other(economy.port)
+	var to: String = cruise.target if cruise.active() else ("gate" if economy.course >= 0 else Economy.other(economy.port))
 	label(on, 3, "NAV", "COURSE", size)
 	Pixel.centred(on, Vector2(size.x / 2.0, 22), StarSystem.NAMES[to], 1, Holo.LIGHT)
 	var c := Vector2(size.x / 2.0, 46)
@@ -187,10 +187,10 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 					["%s TO %s" % [Economy.GOODS[h.good][0], Economy.PORT_SHORT[h.to]], Holo.ORANGE],
 					["", Holo.BLUE], ["FOLLOW THE", Holo.CREAM], ["RED MARK.", Holo.CREAM]])
 			elif station.cleared:
-				_lines(on, [["KESTREL:", Holo.CYAN], ["DOOR IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
+				_lines(on, [["%s:" % Economy.PORT_SHORT.kestrel, Holo.CYAN], ["DOOR IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
 					["WE DO THE REST.", Holo.CREAM], ["", Holo.BLUE], ["MAX %d M/S" % roundi(Docking.DOCK_SPEED), Holo.ORANGE]])
 			else:
-				_lines(on, [["KESTREL:", Holo.CYAN], ["SAFE FLIGHT,", Holo.CREAM], ["PILOT.", Holo.CREAM],
+				_lines(on, [["%s:" % Economy.PORT_SHORT.kestrel, Holo.CYAN], ["SAFE FLIGHT,", Holo.CREAM], ["PILOT.", Holo.CREAM],
 					["", Holo.BLUE], ["CALL WHEN", Holo.BLUE], ["YOU'RE CLOSE.", Holo.BLUE]])
 		"TRADE":
 			var rows := [["CR %d" % economy.credits, Holo.GREEN], ["HOLD %d/%d" % [economy.used(), economy.hold()], Holo.ORANGE]]
@@ -273,8 +273,11 @@ static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: Sta
 		var blink := int(Time.get_ticks_msec() / 350) % 2 == 0
 		on.draw_rect(Rect2(cry - Vector2(3, 3), Vector2(6, 6)), Holo.RED if blink else Color(Holo.RED, 0.4))
 		Pixel.text(on, cry + Vector2(-12, 6), "MAYDAY", 1, Holo.RED)
-	Pixel.text(on, port + Vector2(-12, 7), "KESTREL", 1, Holo.LIGHT)
-	Pixel.text(on, picket + Vector2(-12, -12), "PICKET", 1, Holo.ORANGE)
+	Pixel.text(on, port + Vector2(-12, 7), Economy.PORT_SHORT.kestrel, 1, Holo.LIGHT)
+	Pixel.text(on, picket + Vector2(-12, -12), Economy.PORT_SHORT.picket, 1, Holo.ORANGE)
+	var gate: Vector2 = place.call(spots["gate"])
+	on.draw_arc(gate, 3, 0, TAU, 8, Holo.CYAN, 1)
+	Pixel.text(on, gate + Vector2(-8, 6), "GATE", 1, Holo.CYAN)
 	var me: Vector2 = place.call(Vector2(flight.position.x, flight.position.z))
 	var nose := Vector2(flight.forward().x, flight.forward().z)
 	nose = nose.normalized() if nose.length() > 0.05 else Vector2.UP

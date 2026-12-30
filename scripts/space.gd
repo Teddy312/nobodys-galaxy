@@ -16,6 +16,9 @@ var bulk: Array[Node3D] = []    ## the station as something that stops shots and
 var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
+var _picket_sign := Label3D.new()
+var gate := Node3D.new()         ## the ring you fly through to another system
+var _sun := DirectionalLight3D.new()
 var _dust_view := MultiMeshInstance3D.new()
 
 var _dust := MultiMesh.new()
@@ -42,12 +45,11 @@ func _ready() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.rotation = Vector3(-0.6, 0.8, 0.0)
-	sun.light_color = Color("#ffe3b8")
-	sun.light_energy = 1.3
-	add_child(sun)
-	env.sky = sky.build(Basis.from_euler(sun.rotation).z)
+	_sun.rotation = Vector3(-0.6, 0.8, 0.0)
+	_sun.light_color = Color("#ffe3b8")
+	_sun.light_energy = 1.3
+	add_child(_sun)
+	env.sky = sky.build(Basis.from_euler(_sun.rotation).z)
 	if docking == null:
 		docking = Docking.new()
 	add_child(_picket)
@@ -56,6 +58,43 @@ func _ready() -> void:
 	_build_rocks()
 	_build_station()
 	_build_picket()
+	_build_gate()
+
+
+## A great ring with lamps round it and a pale film across the middle.
+func _build_gate() -> void:
+	add_child(gate)
+	var ring := TorusMesh.new()
+	ring.inner_radius = 80.0
+	ring.outer_radius = 100.0
+	ring.rings = 24
+	ring.ring_segments = 6
+	_instance(ring, _rock_material(Color("#8c93a8"), 32), gate).rotation.x = PI / 2.0
+	for i in 16:
+		var lamp := BoxMesh.new()
+		lamp.size = Vector3(9, 9, 24)
+		var spot := Vector3(cos(TAU * i / 16.0), sin(TAU * i / 16.0), 0) * 92.0
+		_instance(lamp, _flat(Color("#58d6ff") if i % 2 else Color("#ffb340")), gate).position = spot
+		if i % 4 == 0:
+			Glow.add(gate, Color(0.3, 0.8, 1.0, 0.8), 60.0, spot)
+	var film := CylinderMesh.new()
+	film.top_radius = 79.0
+	film.bottom_radius = 79.0
+	film.height = 0.5
+	film.radial_segments = 24
+	var glass := _flat(Color(0.35, 0.7, 1.0, 0.22))
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_instance(film, glass, gate).rotation.x = PI / 2.0
+
+
+## Makes the view that of another system.
+func dress(look: Dictionary, owner: String) -> void:
+	sky.dress(look)
+	_sun.light_color = (look.sun as Color).lerp(Color.WHITE, 0.2)
+	_picket_sign.text = look.outpost
+	station.rename("%s STATION" % look.station, owner)
 
 
 ## A rough little mining outpost: a rock with a landing deck, huts and lamps.
@@ -86,7 +125,7 @@ func _build_picket() -> void:
 		block.call(Vector3(6, 3, 1), Vector3(x, 14, -83.5), _flat(Color("#ffd27a")))
 	for x in [-26.0, -13.0, 0.0, 13.0, 26.0]:
 		block.call(Vector3(2, 2, 1), Vector3(x, 44, -52.5), _flat(Color("#ffb340")))
-	var sign := Label3D.new()
+	var sign := _picket_sign
 	sign.text = "PICKET ROCK"
 	sign.font_size = 64
 	sign.pixel_size = 0.1
@@ -221,6 +260,8 @@ func _near_station(at: Vector3, size: float) -> bool:
 	# Nor among the shaft, the ring and the vanes behind.
 	if local.z > Docking.HALL_END and local.z < 1600.0 + size and Vector2(local.x, local.y).length() < Docking.RING_RADIUS + 90.0 + size:
 		return true
+	if at.distance_to(docking.system.local("gate")) < 220.0 + size:
+		return true
 	if at.distance_to(docking.picket()) < 150.0 + size:
 		return true
 	var close := Geometry3D.get_closest_point_to_segment(at, docking.mouth(), docking.mouth() + Vector3(0, 0, -300))
@@ -230,6 +271,11 @@ func _near_station(at: Vector3, size: float) -> bool:
 ## Puts the stations where they now are.
 func place() -> void:
 	_picket.position = docking.picket()
+	gate.position = docking.system.local("gate")
+	# The ring turns to face whoever is coming.
+	var off := camera.position - gate.position
+	if off.length() > 250.0 and absf(off.normalized().y) < 0.99:
+		gate.basis = Basis.looking_at(off.normalized())
 	station.position = docking.mouth()
 	var parts := [Docking.HULL_AT, Docking.POD_AT]
 	for i in bulk.size():
