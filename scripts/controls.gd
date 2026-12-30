@@ -4,7 +4,7 @@ class_name Controls
 extends Control
 
 const SWIPE := 90.0         ## canvas units a thumb travels to turn the page
-const THROTTLE_TRAVEL := 115.0
+const THROTTLE_TRAVEL := 72.0
 const TAP_TIME := 0.3       ## seconds; a shorter touch is a tap, a longer one a hold
 const TAP_SLOP := 30.0      ## canvas units a tapping thumb may wander
 
@@ -193,18 +193,18 @@ func press(finger: int, at: Vector2) -> void:
 	elif _throttle_finger < 0 and Cockpit.THROTTLE_HIT.has_point(art):
 		_throttle_finger = finger
 		_set_throttle(art.y)
-	elif armed and _on_monitor(Cockpit.LEFT, art):
+	elif armed and _on_monitor(Cockpit.RIGHT, art):
 		combat.next_part()
 		sound.play("target")
-	elif _on_monitor(Cockpit.CENTRE, art):
+	elif _on_monitor(Cockpit.LEFT, art):
 		if armed:
-			_press_power(Cockpit.in_screen(Cockpit.CENTRE, art).x)
+			_press_power(Cockpit.in_screen(Cockpit.LEFT, art).x)
 		elif _swipe_finger < 0:
 			_swipe_finger = finger
 			_swipe_from = at.x
 			_swipe_y = at.y
 			_swipe_time = 0.0
-	elif art.y < 450.0 and (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE):
+	elif art.y < 500.0 and (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE):
 		_taps[finger] = [at, 0.0]
 	elif _stick_finger < 0 and art.x < Cockpit.STEER_EDGE:
 		_taps[finger] = [at, 0.0]
@@ -256,7 +256,7 @@ func _press_cruise() -> void:
 
 ## Tapping a column moves one pip into it from whichever other system has the most.
 func _press_power(x: float) -> void:
-	var i := clampi(int(x / (Cockpit.CENTRE.w / 3.0)), 0, 2)
+	var i := clampi(int(x / (Cockpit.LEFT.w / 3.0)), 0, 2)
 	var from := -1
 	for j in 3:
 		if j != i and power[j] > 0 and (from < 0 or power[j] > power[from]):
@@ -294,7 +294,7 @@ func card_shown() -> bool:
 
 
 func pay_rect() -> Rect2:
-	return Rect2(80, top_row() + 112, 200, 34)
+	return Rect2(80, top_row() + 152, 200, 34)
 
 
 func _draw_card() -> void:
@@ -392,7 +392,7 @@ func release_all() -> void:
 
 
 func _set_throttle(y: float) -> void:
-	flight.throttle = clampf((668.0 - y) / THROTTLE_TRAVEL, 0.0, 1.0)
+	flight.throttle = clampf((768.0 - y) / THROTTLE_TRAVEL, 0.0, 1.0)
 
 
 func _press_tuning(art: Vector2) -> void:
@@ -430,8 +430,13 @@ func _draw() -> void:
 	_art_space()
 	draw_texture(_art, Vector2.ZERO)
 	_draw_monitors()
-	for screen in [Cockpit.LEFT, Cockpit.CENTRE, Cockpit.RIGHT]:
+	for screen in [Cockpit.LEFT, Cockpit.RADAR, Cockpit.RIGHT]:
 		_art_space(Cockpit.on_screen(screen))
+		if screen == Cockpit.RADAR:
+			# The break up stays inside the round glass.
+			_art_space(Cockpit.on_screen(screen) * Transform2D(0.0, Vector2(14, 14)))
+			damage.draw_static(self, Vector2(screen.w, screen.h) - Vector2(28, 28))
+			continue
 		damage.draw_static(self, Vector2(screen.w, screen.h))
 	_art_space()
 	damage.draw_console(self)
@@ -451,22 +456,22 @@ func _button(r: Rect2, text: String, color: Color) -> void:
 
 
 func _draw_monitors() -> void:
-	for screen in [Cockpit.LEFT, Cockpit.CENTRE, Cockpit.RIGHT]:
-		_art_space(Cockpit.on_screen(screen))
-		var glass := Vector2(screen.w, screen.h)
-		if screen == Cockpit.RIGHT:
-			Screens.radar(self, glass, flight, space, combat)
-		elif screen == Cockpit.LEFT:
-			if armed or (combat.target != null and combat.target.civil != null and not docking.cleared):
-				Screens.target(self, glass, flight, combat)
-			elif docking.cleared or docking.phase != Docking.Phase.FREE:
-				Screens.docking(self, glass, flight, docking)
-			else:
-				Screens.nav(self, glass, flight, economy, cruise)
-		elif armed:
-			Screens.power_panel(self, glass, power)
-		else:
-			Screens.page(self, glass, page, flight, space, armed, combat, docking, economy)
+	_art_space(Cockpit.on_screen(Cockpit.RADAR))
+	Screens.radar(self, Vector2(Cockpit.RADAR.w, Cockpit.RADAR.h), flight, space, combat)
+	_art_space(Cockpit.on_screen(Cockpit.LEFT))
+	var left := Vector2(Cockpit.LEFT.w, Cockpit.LEFT.h)
+	if armed:
+		Screens.power_panel(self, left, power)
+	else:
+		Screens.page(self, left, page, flight, space, armed, combat, docking, economy)
+	_art_space(Cockpit.on_screen(Cockpit.RIGHT))
+	var right := Vector2(Cockpit.RIGHT.w, Cockpit.RIGHT.h)
+	if armed or (combat.target != null and combat.target.civil != null and not docking.cleared):
+		Screens.target(self, right, flight, combat)
+	elif docking.cleared or docking.phase != Docking.Phase.FREE:
+		Screens.docking(self, right, flight, docking)
+	else:
+		Screens.nav(self, right, flight, economy, cruise)
 
 
 ## A word on a button cap, outlined so it reads on any colour.
@@ -496,18 +501,18 @@ func _draw_controls() -> void:
 	Pixel.text(self, readout.position + Vector2(4, 6), "THR", 1, Holo.ORANGE)
 	for k in 10:
 		var lit := flight.throttle > (k + 0.5) / 10.0
-		draw_rect(Rect2(readout.position + Vector2(26 + k * 4, 5), Vector2(3, 9)), Holo.GREEN if lit else Color(Holo.GREEN, 0.15))
+		draw_rect(Rect2(readout.position + Vector2(26 + k * 6, 4), Vector2(5, 11)), Holo.GREEN if lit else Color(Holo.GREEN, 0.15))
 	var percent := "%d" % roundi(flight.throttle * 100)
 	Pixel.text(self, Vector2(readout.end.x - 3 - Pixel.width(percent, 1), readout.position.y + 6), percent, 1, Holo.CREAM)
 
 	if flight.drifting:
 		draw_colored_polygon(PackedVector2Array(Cockpit.DRIFT_CAP), Color(1, 1, 1, 0.45))
-	_cap_label(Vector2(313, 620), "DRIFT", 2, Holo.ORANGE)
+	_cap_label(Vector2(301, 751), "DRIFT", 2, Holo.ORANGE)
 	if drift_locked:
-		Pixel.centred(self, Vector2(313, 634), "LOCKED", 1, Holo.LIGHT)
+		Pixel.centred(self, Vector2(301, 764), "LOCKED", 1, Holo.LIGHT)
 	if armed:
 		draw_colored_polygon(PackedVector2Array(Cockpit.ARM_CAP), Color(1, 1, 1, 0.25))
-		_cap_label(Vector2(297, 574), "DISARM", 1, Holo.RED)
+		_cap_label(Vector2(301, 706), "DISARM", 1, Holo.RED)
 		_round_button(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS, "FIRE", firing)
 		_round_button(Cockpit.MISSILE_AT, Cockpit.MISSILE_RADIUS, "MSL", missile_held)
 		Pixel.centred(self, Cockpit.MISSILE_AT + Vector2(0, 11), str(combat.ammo), 1, Holo.CREAM)
@@ -515,7 +520,7 @@ func _draw_controls() -> void:
 		draw_arc(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS + 6, -PI / 2.0, -PI / 2.0 + TAU * combat.energy / 100.0,
 			40, Holo.CYAN, 3)
 	else:
-		_cap_label(Vector2(297, 574), "ARM", 2, Holo.RED)
+		_cap_label(Vector2(301, 706), "ARM", 2, Holo.RED)
 
 
 func _draw_hud() -> void:
@@ -524,26 +529,26 @@ func _draw_hud() -> void:
 		if docking.phase != Docking.Phase.PARKED:
 			var landing := "LANDING AT %s" % Economy.PORT_NAMES.picket if docking.port == "picket" else "LANDING ON PAD %02d" % (docking.pad + 1)
 			var doing := "LIFTING OFF" if docking.phase == Docking.Phase.LIFTING else landing
-			Pixel.centred(self, Vector2(180, top_row() + 52), "STATION HAS CONTROL", 1, Holo.GREEN)
-			Pixel.centred(self, Vector2(180, top_row() + 70), doing, 1, Holo.CREAM)
+			Pixel.centred(self, Vector2(180, top_row() + 92), "STATION HAS CONTROL", 1, Holo.GREEN)
+			Pixel.centred(self, Vector2(180, top_row() + 110), doing, 1, Holo.CREAM)
 		return
 	if jumping > 0.0:
-		Pixel.centred(self, Vector2(180, top_row() + 70), combat.message, 1, Holo.CREAM)
+		Pixel.centred(self, Vector2(180, top_row() + 110), combat.message, 1, Holo.CREAM)
 		return
 	_draw_cruise()
 	if course_text != "" and not combat.fighting() and not cruise.active():
-		Pixel.centred(self, Vector2(180, top_row() + 134), course_text, 1, Holo.CYAN)
+		Pixel.centred(self, Vector2(180, top_row() + 174), course_text, 1, Holo.CYAN)
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
-		Pixel.centred(self, Vector2(180, top_row() + 118), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
+		Pixel.centred(self, Vector2(180, top_row() + 158), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
 	var status := "DRIFT LOCKED" if drift_locked else ("DRIFTING" if flight.drifting else ("WEAPONS ARMED" if armed else ""))
 	if status != "":
-		Pixel.centred(self, Vector2(180, top_row() + 52), status, 1, Holo.RED if armed else Holo.ORANGE)
+		Pixel.centred(self, Vector2(180, top_row() + 92), status, 1, Holo.RED if armed else Holo.ORANGE)
 	if combat.message != "":
-		Pixel.centred(self, Vector2(180, top_row() + 70), combat.message, 2 if combat.message.length() < 18 else 1, Holo.CREAM)
+		Pixel.centred(self, Vector2(180, top_row() + 110), combat.message, 2 if combat.message.length() < 18 else 1, Holo.CREAM)
 	if armed or combat.fighting() or combat.shield < 100.0 or combat.hull < 100.0:
-		_bar(Vector2(96, 424), "SHD", combat.shield / 100.0, Holo.CYAN)
-		_bar(Vector2(188, 424), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
+		_bar(Vector2(96, 470), "SHD", combat.shield / 100.0, Holo.CYAN)
+		_bar(Vector2(188, 470), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
 	if cruise.active():
 		pass
 	elif docking.can_hail(flight) and not tuning_open:
@@ -552,7 +557,7 @@ func _draw_hud() -> void:
 		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
 		var way := "FLY INTO THE HANGAR" if docking.cleared_for == "kestrel" else "FLY CLOSE TO THE DECK"
 		var advice := way if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED)
-		Pixel.centred(self, Vector2(180, 366), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
+		Pixel.centred(self, Vector2(180, 390), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
 	var set_to := speed_text(flight.throttle * flight.top_speed)
 	if cruise.cruising():
 		set_to = "HOLD"
@@ -573,7 +578,7 @@ func _draw_hud() -> void:
 		draw_arc(origin, reach, 0, TAU, 48, Color(Holo.BLUE, 0.7), 1)
 		Pixel.disc(self, origin + (to_art(_stick_at) - origin).limit_length(reach), 18, Color(Holo.CYAN, 0.55))
 	elif not (tuning_open or firing or missile_held):
-		Pixel.centred(self, Vector2(180, 392), "DRAG TO STEER", 1, Color(Holo.LIGHT, 0.75))
+		Pixel.centred(self, Vector2(180, 416), "DRAG TO STEER", 1, Color(Holo.LIGHT, 0.75))
 
 
 func _draw_cruise() -> void:
@@ -583,10 +588,10 @@ func _draw_cruise() -> void:
 		_button(Cockpit.CRUISE_HIT, "DROP OUT" if cruise.cruising() else "CANCEL", Holo.ORANGE)
 		_button(Cockpit.DOCK_HIT, "AUTOPILOT ON" if cruise.autopilot else "AUTOPILOT", Holo.GREEN if cruise.autopilot else Holo.CYAN)
 		var title := "CRUISE TO %s" % StarSystem.NAMES[cruise.target] if cruise.cruising() else "CRUISE IN %d" % ceili(cruise.charge)
-		Pixel.centred(self, Vector2(180, top_row() + 88), title, 1, Holo.CYAN)
+		Pixel.centred(self, Vector2(180, top_row() + 128), title, 1, Holo.CYAN)
 		if cruise.cruising():
 			var doing := "SLOWING FOR WHAT'S AHEAD" if cruise.doing == "SLOWING" else cruise.doing
-			Pixel.centred(self, Vector2(180, top_row() + 100), doing, 1, Holo.LIGHT)
+			Pixel.centred(self, Vector2(180, top_row() + 140), doing, 1, Holo.LIGHT)
 	else:
 		var free := cruise_blocked() == ""
 		_button(Cockpit.CRUISE_HIT, "CRUISE", Holo.CYAN if free else Holo.DIM)
@@ -711,8 +716,8 @@ func _project(world: Vector3) -> Variant:
 
 ## The part of the screen that looks out through the front window.
 func sight_rect() -> Rect2:
-	var top := to_canvas(Vector2(70, maxf(top_row() + 66, 66)))
-	return Rect2(top, to_canvas(Vector2(290, 440)) - top)
+	var top := to_canvas(Vector2(80, maxf(top_row() + 110, 110)))
+	return Rect2(top, to_canvas(Vector2(280, 470)) - top)
 
 
 ## Arrow at the edge of the window pointing to something that is out of view.
