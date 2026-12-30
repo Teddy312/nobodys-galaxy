@@ -25,6 +25,7 @@ const HOLD_HIGH := 0.55
 ## there. Gates and planets have their own; see lock_of().
 const LOCK := {"kestrel": 1100.0, "picket": 500.0, "distress": 500.0}
 const GATE_LOCK := 700.0
+const POD_LOCK := 400.0
 
 var system := StarSystem.new()
 var state := State.OFF
@@ -51,6 +52,8 @@ func lock_of(place: String) -> float:
 		return LOCK.picket
 	if LOCK.has(place):
 		return LOCK[place]
+	if system.sites.has(place):
+		return POD_LOCK
 	if not system.is_body(place):
 		return GATE_LOCK
 	return system.radius(place) * (1.6 if system.places[place].kind == "star" else 1.05)
@@ -62,7 +65,7 @@ func _design(place: String) -> Port:
 
 ## Everything that can hold the drive down just now.
 func places() -> Array:
-	var out: Array = system.calls() + system.bodies()
+	var out: Array = system.calls() + system.bodies() + system.sites.keys()
 	if system.marked:
 		out.append("distress")
 	return out

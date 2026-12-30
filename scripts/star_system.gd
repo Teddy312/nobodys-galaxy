@@ -38,6 +38,7 @@ var mark_by := "sun"         ## measured from this world, which it rides along w
 var marked := false             ## someone is there
 var wild := false               ## nobody has settled here: no stations and no gates
 var places := {}                ## name -> what it is and where, round its parent
+var sites := {}                 ## things adrift: name -> {"by": world, "offset"}
 
 
 func _init() -> void:
@@ -101,6 +102,19 @@ func build(layout: Array) -> void:
 	anchor = "kestrel"
 	offset = PackedFloat64Array([0.0, 0.0, 0.0])
 	marked = false
+	sites = {}
+
+
+## Something adrift above a world, a little further out than cruise lets you in. The
+## number picks which side of it.
+func set_site(name: String, by: String, number: int, label: String) -> void:
+	if not places.has(by):
+		return
+	var angle := (number % 3600) / 3600.0 * TAU
+	var lift := ((number / 3600) % 100) / 100.0 - 0.5
+	var out := Vector3(cos(angle), lift, sin(angle)).normalized() * radius(by) * 1.12
+	sites[name] = {"by": by, "offset": PackedFloat64Array([out.x, out.y, out.z])}
+	NAMES[name] = label
 
 
 ## A station with a hangar to fly into. Every settled system's first is "kestrel".
@@ -201,6 +215,10 @@ func absolute(name: String) -> PackedFloat64Array:
 	if name == "distress":
 		var base := absolute(mark_by)
 		return PackedFloat64Array([base[0] + mark[0], base[1] + mark[1], base[2] + mark[2]])
+	if sites.has(name):
+		var under := absolute(sites[name].by)
+		var up: PackedFloat64Array = sites[name].offset
+		return PackedFloat64Array([under[0] + up[0], under[1] + up[1], under[2] + up[2]])
 	var seen: Variant = _known.get(name)
 	if seen != null:
 		return seen
@@ -226,7 +244,7 @@ func offset_between(a: String, b: String) -> Vector3:
 
 ## Where something is in the ship's own measurements.
 func local(name: String) -> Vector3:
-	if name != "distress" and (not places.has(name) or (wild and is_station(name))):
+	if name != "distress" and not sites.has(name) and (not places.has(name) or (wild and is_station(name))):
 		return NOWHERE
 	var x := absolute(name)
 	var y := absolute(anchor)
@@ -257,7 +275,7 @@ func keep(at: Vector3, heading := "") -> Vector3:
 	var want := anchor
 	var closest := APPROACHING
 	var called := INF
-	for name: String in calls() + (["distress"] if marked else []):
+	for name: String in calls() + sites.keys() + (["distress"] if marked else []):
 		var d := at.distance_to(local(name))
 		if d < NEAR:
 			return reframe(name) if name != anchor or offset != PackedFloat64Array([0.0, 0.0, 0.0]) else Vector3.ZERO
@@ -274,7 +292,7 @@ func keep(at: Vector3, heading := "") -> Vector3:
 			ground = height
 			want = body
 	# What you are making for, once near enough that its own motion matters.
-	if called > NEAR * 10.0 and (places.has(heading) or heading == "distress" and marked):
+	if called > NEAR * 10.0 and (places.has(heading) or sites.has(heading) or heading == "distress" and marked):
 		if at.distance_to(local(heading)) < maxf(radius(heading) * 6.0, APPROACHING):
 			want = heading
 	if want == anchor and at.length() <= DRIFT:

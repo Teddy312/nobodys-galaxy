@@ -31,7 +31,15 @@ const FINE_PER_UNIT := 40
 
 const START_CREDITS := 250
 const MAX_JOBS := 3
-const BOARD_SIZE := 3
+## What each line of a job board is for, so there is always some of every sort.
+const SLOTS := ["HAUL", "HAUL", "HAUL", "RUSH", "HUNT", "HUNT", "HUNT", "SCAN", "SCAN", "SCAN", "FETCH", "FETCH", "FETCH"]
+const BOARD_SIZE := 13
+## The sorts of work, in the order the board lists them.
+const TYPES := [["COURIER", ["HAUL", "RUSH"]], ["HUNTING", ["HUNT"]], ["SCANNING", ["SCAN"]], ["RETRIEVAL", ["FETCH"]]]
+const REPUTATION := {"HAUL": 3, "RUSH": 5, "HUNT": 6, "SCAN": 4, "FETCH": 5}
+const LOOT_CHANCE := {"HAUL": 0.06, "RUSH": 0.1, "HUNT": 0.15, "SCAN": 0.1, "FETCH": 0.2}
+## Rare things a job sometimes turns up, and what a collector gives for them.
+const LOOT := [["STAR GEM", 450], ["PROTOTYPE CHIP", 600], ["OLD DRIVE CORE", 850]]
 const KILL_PAY := 15            ## salvage from each pirate
 
 const UPGRADES := ["HOLD", "GUNS", "SHIELDS", "ENGINE"]
@@ -46,7 +54,7 @@ const MISSILE_PRICE := 8
 
 
 class Job:
-	var kind := "HAUL"          ## HAUL, RUSH or HUNT
+	var kind := "HAUL"          ## HAUL, RUSH, HUNT, SCAN or FETCH; "" for a gap on the board
 	var from := "kestrel"
 	var to := "picket"
 	var size := 0               ## crates, or pirates still to destroy
@@ -55,21 +63,48 @@ class Job:
 	var place := ""              ## the name of where it goes
 	var left := 0.0             ## RUSH only: seconds until too late
 	var shelf := 0.0            ## seconds until someone else takes it off the board
+	var done := false            ## the goal is met; it still has to be turned in
+	var rep := 0                 ## standing earned with whoever holds the station
+	var target := ""             ## SCAN and FETCH: the world it is about
+	var target_name := ""
+	var serial := 0              ## tells one cargo pod from another
+	var progress := 0.0          ## SCAN: how much of it is taken, 0 to 1
 
 	func space() -> int:
-		return 0 if kind == "HUNT" else size
+		if kind == "HAUL" or kind == "RUSH":
+			return size
+		return 1 if kind == "FETCH" else 0
+
+	func courier() -> bool:
+		return kind == "HAUL" or kind == "RUSH"
+
+	## The station that pays: where the goods go, or whoever asked.
+	func turn_in() -> String:
+		return to if courier() else from
+
+	## The cargo pod of a retrieval job.
+	func pod() -> String:
+		return "site:%d" % serial
 
 	func title() -> String:
 		match kind:
 			"HUNT":
-				return "HUNT %d PIRATES" % size
+				return "HUNT %d PIRATES" % size if size > 0 else "HUNT PIRATES"
 			"RUSH":
 				return "RUSH %d MEDS TO %s" % [size, place]
+			"SCAN":
+				return "SCAN %s" % target_name
+			"FETCH":
+				return "RECOVER POD AT %s" % target_name
 		return "HAUL %d CRATES TO %s" % [size, place]
 
 
 var credits := START_CREDITS
 var cargo: Array[int] = [0, 0, 0, 0, 0, 0]
+var loot: Array[String] = []     ## rare finds, waiting to be sold
+var finished: Array[Job] = []    ## jobs whose goal has just been met
+## port -> [[world, name, seconds there], ...], nearest first: what jobs can point at
+var targets := {}
 var levels := {"HOLD": 0, "GUNS": 0, "SHIELDS": 0, "ENGINE": 0}
 var stock := {}                 ## port -> Array[float]
 var boards := {}                ## port -> Array[Job]
@@ -195,6 +230,8 @@ func cargo_value() -> int:
 		total += cargo[i] * GOODS[i][1]
 	for job in jobs:
 		total += job.space() * 30
+	for thing in loot:
+		total += loot_price(thing)
 	return total
 
 
@@ -285,7 +322,7 @@ func tick(delta: float) -> void:
 			cargo[3] -= 1
 			notes.append("A CRATE OF MEDICINE SPOILED")
 	for job in jobs.duplicate():
-		if job.kind == "RUSH":
+		if job.kind == "RUSH" and not job.done:
 			job.left -= delta
 			if job.left <= 0.0:
 				jobs.erase(job)
@@ -318,26 +355,50 @@ func _offer(p: String, slot: int) -> Job:
 	job.system = system
 	job.place = PORT_SHORT[job.to]
 	job.shelf = _rng.randf_range(70.0, 240.0)
-	# The first line is always plain hauling, so there is work to be had.
-	var roll := 0.0 if slot == 0 else _rng.randf()
-	if roll < 0.55:
-		job.kind = "HAUL"
-		job.size = _rng.randi_range(3, 8)
-		job.pay = 60 + job.size * _rng.randi_range(20, 30)
-	elif roll < 0.77:
-		job.kind = "RUSH"
-		job.size = _rng.randi_range(2, 4)
-		job.left = 420.0
-		job.pay = 150 + job.size * _rng.randi_range(45, 65)
-	else:
-		job.kind = "HUNT"
-		job.to = p
-		job.size = _rng.randi_range(2, 4)
-		job.pay = job.size * _rng.randi_range(75, 112)
+	job.serial = _rng.randi() % 1000000
+	job.kind = SLOTS[slot]
+	job.rep = REPUTATION[job.kind]
+	match job.kind:
+		"HAUL":
+			job.size = _rng.randi_range(3, 8)
+			job.pay = 40 + job.size * _rng.randi_range(14, 21)
+		"RUSH":
+			job.size = _rng.randi_range(2, 4)
+			job.left = 420.0
+			job.pay = 105 + job.size * _rng.randi_range(32, 46)
+		"HUNT":
+			job.size = _rng.randi_range(2, 4)
+			job.pay = job.size * _rng.randi_range(75, 112)
+		"SCAN", "FETCH":
+			# One of the few nearest worlds: further off pays more.
+			var near: Array = targets.get(p, [["planet", "THE PLANET", 60.0], ["moon", "THE MOON", 90.0]])
+			var pick: Array = near[_rng.randi() % mini(near.size(), 5)]
+			job.target = pick[0]
+			job.target_name = pick[1]
+			var trip := minf(pick[2], 300.0)
+			var base := _rng.randi_range(60, 100) if job.kind == "SCAN" else _rng.randi_range(90, 140)
+			job.pay = base + roundi(trip * (0.4 if job.kind == "SCAN" else 0.55))
 	# A hub is where the money is.
 	if p == HUB:
 		job.pay = roundi(job.pay * 1.2)
 	return job
+
+
+## Puts up fresh work wherever a board is not yet about this system: after loading,
+## or on arriving somewhere. `about` is what jobs can point at.
+func post_boards(about: Dictionary) -> void:
+	targets = about
+	for p in PORTS:
+		var board: Array = boards[p]
+		for n in BOARD_SIZE:
+			var job: Job = board[n]
+			var world := job.kind == "SCAN" or job.kind == "FETCH"
+			if job.system != system or (world and not _about(p, job)):
+				board[n] = _offer(p, n)
+
+
+func _about(p: String, job: Job) -> bool:
+	return targets.get(p, []).any(func(t: Array) -> bool: return t[0] == job.target and t[1] == job.target_name)
 
 
 ## Returns "" or why not.
@@ -356,39 +417,93 @@ func take(slot: int) -> String:
 	# The space on the board stays empty until someone posts something new.
 	var gap := Job.new()
 	gap.kind = ""
+	gap.system = system
 	gap.shelf = _rng.randf_range(45.0, 110.0)
 	boards[port][slot] = gap
 	return ""
 
 
-## One pirate destroyed. Returns the money earned.
+## One pirate destroyed. Returns the money earned: salvage only, the job pays when
+## it is turned in.
 func killed() -> int:
-	var earned := KILL_PAY
+	credits += KILL_PAY
 	for job in jobs:
-		if job.kind == "HUNT":
+		if job.kind == "HUNT" and not job.done:
 			job.size -= 1
 			if job.size <= 0:
-				jobs.erase(job)
-				earned += job.pay
-				notes.append("HUNT DONE: %d CR" % job.pay)
+				goal_met(job)
 			break
-	credits += earned
-	return earned
+	return KILL_PAY
 
 
-## Arriving somewhere pays for what was carried there. Returns what happened.
+func goal_met(job: Job) -> void:
+	job.done = true
+	finished.append(job)
+
+
+## Where this job wants the ship next: a station, a world or a cargo pod.
+func heading(job: Job) -> String:
+	if job.done or job.courier():
+		return job.turn_in()
+	match job.kind:
+		"SCAN":
+			return job.target
+		"FETCH":
+			return job.pod()
+	return other(job.from)
+
+
+func can_complete(job: Job) -> bool:
+	return job.system == system and port == job.turn_in() and (job.done or job.courier())
+
+
+## Hands the job in at the station you are parked at. Returns what you got.
+func complete(job: Job) -> Array[String]:
+	var news: Array[String] = []
+	if not jobs.has(job) or not can_complete(job):
+		return news
+	jobs.erase(job)
+	credits += job.pay
+	var owner: int = Law.OWNERS.get(port, Law.LAWGIVER)
+	law.like(owner, job.rep)
+	news.append("JOB DONE: +%d CR" % job.pay)
+	news.append("%s REPUTATION +%d" % [Law.SHORT[owner], job.rep])
+	if _rng.randf() < LOOT_CHANCE[job.kind]:
+		var found: String = LOOT[_rng.randi() % LOOT.size()][0]
+		loot.append(found)
+		news.append("RARE FIND: %s" % found)
+	return news
+
+
+static func loot_price(thing: String) -> int:
+	for row: Array in LOOT:
+		if row[0] == thing:
+			return row[1]
+	return 0
+
+
+func sell_loot(i: int) -> int:
+	if i < 0 or i >= loot.size():
+		return 0
+	var paid := loot_price(loot[i])
+	credits += paid
+	loot.remove_at(i)
+	return paid
+
+
+## Arriving somewhere. Nothing is paid until you turn a job in.
 func arrive(at: String) -> Array[String]:
 	port = at
 	var news: Array[String] = []
-	for job in jobs.duplicate():
-		if job.kind != "HUNT" and job.to == at and job.system == system:
-			jobs.erase(job)
-			credits += job.pay
-			law.delivered(at)
-			news.append("DELIVERED: %d CR" % job.pay)
+	for job in jobs:
+		if job.courier() and job.to == at and job.system == system:
+			job.done = true          ## a rush job that is here in time stays in time
+	if jobs.any(can_complete):
+		news.append("JOB READY TO HAND IN.")
+		news.append("OPEN THE JOB BOARD.")
 	if StarSystem.hangar(at) and cargo[5] > 0 and _rng.randf() < SCAN_CHANCE:
 		var fine := mini(credits, cargo[5] * FINE_PER_UNIT)
-		news.append("SCANNED! STIMS SEIZED, FINE %d" % fine)
+		news.push_front("SCANNED! STIMS SEIZED, FINE %d" % fine)
 		credits -= fine
 		cargo[5] = 0
 	look()
@@ -430,8 +545,11 @@ func usual_course() -> String:
 	if by_gate:
 		return next_gate
 	for job in jobs:
-		if job.kind != "HUNT" and job.system == system and job.to != port and PORTS.has(job.to):
-			return job.to
+		if job.system != system or (job.kind == "HUNT" and not job.done):
+			continue
+		var to := heading(job)
+		if to != port:
+			return to
 	return other(port)
 
 
@@ -442,13 +560,20 @@ func pay(amount: int) -> int:
 	return paid
 
 
-## The ship is gone: the cargo and the cargo jobs go with it, and insurance takes its cut.
+## The ship is gone: the cargo, the rare finds and the jobs that were aboard go with
+## it, and insurance takes its cut.
 func lose_ship() -> void:
 	cargo.fill(0)
-	for job in jobs.duplicate():
-		if job.kind != "HUNT":
-			jobs.erase(job)
+	loot.clear()
+	_drop_loaded()
 	credits -= credits / 10
+
+
+## A pod still out there can be picked up again; anything in the hold is gone.
+func _drop_loaded() -> void:
+	for job in jobs.duplicate():
+		if job.courier() or (job.kind == "FETCH" and job.done):
+			jobs.erase(job)
 
 
 ## Pays the bounty. A pilot who is short gives up all they have, cargo too.
@@ -458,9 +583,8 @@ func settle_fine() -> int:
 	law.fine = 0
 	if short:
 		cargo.fill(0)
-		for job in jobs.duplicate():
-			if job.kind != "HUNT":
-				jobs.erase(job)
+		loot.clear()
+		_drop_loaded()
 	return paid
 
 
@@ -483,7 +607,7 @@ func _pack() -> Dictionary:
 	var lines := {}
 	# The names in PORTS may already be the next system's: go by what is on the shelves.
 	for p in boards:
-		lines[p] = boards[p].map(func(j: Job) -> Array: return [j.kind, j.from, j.to, j.size, j.pay, j.left, j.shelf, j.system, j.place])
+		lines[p] = boards[p].map(func(j: Job) -> Array: return _row(j) + [j.shelf])
 	var cfg := ConfigFile.new()
 	trade.save_to(cfg)
 	var haulers := {}
@@ -493,6 +617,12 @@ func _pack() -> Dictionary:
 		"boards": lines, "trade": haulers}
 
 
+static func _row(j: Job) -> Array:
+	return [j.kind, j.from, j.to, j.size, j.pay, j.left, j.system, j.place,
+		j.done, j.rep, j.target, j.target_name, j.serial, j.progress]
+
+
+## Rows from older saves stop after the pay and time, or the system and place.
 static func _job(row: Array) -> Job:
 	var job := Job.new()
 	job.kind = row[0]
@@ -501,6 +631,17 @@ static func _job(row: Array) -> Job:
 	job.size = row[3]
 	job.pay = row[4]
 	job.left = row[5]
+	if row.size() > 7:
+		job.system = row[6]
+		job.place = row[7]
+	job.rep = REPUTATION.get(job.kind, 0)
+	if row.size() > 13:
+		job.done = row[8]
+		job.rep = row[9]
+		job.target = row[10]
+		job.target_name = row[11]
+		job.serial = row[12]
+		job.progress = row[13]
 	return job
 
 
@@ -525,14 +666,13 @@ func travel(to: int, its_natural: Dictionary) -> void:
 				continue
 			stock[p].assign(kept.stock[p])
 			short[p].assign(kept.short[p])
-			if not kept.boards.has(p):
+			# A board kept by an older version had three lines: post a new one.
+			if not kept.boards.has(p) or kept.boards[p].size() != BOARD_SIZE:
 				continue
 			for n in BOARD_SIZE:
 				var row: Array = kept.boards[p][n]
 				var job := _job(row)
-				job.shelf = row[6]
-				job.system = row[7]
-				job.place = row[8]
+				job.shelf = row[-1]
 				boards[p][n] = job
 		seen = kept.seen
 		var cfg := ConfigFile.new()
@@ -556,10 +696,8 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("world", "clock", clock)
 	cfg.set_value("world", "stock", stock)
 	cfg.set_value("world", "seen", seen)
-	var list := []
-	for job in jobs:
-		list.append([job.kind, job.from, job.to, job.size, job.pay, job.left, job.system, job.place])
-	cfg.set_value("ship", "jobs", list)
+	cfg.set_value("ship", "jobs", jobs.map(_row))
+	cfg.set_value("ship", "loot", loot)
 	law.save_to(cfg)
 	cfg.set_value("galaxy", "seed", galaxy_seed)
 	cfg.set_value("galaxy", "shape", SHAPE)
@@ -613,9 +751,11 @@ func load_save(path := SAVE_PATH) -> bool:
 	jobs.clear()
 	for row: Array in cfg.get_value("ship", "jobs", []):
 		var job := _job(row)
-		job.system = row[6] if row.size() > 6 else system
-		job.place = row[7] if row.size() > 7 else PORT_SHORT[job.to]
+		if row.size() <= 7:
+			job.system = system
+			job.place = PORT_SHORT[job.to]
 		jobs.append(job)
+	loot.assign(cfg.get_value("ship", "loot", []))
 	dens = cfg.get_value("galaxy", "dens", {})
 	if galaxy_seed != 0 and cfg.get_value("galaxy", "shape", 1) != SHAPE:
 		_move_house()

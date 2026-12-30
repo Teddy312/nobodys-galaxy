@@ -122,7 +122,7 @@ func _fights(count: int, size: int, upgrades: int) -> Dictionary:
 
 func _shop(e: Economy, style: String, rng: RandomNumberGenerator) -> void:
 	if style != "trader":
-		var slots := [0, 1, 2]
+		var slots := range(Economy.BOARD_SIZE)
 		slots.sort_custom(func(a: int, b: int) -> bool: return e.boards[e.port][a].pay > e.boards[e.port][b].pay)
 		for slot in slots:
 			var job: Economy.Job = e.boards[e.port][slot]
@@ -198,6 +198,10 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 				e.tick(1.0)
 			t += time
 			e.arrive(away)
+			for job: Economy.Job in e.jobs.duplicate():
+				e.complete(job)
+			for i in range(e.loot.size() - 1, -1, -1):
+				e.sell_loot(i)
 			for m in marks.duplicate():
 				if t >= m * 60.0:
 					var worth := e.credits + e.cargo_value()

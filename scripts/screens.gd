@@ -203,8 +203,14 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 				if economy.cargo[i] > 0:
 					rows.append(["%s %d" % [Economy.GOODS[i][0], economy.cargo[i]], Holo.CREAM])
 			for job in economy.jobs:
-				var tag: String = job.kind if job.kind != "RUSH" else "RUSH %ds" % ceili(job.left)
-				rows.append(["%s %d" % [tag, job.size], Holo.CYAN])
+				var tag: String = job.kind
+				if job.done and not job.courier():
+					tag += " DONE"
+				elif job.kind == "RUSH" and not job.done:
+					tag += " %ds %d" % [ceili(job.left), job.size]
+				elif job.size > 0:
+					tag += " %d" % job.size
+				rows.append([tag, Holo.CYAN])
 			for h in economy.trade.haulers:
 				if h.state == Trade.State.ROUTE:
 					rows.append([h.name, Holo.BLUE])

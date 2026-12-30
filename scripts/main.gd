@@ -35,6 +35,10 @@ const PATROL_AFTER := 6.0        ## seconds from the crime to the patrol's arriv
 const PATROL_AGAIN := 30.0       ## and before another one, if you shoot them down
 const ANSWER_TIME := 10.0        ## how long they wait for you to pay
 
+const SCAN_TIME := 6.0           ## seconds of holding your nose on a world
+const SCAN_REACH := 1.25         ## how much further than cruise stops you a scan still works
+const SCAN_AIM := 0.8            ## radians the nose may wander off it
+const POD_REACH := 130.0
 const MEET := 2000.0             ## this close, a hauler in trouble becomes real
 const LEFT_BEHIND := 3500.0
 
@@ -96,6 +100,10 @@ func _ready() -> void:
 	hangar.launch_pressed.connect(launch)
 	hangar.restart_pressed.connect(restart)
 	hangar.changed.connect(save)
+	hangar.accepted.connect(func(job: Economy.Job) -> void:
+		_place_pods()
+		set_job_gps(job))
+	hangar.gps_asked.connect(set_job_gps)
 	layer.add_child(hangar)
 	star_map.top_row = controls.top_row
 	star_map.course_set.connect(set_course)
@@ -167,6 +175,7 @@ func _begin(fresh: Economy) -> void:
 		if not economy.natural.has(p):
 			economy.natural[p] = usual[p]
 	economy.open_ports()
+	_find_lost_jobs()
 	_dress_system()
 	star_map.atlas = atlas
 	system_map.atlas = atlas
@@ -293,13 +302,99 @@ func _dress_system() -> void:
 	if economy.dens.has(economy.system):
 		for p: Dictionary in docking.system.places.values():
 			p.erase("hidden")
+	_place_pods()
+	economy.post_boards(_job_targets())
 	var goal := economy.goal_place
-	var there: bool = economy.goal_system == economy.system and docking.system.places.has(goal) \
+	var there: bool = economy.goal_system == economy.system \
+		and (docking.system.places.has(goal) or docking.system.sites.has(goal)) \
 		and not (wild and docking.system.is_station(goal))
 	economy.picked = goal if there else ""
 	docking.traffic.belong(owner, economy.system)
 	combat.forget()
 	space.dress(look, (Faction.NAMES[owner] as String).to_upper())
+
+
+## The worlds a job from each station can send you to, nearest first. The one a station
+## circles is left out: you would be there already.
+func _job_targets() -> Dictionary:
+	var out := {}
+	var system := docking.system
+	for p: String in Economy.PORTS:
+		if not system.places.has(p):
+			continue
+		var list: Array = []
+		for body: String in system.bodies():
+			if body == "sun" or body == system.places[p].parent:
+				continue
+			var far := system.offset_between(body, p).length()
+			list.append([body, StarSystem.NAMES[body], Cruise.time_for(far, Cruise.SLOW), far])
+		list.sort_custom(func(a: Array, b: Array) -> bool: return a[3] < b[3])
+		out[p] = list
+	return out
+
+
+## The cargo pods you have been asked to bring back from this system.
+func _place_pods() -> void:
+	docking.system.sites = {}
+	for job in economy.jobs:
+		if job.kind == "FETCH" and not job.done and job.system == economy.system:
+			docking.system.set_site(job.pod(), job.target, job.serial, "CARGO POD")
+
+
+## A job taken straight after loading a game used to be saved with no system, so it
+## never paid. Its station's name tells where it belongs.
+func _find_lost_jobs() -> void:
+	for job in economy.jobs:
+		if job.system >= 0:
+			continue
+		var places: Array = [economy.system] + economy.elsewhere.keys()
+		job.system = economy.system
+		for id: int in places:
+			if atlas.ports(id).any(func(p: Dictionary) -> bool: return p.id == job.to and p.name == job.place):
+				job.system = id
+				break
+
+
+## A job was accepted: point the GPS where it starts.
+func set_job_gps(job: Economy.Job) -> void:
+	set_gps(job.system, economy.heading(job))
+
+
+## Scanning a world, or picking up a pod, while flying by hand.
+func _jobs_step(delta: float) -> void:
+	if cruise.cruising() or combat.lost > 0.0:
+		return
+	for job in economy.jobs:
+		if job.done or job.system != economy.system:
+			continue
+		if job.kind == "SCAN" and docking.system.places.has(job.target):
+			var at := cruise.centre(job.target)
+			if flight.position.distance_to(at) > cruise.lock_of(job.target) * SCAN_REACH \
+					or flight.forward().angle_to(at - flight.position) > SCAN_AIM:
+				continue
+			job.progress = minf(job.progress + delta / SCAN_TIME, 1.0)
+			combat.say("SCANNING %d%%" % floori(job.progress * 100.0), 0.5)
+			if job.progress >= 1.0:
+				economy.goal_met(job)
+		elif job.kind == "FETCH" and docking.system.sites.has(job.pod()):
+			if flight.position.distance_to(docking.system.local(job.pod())) < POD_REACH:
+				# Stop measuring from the pod before it goes.
+				if docking.system.anchor == job.pod():
+					_shift(docking.system.reframe(job.target))
+				docking.system.sites.erase(job.pod())
+				economy.goal_met(job)
+
+
+## Tells the pilot a goal is met, and points the GPS back at whoever pays.
+func _finished_jobs() -> void:
+	while not economy.finished.is_empty():
+		var job: Economy.Job = economy.finished.pop_front()
+		var there := economy.heading(job)
+		set_gps(job.system, there)
+		var what := "SCAN COMPLETE" if job.kind == "SCAN" else "POD ABOARD" if job.kind == "FETCH" else "HUNT DONE"
+		combat.say("%s. RETURN TO %s" % [what, StarSystem.NAMES.get(there, "THE STATION")], 5.0)
+		sound.play("cleared")
+		save()
 
 
 ## Sets where the gates are to take you; -1 for nowhere.
@@ -687,6 +782,8 @@ func _physics_process(delta: float) -> void:
 		_trouble()
 		_gate()
 		_scoop(delta)
+		_jobs_step(delta)
+	_finished_jobs()
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
@@ -739,6 +836,7 @@ func _trouble() -> void:
 			var news := ["WE PICKED UP YOUR POD.", "INSURANCE GAVE YOU A NEW HULL.", "THE CARGO IS GONE."]
 			if economy.law.wanted():
 				news[2] = "CARGO GONE, BOUNTY PAID: %d" % economy.settle_fine()
+			_place_pods()
 			_parked(news)
 		return
 	var home := flight.position.distance_to(docking.mouth())

@@ -22,7 +22,7 @@ func _ready() -> void:
 func open(now: String) -> void:
 	course = now
 	shown = true
-	_rows = system.calls() + system.bodies()
+	_rows = system.calls() + system.bodies() + system.sites.keys()
 	_rows.sort_custom(func(a: String, b: String) -> bool: return distance(a) < distance(b))
 	opened.emit()
 	queue_redraw()

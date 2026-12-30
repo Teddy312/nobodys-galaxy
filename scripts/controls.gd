@@ -283,7 +283,7 @@ func _press_cruise() -> void:
 		return
 	release_all()
 	set_armed(false)
-	cruise.engage(flight, "gate" if economy.course >= 0 else Economy.other(economy.port))
+	cruise.engage(flight, economy.usual_course())
 	sound.play("arm")
 	Input.vibrate_handheld(30)
 
@@ -665,13 +665,18 @@ func _place_at(place: String) -> Vector3:
 	return docking.system.local(place) + Docking.MOUTH_AT if StarSystem.hangar(place) else docking.system.local(place)
 
 
+## How close you get before the mark steps aside. A pod is small: keep it marked.
+func _mark_range(place: String) -> float:
+	return 40.0 if docking.system.sites.has(place) else Docking.HAIL_RANGE
+
+
 ## A diamond on the place you are heading for, since it is too far to see.
 func _draw_course_mark(place: String, color := Holo.ORANGE) -> void:
 	var at := _place_at(place)
 	var distance := flight.position.distance_to(at)
 	distance -= docking.system.radius(place)
 	var seen: Variant = _project(at)
-	if distance < Docking.HAIL_RANGE or seen == null or not sight_rect().has_point(seen):
+	if distance < _mark_range(place) or seen == null or not sight_rect().has_point(seen):
 		return
 	_art_space()
 	var p := to_art(seen).round()
@@ -846,7 +851,7 @@ func _draw_window_marks() -> void:
 	elif not combat.fighting():
 		# The course to the other place.
 		var course := course_point()
-		if flight.position.distance_to(course) > Docking.HAIL_RANGE:
+		if flight.position.distance_to(course) > _mark_range(cruise.target if cruise.active() else _usual_course()):
 			_pointer(course, Holo.ORANGE)
 		if docking.system.marked and not cruise.active():
 			var cry := docking.system.local("distress")

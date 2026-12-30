@@ -140,6 +140,14 @@ the ambushes 500 times each to balance them.
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
 
+## Jobs
+
+A station's job board lists work by sort: courier, hunting, scanning and retrieval.
+Tap one to read it, then decline it or accept it and set the GPS. Docking pays
+nothing by itself: open the job board and press COMPLETE JOB. Jobs pay credits and
+reputation, and now and then a rare find you can sell at a market. The rules are in
+`scripts/economy.gd`.
+
 ## Sound and effects
 
 All sound and music is synthesised by `tools/sound/make.py` into `audio/`, so no
