@@ -36,15 +36,17 @@ var doing := ""              ## "ACCELERATING", "HOLDING", "BRAKING" or "SLOWING
 
 
 func centre(place: String) -> Vector3:
-	# Kestrel's lock covers the whole station, hull to ring.
+	# A station's lock covers the whole of it, from the door to the far end.
 	if StarSystem.hangar(place):
-		return system.local(place) + Docking.MOUTH_AT + Vector3(0, 0, 400)
+		return system.local(place) + Docking.MOUTH_AT + Vector3(0, 0, _design(place).bounds.get_center().z)
 	return system.local(place)
 
 
 func lock_of(place: String) -> float:
 	if StarSystem.hangar(place):
-		return LOCK.kestrel
+		# Always the same room in front of the door, however deep the station.
+		var box := _design(place).bounds
+		return maxf(LOCK.kestrel, maxf(box.get_center().z + 700.0, box.size.z / 2.0 + 300.0))
 	if StarSystem.outpost(place):
 		return LOCK.picket
 	if LOCK.has(place):
@@ -52,6 +54,10 @@ func lock_of(place: String) -> float:
 	if not system.is_body(place):
 		return GATE_LOCK
 	return system.radius(place) * (1.6 if system.places[place].kind == "star" else 1.05)
+
+
+func _design(place: String) -> Port:
+	return system.places.get(place, {}).get("design", Port.usual(false))
 
 
 ## Everything that can hold the drive down just now.

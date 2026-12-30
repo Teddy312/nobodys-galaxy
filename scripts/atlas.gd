@@ -51,6 +51,11 @@ func _pick_hubs() -> void:
 		hubs[id] = true
 
 
+## Whether a system is one of the five powers' capitals.
+func capital(id: int) -> bool:
+	return sim.factions.any(func(f: Variant) -> bool: return f.capital == id)
+
+
 ## Where you can dock in a system, the main station first: one to three stations with a
 ## hangar, one to three outposts in rocks, now and then one of those a pirates' den.
 ## {id, name, hub, den}

@@ -14,6 +14,7 @@ const LIGHT := Vector3(-0.45, 0.8, -0.4)
 
 var _tools := {}
 var uv_scale := 4.0                   ## world units covered by the panel texture
+var cuts: Array = []                  ## boxes kept empty: the way in and the hangar
 
 
 func _tool(kind: String) -> SurfaceTool:
@@ -40,11 +41,54 @@ func tri(a: Vector3, b: Vector3, c: Vector3, color: Color, inside: Vector3, kind
 	var tint := Color(color.r * lit, color.g * lit, color.b * lit)
 	var st := _tool(kind)
 	var axis := n.abs().max_axis_index()
-	for v: Vector3 in [a, b, c]:
-		var uv := Vector2(v.x, v.z) if axis == 1 else (Vector2(v.z, v.y) if axis == 0 else Vector2(v.x, v.y))
-		st.set_color(tint)
-		st.set_uv(uv / uv_scale)
-		st.add_vertex(v)
+	var pieces := [PackedVector3Array([a, b, c])]
+	for box: AABB in cuts:
+		var left := []
+		for piece: PackedVector3Array in pieces:
+			left.append_array(_outside(piece, box))
+		pieces = left
+	for piece: PackedVector3Array in pieces:
+		for i in range(1, piece.size() - 1):
+			for v: Vector3 in [piece[0], piece[i], piece[i + 1]]:
+				var uv := Vector2(v.x, v.z) if axis == 1 else (Vector2(v.z, v.y) if axis == 0 else Vector2(v.x, v.y))
+				st.set_color(tint)
+				st.set_uv(uv / uv_scale)
+				st.add_vertex(v)
+
+
+## The parts of a flat piece that lie outside a box.
+static func _outside(piece: PackedVector3Array, box: AABB) -> Array:
+	var near := AABB(piece[0], Vector3.ZERO)
+	for p in piece:
+		near = near.expand(p)
+	if not near.intersects(box):
+		return [piece]
+	var out := []
+	var rest := piece
+	for axis in 3:
+		for side in [-1.0, 1.0]:
+			var edge: float = box.position[axis] if side < 0.0 else box.end[axis]
+			var past := PackedVector3Array()
+			var within := PackedVector3Array()
+			for i in rest.size():
+				var p := rest[i]
+				var q := rest[(i + 1) % rest.size()]
+				var dp: float = (p[axis] - edge) * side
+				var dq: float = (q[axis] - edge) * side
+				if dp >= 0.0:
+					past.append(p)
+				if dp <= 0.0:
+					within.append(p)
+				if dp * dq < 0.0:
+					var cross := p.lerp(q, dp / (dp - dq))
+					past.append(cross)
+					within.append(cross)
+			if past.size() > 2:
+				out.append(past)
+			if within.size() < 3:
+				return out
+			rest = within
+	return out
 
 
 func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, inside: Vector3, kind := "panel") -> void:

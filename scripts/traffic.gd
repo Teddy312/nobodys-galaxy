@@ -28,8 +28,10 @@ class Ship:
 	var state := State.PARKED
 	var pad := -1
 	var wait := 0.0
-	var position := Vector3.ZERO
+	var position := Vector3.ZERO     ## where it is, a hub's turn included
 	var basis := Basis.IDENTITY
+	var at := Vector3.ZERO           ## the same in the hangar's own frame
+	var facing := Basis.IDENTITY
 	var path := PackedVector3Array()
 	var leg := 0
 	var speed := 0.0
@@ -39,6 +41,8 @@ class Ship:
 
 
 var ships: Array[Ship] = []
+var layout: Port                              ## the hangar; null until a station is given
+var turn := Basis.IDENTITY                    ## how far a hub's drum has gone round
 var _taken := {}                              ## pad -> true
 var _rng := RandomNumberGenerator.new()
 
@@ -61,6 +65,27 @@ func _init(seed := 11) -> void:
 	for i in 900:
 		step(1.0 / 15.0)
 	_berth_neighbours()
+
+
+## Moves the traffic to another kind of hangar. Ships find places in the new one.
+func use(design: Port) -> void:
+	if design == layout:
+		return
+	# With none given yet, the ships sit as in a station.
+	var same := design.hub() == (layout != null and layout.hub())
+	layout = design
+	turn = Basis.IDENTITY
+	if same:
+		return
+	_taken.clear()
+	for ship in ships:
+		ship.fleeing = false
+		ship.speed = 0.0
+		ship.pad = -1
+		if ship.state == State.AWAY:
+			continue
+		_settle(ship, _free_pad())
+		ship.wait = _rng.randf_range(1.0, 45.0)
 
 
 ## A few ships sit close to where the player parks, and leave while you watch.
@@ -141,7 +166,7 @@ func flee(ship: Ship) -> void:
 		ship.pad = -1
 	ship.fleeing = true
 	ship.state = State.LEAVING
-	ship.path = PackedVector3Array([ship.position, _jump_point(-1.0 if ship.position.x < 0.0 else 1.0)])
+	ship.path = PackedVector3Array([ship.at, _jump_point(-1.0 if ship.at.x < 0.0 else 1.0)])
 	ship.leg = 1
 
 
@@ -170,18 +195,54 @@ func step(delta: float) -> void:
 					_arrive(ship)
 			_:
 				_move(ship, delta)
+		_show(ship)
+
+
+## Sets a ship down somewhere in the hangar's frame.
+func put(ship: Ship, at: Vector3) -> void:
+	ship.at = at
+	_show(ship)
+
+
+func _show(ship: Ship) -> void:
+	ship.position = turn * ship.at
+	ship.basis = turn * ship.facing
+
+
+func _pads() -> int:
+	return Docking.pads(layout)
 
 
 func _free_pad() -> int:
 	var free := []
-	for i in Docking.pad_count():
+	for i in _pads():
 		if not _taken.has(i):
 			free.append(i)
 	return -1 if free.is_empty() else free[_rng.randi() % free.size()]
 
 
+func _pad_at(pad: int) -> Vector3:
+	return layout.pad_at(pad) if layout != null else Docking.plain_pad(pad)
+
+
+func _up(pad: int) -> Vector3:
+	return layout.pad_up(pad) if layout != null else Vector3.UP
+
+
+func _tunnel() -> float:
+	return layout.tunnel if layout != null else 90.0
+
+
 func _rest(pad: int, kind: int) -> Vector3:
-	return Docking.pad_at(pad) + Vector3(0, 3.5 if kind < 2 else 7.5, 0)
+	return _pad_at(pad) + _up(pad) * (3.5 if kind < 2 else 7.5)
+
+
+## Above its pad, clear of the sheds, on the way between the pad and the lane.
+func _over(pad: int) -> Vector3:
+	var at := _pad_at(pad)
+	if layout != null and layout.hub():
+		return at + _up(pad) * _rng.randf_range(60.0, 120.0)
+	return Vector3(at.x, _rng.randf_range(-22.0, 6.0), at.z)
 
 
 func _settle(ship: Ship, pad: int) -> void:
@@ -189,8 +250,12 @@ func _settle(ship: Ship, pad: int) -> void:
 	ship.pad = pad
 	ship.state = State.PARKED
 	ship.wait = _rng.randf_range(8.0, 50.0)
-	ship.position = _rest(pad, ship.kind)
-	ship.basis = Basis(Vector3.UP, 0.0 if ship.pad % 4 < 2 else PI) * Basis(Vector3.UP, -PI / 2.0)
+	ship.at = _rest(pad, ship.kind)
+	if layout != null and layout.hub():
+		ship.facing = Basis.looking_at(Vector3(0, 0, -1 if pad % 2 == 0 else 1), _up(pad))
+	else:
+		ship.facing = Basis(Vector3.UP, 0.0 if pad % 4 < 2 else PI) * Basis(Vector3.UP, -PI / 2.0)
+	_show(ship)
 
 
 ## A spot far out in front where a drive catches or lets go; side is -1 or 1.
@@ -200,10 +265,10 @@ func _jump_point(side: float) -> Vector3:
 
 ## Outgoing ships use one side of the entrance and incoming ones the other, above the middle.
 func _depart(ship: Ship) -> void:
-	var up := Vector3(ship.position.x, _rng.randf_range(-22.0, 6.0), ship.position.z)
+	var up := _over(ship.pad)
 	var side := -32.0
-	ship.path = PackedVector3Array([ship.position, up,
-		Vector3(side, 11, Docking.TUNNEL + 50), Vector3(side, 11, -30),
+	ship.path = PackedVector3Array([ship.at, up,
+		Vector3(side, 11, _tunnel() + 50), Vector3(side, 11, -30),
 		Vector3(_rng.randf_range(-500, -150), _rng.randf_range(-80, 200), -700), _jump_point(-1.0)])
 	ship.leg = 1
 	ship.state = State.LEAVING
@@ -218,27 +283,28 @@ func _arrive(ship: Ship) -> void:
 	ship.pad = pad
 	var rest := _rest(pad, ship.kind)
 	var side := 32.0
-	ship.position = _jump_point(1.0)
+	ship.at = _jump_point(1.0)
 	var approach := Vector3(_rng.randf_range(150, 500), _rng.randf_range(-80, 200), -700)
-	ship.path = PackedVector3Array([ship.position, approach, Vector3(side, 11, -30), Vector3(side, 11, Docking.TUNNEL + 50),
-		Vector3(rest.x, _rng.randf_range(-22.0, 6.0), rest.z), rest])
+	ship.path = PackedVector3Array([ship.at, approach, Vector3(side, 11, -30), Vector3(side, 11, _tunnel() + 50),
+		_over(pad), rest])
 	ship.leg = 1
 	ship.state = State.ARRIVING
-	ship.basis = Basis.looking_at((ship.path[1] - ship.position).normalized())
+	ship.facing = Basis.looking_at((ship.path[1] - ship.at).normalized())
 	# Out of cruise, still carrying speed.
 	ship.speed = RUN
 
 
 func _move(ship: Ship, delta: float) -> void:
 	var target := ship.path[ship.leg]
-	var off := target - ship.position
-	# Straight up and down is done gently.
-	var gentle := Vector2(off.x, off.z).length() < 1.0
+	var off := target - ship.at
+	# Straight off the pad and onto it is done gently.
+	var gentle := (ship.state == State.LEAVING and ship.leg == 1 and not ship.fleeing) \
+		or (ship.state == State.ARRIVING and ship.leg == ship.path.size() - 1)
 	var wanted := HOVER if gentle else CRUISE
 	var brake := 30.0
-	if target.z < -400.0 or ship.position.z < -400.0:
+	if target.z < -400.0 or ship.at.z < -400.0:
 		wanted = CRUISE * 3.0
-	if ship.position.z < -CLEAR:
+	if ship.at.z < -CLEAR:
 		wanted = RUN
 		brake = 80.0
 	if ship.fleeing:
@@ -247,14 +313,17 @@ func _move(ship: Ship, delta: float) -> void:
 	ship.speed = move_toward(ship.speed, wanted, delta * brake)
 	var step := ship.speed * delta
 	if off.length() > 0.5:
-		var flat := Vector3(off.x, off.y * 0.3, off.z)
-		if not gentle and flat.length() > 0.1:
-			var heading := Basis.looking_at(flat.normalized())
-			ship.basis = Basis(ship.basis.get_rotation_quaternion().slerp(heading.get_rotation_quaternion(), minf(delta * 3.0, 1.0)))
+		var up := Vector3.UP
+		if layout != null and layout.hub() and ship.pad >= 0 and ship.at.z > layout.tunnel:
+			up = _up(ship.pad)
+		var flat := off - up * off.dot(up) * 0.7
+		if not gentle and flat.length() > 0.1 and absf(flat.normalized().dot(up)) < 0.99:
+			var heading := Basis.looking_at(flat.normalized(), up)
+			ship.facing = Basis(ship.facing.get_rotation_quaternion().slerp(heading.get_rotation_quaternion(), minf(delta * 3.0, 1.0)))
 	if off.length() > step:
-		ship.position += off / off.length() * step
+		ship.at += off / off.length() * step
 		return
-	ship.position = target
+	ship.at = target
 	ship.leg += 1
 	# A leaving ship's pad is free as soon as it has lifted off it.
 	if ship.state == State.LEAVING and ship.leg == 2:
@@ -264,9 +333,9 @@ func _move(ship: Ship, delta: float) -> void:
 		return
 	ship.speed = 0.0
 	if ship.state == State.ARRIVING:
-		var basis := ship.basis
+		var facing := ship.facing
 		_settle(ship, ship.pad)
-		ship.basis = basis
+		ship.facing = facing
 	else:
 		ship.state = State.AWAY
 		ship.fleeing = false

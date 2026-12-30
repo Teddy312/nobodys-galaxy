@@ -1,10 +1,9 @@
 ## The great hub station, from Jessie's station sketch: a long still tube with the
 ## entrance in its end, a spoked wheel spinning round its root, and a works block
 ## behind with four solar arms. One unit is a metre. Entrance towards -Z.
-## Not used by the game yet.
-extends "res://tools/ship_art/ship_kit.gd"
+extends "res://scripts/models/ship_kit.gd"
 
-const Hangar := preload("res://tools/station_art/hub_hangar.gd")
+const Hangar := preload("res://scripts/models/hub_hangar.gd")
 const CELL := Color("#24508c")
 const CELL2 := Color("#2f66a8")
 const WARM := Color("#ffd58a")
@@ -91,6 +90,7 @@ func _mast(from: Vector3, to: Vector3, lamp: Color) -> void:
 
 
 var _lamps := []
+var hangar := true      ## the game builds its own, so that it can turn
 
 
 ## The end face of the tube with the slot cut in it, and the lit way in.
@@ -321,5 +321,6 @@ func build(empty_pads := []) -> Node3D:
 	wheel.name = "Wheel"
 	_light_up(wheel)
 	station.add_child(wheel)
-	station.add_child(Hangar.new().build(empty_pads))
+	if hangar:
+		station.add_child(Hangar.new().build(empty_pads))
 	return station

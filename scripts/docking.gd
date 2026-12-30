@@ -1,38 +1,18 @@
-## Kestrel Station's shape and the whole business of docking there.
-## No scene or input code here, so it can be tested alone.
+## The whole business of docking. What each station is shaped like comes from its
+## Port. No scene or input code here, so it can be tested alone.
 ##
-## The station is measured from the middle of its entrance, with +Z leading inside.
+## A station is measured from the middle of its entrance, with +Z leading inside.
 class_name Docking
 extends RefCounted
 
 const NAME := "KESTREL STATION"
 const MOUTH_AT := Vector3(0, -20, 304)
-const MOUTH := Vector2(48, 24)          ## half width and height of the entrance
-const TUNNEL := 90.0                    ## length of the way in
-const HALL_HALF := 170.0                ## half width of the hangar
-const FLOOR := -60.0
-const CEILING := 90.0
-const HALL_END := 690.0
-## The station itself: a great round hull, a docking collar on its front, and
-## behind it a shaft carrying a ring wider than the hull.
-const HULL_AT := Vector3(0, 0, 430)
-const HULL_RADIUS := 430.0
-const HULL_CUT := 60.0                  ## the front of the hull is sliced off here
-const COLLAR := 215.0                   ## radius of the collar, from z 0 to HULL_CUT
-const SHAFT_END := 1420.0
-const SHAFT := 34.0
-const RING_Z := 1130.0
-const RING_RADIUS := 580.0
-const RING_TUBE := 42.0
-const SPOKES := 6
-const SPOKE := 14.0
-const POD_AT := Vector3(0, 0, 1380)     ## the works at the far end of the shaft
-const POD := 110.0
 const SHIP_SIZE := 3.0
-## Picket Rock, the small outpost. It orbits the moon; see picket() for where it is.
+## The landing deck of an outpost, on its little rock.
 const PICKET_ROCK := 85.0               ## radius of the rock
 const PICKET_CATCH := 110.0             ## this close and slow, the outpost sets you down
-const WALL_GAP := 8.0                   ## room taken by the ledges on the hangar walls
+const PICKET_LIFT := 120.0              ## high enough to clear the outpost's roofs
+const AXIS_GAP := 40.0                  ## how far off a hub's axis its pads let you go
 
 const DOCK_SPEED := 35.0
 const HAIL_RANGE := 450.0               ## how close to ask for docking
@@ -43,9 +23,6 @@ const SETTLE_TIME := 2.5
 const LIFT_TIME := 3.0
 const PARK_HEIGHT := 8.0                ## the pilot's eye above the floor when parked
 const LIFT_HEIGHT := 34.0
-
-const PAD_COLUMNS := [-120.0, -62.0, 62.0, 120.0]
-const PAD_ROWS := [180.0, 255.0, 330.0, 405.0, 480.0, 555.0, 630.0]
 
 enum Phase { FREE, INBOUND, PARKED, LIFTING }
 
@@ -59,7 +36,7 @@ var rock := "picket"            ## and the outpost
 var cleared := false
 var leaving := false            ## launched and not yet out of the door
 var inside := false             ## past the entrance
-var spin := 0.0                 ## the ring turns
+var spin := 0.0                 ## hubs turn
 var pad := -1                   ## the player's pad
 var _time := 0.0
 var _path := PackedVector3Array()
@@ -76,28 +53,52 @@ func picket() -> Vector3:
 	return system.local(rock)
 
 
-static func pad_count() -> int:
-	return PAD_COLUMNS.size() * PAD_ROWS.size()
+## Pads in a hangar; with none given, the plain station layout.
+static func pads(layout: Port = null) -> int:
+	return layout.pad_count() if layout != null else Port.PAD_COLUMNS.size() * Port.PAD_ROWS.size()
 
 
-## The floor in the middle of a pad, measured from the entrance.
-static func pad_at(i: int) -> Vector3:
-	var columns := PAD_COLUMNS.size()
+static func plain_pad(i: int) -> Vector3:
+	var columns := Port.PAD_COLUMNS.size()
 	@warning_ignore("integer_division")
-	return Vector3(PAD_COLUMNS[i % columns], FLOOR, PAD_ROWS[i / columns])
+	return Vector3(Port.PAD_COLUMNS[i % columns], Port.FLOOR, Port.PAD_ROWS[i / columns])
 
 
-## Parked ships look down the hangar towards the way out.
-static func park_basis(i: int) -> Basis:
-	var eye := pad_at(i) + Vector3(0, PARK_HEIGHT, 0)
-	var look := Vector3(0, -12, 90) - eye
+## The design of a station or outpost.
+func design(place: String) -> Port:
+	var entry: Dictionary = system.places.get(place, {})
+	return entry.get("design", Port.usual(StarSystem.outpost(place)))
+
+
+## The station that is near enough to matter.
+func shape() -> Port:
+	return design(host)
+
+
+## How a hub's drum, and all that stands on it, has turned by now.
+func turn() -> Basis:
+	return Basis(Vector3.BACK, spin) if shape().hub() else Basis.IDENTITY
+
+
+## Which way the ship should level itself: in a hub's drum, towards the axis.
+func up_at(at: Vector3) -> Vector3:
+	var local := at - mouth()
+	if not inside or not shape().hub() or Vector2(local.x, local.y).length() < 25.0:
+		return Vector3.UP
+	return -Vector3(local.x, local.y, 0).normalized()
+
+
+## A parked ship's eye, and the way it looks: down the hangar towards the way out.
+func _pad_eye(i: int) -> Vector3:
+	return shape().pad_at(i) + shape().pad_up(i) * PARK_HEIGHT
+
+
+func park_basis(i: int) -> Basis:
+	var up := shape().pad_up(i)
+	if shape().hub():
+		return Basis.looking_at(Vector3.FORWARD, up)
+	var look := Vector3(0, -12, 90) - _pad_eye(i)
 	return Basis.looking_at(Vector3(look.x, 0, look.z).normalized())
-
-
-static func within_hangar(local: Vector3) -> bool:
-	if local.z >= 0.0 and local.z <= TUNNEL and absf(local.x) <= MOUTH.x and absf(local.y) <= MOUTH.y:
-		return true
-	return local.z > TUNNEL and local.z < HALL_END and absf(local.x) < HALL_HALF and local.y > FLOOR and local.y < CEILING
 
 
 func picket_park() -> Vector3:
@@ -121,6 +122,7 @@ func focus(flight: Flight) -> void:
 			if d < close:
 				close = d
 				rock = name
+	traffic.use(shape())
 
 
 ## Which place is close enough to ask, or "".
@@ -161,13 +163,13 @@ func park(flight: Flight, at := "kestrel") -> void:
 		_still(flight)
 		return
 	host = at
+	traffic.use(shape())
 	_claim_pad()
 	phase = Phase.PARKED
 	cleared = false
 	leaving = false
 	inside = true
-	flight.position = mouth() + pad_at(pad) + Vector3(0, PARK_HEIGHT, 0)
-	flight.basis = park_basis(pad)
+	_on_pad(flight)
 	_still(flight)
 
 
@@ -177,9 +179,15 @@ func release(flight: Flight) -> void:
 		return
 	phase = Phase.LIFTING
 	_time = 0.0
-	_from = flight.basis
-	var up := picket_park() + Vector3(0, LIFT_HEIGHT, 0) if StarSystem.outpost(port) else mouth() + pad_at(pad) + Vector3(0, LIFT_HEIGHT, 0)
-	_path = PackedVector3Array([flight.position, up])
+	if StarSystem.outpost(port):
+		_from = flight.basis
+		_path = PackedVector3Array([flight.position, picket_park() + Vector3(0, PICKET_LIFT, 0)])
+		return
+	_from = turn().inverse() * flight.basis
+	# A station's pad only lifts you clear of the deck. A hub's drum sets you out
+	# near the axis, level with its door.
+	var height := Port.Drum.RADIUS - AXIS_GAP if shape().hub() else LIFT_HEIGHT
+	_path = PackedVector3Array([_pad_eye(pad), shape().pad_at(pad) + shape().pad_up(pad) * height])
 
 
 ## Call once per frame. While flying, call it after the ship has moved. Returns "",
@@ -188,10 +196,13 @@ func release(flight: Flight) -> void:
 func step(delta: float, flight: Flight) -> String:
 	traffic.step(delta)
 	spin = wrapf(spin + delta * 0.035, 0.0, TAU)
+	traffic.turn = turn()
 	match phase:
 		Phase.INBOUND:
 			return _inbound(delta, flight)
 		Phase.PARKED:
+			if not StarSystem.outpost(port):
+				_on_pad(flight)
 			return ""
 		Phase.LIFTING:
 			return _lift(delta, flight)
@@ -204,6 +215,12 @@ func _still(flight: Flight) -> void:
 	flight.stick = Vector2.ZERO
 	flight.drifting = false
 	flight._turn = Vector2.ZERO
+
+
+## Holds the ship to its pad, which in a hub goes round with the drum.
+func _on_pad(flight: Flight) -> void:
+	flight.position = mouth() + turn() * _pad_eye(pad)
+	flight.basis = turn() * park_basis(pad)
 
 
 func _claim_pad() -> void:
@@ -223,8 +240,10 @@ func _free(flight: Flight) -> String:
 	if deck != "":
 		return deck
 	# The entrance field only lets through a cleared ship that is going slowly.
-	var at_door := absf(local.x) < MOUTH.x and absf(local.y) < MOUTH.y
-	if not inside and at_door and local.z > -SHIP_SIZE and local.z < TUNNEL:
+	var door := shape().door
+	var tunnel := shape().tunnel
+	var at_door := absf(local.x) < door.x and absf(local.y) < door.y
+	if not inside and at_door and local.z > -SHIP_SIZE and local.z < minf(tunnel, 90.0):
 		if not leaving and (not cleared or not StarSystem.hangar(cleared_for) or flight.velocity.length() > DOCK_SPEED):
 			_push(flight, Vector3.FORWARD, local.z + SHIP_SIZE)
 			return "shut" if not cleared or not StarSystem.hangar(cleared_for) else "fast"
@@ -238,7 +257,8 @@ func _free(flight: Flight) -> String:
 				result = "bumped"
 	local = flight.position - mouth()
 	var was := inside
-	inside = within_hangar(local)
+	# Only the door leads in.
+	inside = shape().within(local) and (was or local.z <= shape().tunnel)
 	if was and not inside and local.z <= 0.0:
 		if leaving:
 			traffic.release(pad)
@@ -246,7 +266,7 @@ func _free(flight: Flight) -> String:
 		leaving = false
 		cleared = false
 		return "exited"
-	if inside and cleared and StarSystem.hangar(cleared_for) and not leaving and local.z > TAKEOVER:
+	if inside and cleared and StarSystem.hangar(cleared_for) and not leaving and local.z > shape().tunnel + 30.0:
 		_take(flight)
 		return "taken"
 	return result
@@ -259,6 +279,8 @@ func _picket(flight: Flight) -> String:
 	if off.length() < PICKET_ROCK + SHIP_SIZE:
 		_push(flight, off.normalized(), PICKET_ROCK + SHIP_SIZE - off.length())
 		return "bumped"
+	if _solid(flight, design(rock), flight.position - picket()):
+		return "bumped"
 	if not cleared or not StarSystem.outpost(cleared_for) or flight.position.distance_to(picket()) > PICKET_CATCH:
 		return ""
 	if flight.velocity.length() > DOCK_SPEED:
@@ -270,7 +292,7 @@ func _picket(flight: Flight) -> String:
 	phase = Phase.INBOUND
 	_time = 0.0
 	_from = flight.basis
-	var over := picket_park() + Vector3(0, LIFT_HEIGHT, 0)
+	var over := picket_park() + Vector3(0, PICKET_LIFT, 0)
 	_path = PackedVector3Array([flight.position, flight.position.lerp(over, 0.5) + Vector3(0, 30, 0), over])
 	_still(flight)
 	return "taken"
@@ -281,39 +303,51 @@ func _take(flight: Flight) -> void:
 	_claim_pad()
 	phase = Phase.INBOUND
 	_time = 0.0
-	_from = flight.basis
-	var target := pad_at(pad)
-	var over := mouth() + Vector3(target.x, FLOOR + LIFT_HEIGHT, target.z)
-	var start := flight.position
-	var ahead := mouth() + Vector3((start.x - mouth().x) * 0.5, -8, TAKEOVER + 80.0)
-	var turn := mouth() + Vector3(target.x * 0.4, -10, maxf(target.z - 90.0, TAKEOVER + 90.0))
-	_path = PackedVector3Array([start, ahead, turn, over])
+	# Everything from here is in the hangar's own frame, which in a hub turns.
+	var back := turn().inverse()
+	_from = back * flight.basis
+	var target := shape().pad_at(pad)
+	var up := shape().pad_up(pad)
+	var over := target + up * LIFT_HEIGHT
+	var start := back * (flight.position - mouth())
+	var first := shape().tunnel + 30.0
+	var ahead := Vector3(start.x * 0.5, -8, first + 80.0)
+	var bend := Vector3(target.x * 0.4, -10, maxf(target.z - 90.0, first + 90.0))
+	if shape().hub():
+		ahead = Vector3(start.x * 0.3, start.y * 0.3, first + 80.0)
+		bend = Vector3(over.x * 0.35, over.y * 0.35, maxf(target.z - 160.0, first + 90.0))
+	_path = PackedVector3Array([start, ahead, bend, over])
 	_still(flight)
 
 
 func _inbound(delta: float, flight: Flight) -> String:
 	_time += delta
-	var down := picket_park() if StarSystem.outpost(port) else mouth() + pad_at(pad) + Vector3(0, PARK_HEIGHT, 0)
-	var parked := Basis.IDENTITY if StarSystem.outpost(port) else park_basis(pad)
+	var outpost := StarSystem.outpost(port)
+	var down := picket_park() if outpost else _pad_eye(pad)
+	var parked := Basis.IDENTITY if outpost else park_basis(pad)
+	var frame := Basis.IDENTITY if outpost else turn()
+	var origin := Vector3.ZERO if outpost else mouth()
 	if _time < APPROACH_TIME:
+		var up := Vector3.UP if outpost else shape().pad_up(pad)
 		var t := smoothstep(0.0, 1.0, _time / APPROACH_TIME)
 		var at := _along(t)
 		var ahead := _along(minf(t + 0.08, 1.0)) - at
 		var heading := parked
-		if Vector2(ahead.x, ahead.z).length() > 0.5:
-			heading = Basis.looking_at(ahead.normalized())
+		if (ahead - up * ahead.dot(up)).length() > 0.5:
+			heading = Basis.looking_at(ahead.normalized(), up)
 		var basis := _blend(_from, heading, clampf(_time / 1.0, 0.0, 1.0))
-		flight.basis = _blend(basis, parked, smoothstep(0.55, 1.0, _time / APPROACH_TIME))
-		flight.velocity = (at - flight.position) / maxf(delta, 0.001)
-		flight.position = at
+		flight.basis = frame * _blend(basis, parked, smoothstep(0.55, 1.0, _time / APPROACH_TIME))
+		var now := origin + frame * at
+		flight.velocity = (now - flight.position) / maxf(delta, 0.001)
+		flight.position = now
 		return ""
 	var s := smoothstep(0.0, 1.0, (_time - APPROACH_TIME) / SETTLE_TIME)
-	flight.position = _path[-1].lerp(down, s)
-	flight.basis = parked
+	flight.position = origin + frame * _path[-1].lerp(down, s)
+	flight.basis = frame * parked
 	flight.velocity = Vector3.ZERO
 	if _time < APPROACH_TIME + SETTLE_TIME:
 		return ""
-	flight.position = down
+	flight.position = origin + frame * down
 	phase = Phase.PARKED
 	cleared = false
 	return "docked"
@@ -322,11 +356,17 @@ func _inbound(delta: float, flight: Flight) -> String:
 func _lift(delta: float, flight: Flight) -> String:
 	_time += delta
 	var t := clampf(_time / LIFT_TIME, 0.0, 1.0)
-	# Kestrel lines you up with its door; the outpost points you towards Kestrel.
-	var goal := mouth() + Vector3(0, 0, -200) if StarSystem.outpost(port) else mouth() + Vector3(0, 0, 40)
+	var outpost := StarSystem.outpost(port)
+	var up := Vector3.UP if outpost else shape().pad_up(pad)
+	var frame := Basis.IDENTITY if outpost else turn()
+	# A station lines you up with its door; an outpost points you towards Kestrel.
+	var goal := mouth() + Vector3(0, 0, -200) if outpost else Vector3(0, 0, 40)
+	if not outpost and shape().hub():
+		goal = Vector3(_path[1].x, _path[1].y, 0)
 	var out := (goal - _path[1]).normalized()
-	flight.position = _path[0].lerp(_path[1], smoothstep(0.0, 0.8, t))
-	flight.basis = _blend(_from, Basis.looking_at(out), smoothstep(0.25, 1.0, t))
+	var at := _path[0].lerp(_path[1], smoothstep(0.0, 0.8, t))
+	flight.position = at if outpost else mouth() + frame * at
+	flight.basis = frame * _blend(_from, Basis.looking_at(out, up), smoothstep(0.25, 1.0, t))
 	if t < 1.0:
 		return ""
 	phase = Phase.FREE
@@ -355,78 +395,23 @@ func _along(t: float) -> Vector3:
 ## Keeps a flying ship out of anything solid.
 func _walls(flight: Flight) -> String:
 	var local := flight.position - mouth()
-	if _outworks(flight, local):
-		return "bumped"
-	if not in_hull(local, SHIP_SIZE):
-		return ""
-	# The two open spaces inside, shrunk by the ship's size.
-	var door := MOUTH - Vector2.ONE * SHIP_SIZE
-	var half := HALL_HALF - WALL_GAP
-	var spaces := [
-		AABB(Vector3(-door.x, -door.y, -20), Vector3(door.x * 2, door.y * 2, TUNNEL + 40)),
-		AABB(Vector3(-half, FLOOR + SHIP_SIZE, TUNNEL + SHIP_SIZE),
-			Vector3(half * 2, CEILING - FLOOR - SHIP_SIZE - WALL_GAP, HALL_END - TUNNEL - SHIP_SIZE - WALL_GAP)),
-	]
-	var nearest := _way_out(local)
-	for space: AABB in spaces:
-		var held: Vector3 = local.clamp(space.position, space.end)
-		if held.distance_to(local) < 0.001:
+	var here := shape()
+	if inside or (local.z >= 0.0 and local.z < minf(here.tunnel, 90.0) and here.within(local)):
+		var move := here.held(local, SHIP_SIZE) - local
+		# Out through the door is the one way that is open.
+		if move.length() < 0.001 or (local.z <= 0.0 and absf(local.x) < here.door.x and absf(local.y) < here.door.y):
 			return ""
-		if held.distance_to(local) < nearest.distance_to(local):
-			nearest = held
-	var move := nearest - local
+		_push(flight, move.normalized(), move.length())
+		return "bumped"
+	return "bumped" if _solid(flight, here, local) else ""
+
+
+func _solid(flight: Flight, here: Port, local: Vector3) -> bool:
+	var move := here.push(local, SHIP_SIZE)
 	if move.length() < 0.001:
-		return ""
-	_push(flight, move.normalized(), move.length())
-	return "bumped"
-
-
-## Whether a point is in the hull or its collar, grown by a margin.
-static func in_hull(local: Vector3, margin := 0.0) -> bool:
-	var across := Vector2(local.x, local.y).length()
-	if across < COLLAR + margin and local.z > -margin and local.z < HULL_CUT:
-		return true
-	return local.z > HULL_CUT - margin and local.distance_to(HULL_AT) < HULL_RADIUS + margin
-
-
-## The closest point outside the hull for a ship that is in it.
-static func _way_out(local: Vector3) -> Vector3:
-	var flat := Vector2(local.x, local.y)
-	var side := flat.normalized() if flat.length() > 0.01 else Vector2.UP
-	var rim := side * (COLLAR + SHIP_SIZE)
-	var away := (local - HULL_AT).normalized() if local.distance_to(HULL_AT) > 0.01 else Vector3.UP
-	var best := local
-	var distance := INF
-	for at: Vector3 in [HULL_AT + away * (HULL_RADIUS + SHIP_SIZE), Vector3(rim.x, rim.y, local.z),
-			Vector3(local.x, local.y, -SHIP_SIZE), Vector3(local.x, local.y, HULL_CUT - SHIP_SIZE)]:
-		if not in_hull(at, SHIP_SIZE - 0.01) and at.distance_to(local) < distance:
-			best = at
-			distance = at.distance_to(local)
-	return best
-
-
-## The shaft, the ring, its spokes and the works at the end.
-func _outworks(flight: Flight, local: Vector3) -> bool:
-	if local.z < HALL_END:
 		return false
-	var near: Array = [
-		[Geometry3D.get_closest_point_to_segment(local, Vector3(0, 0, HULL_AT.z + HULL_RADIUS - 20), Vector3(0, 0, SHAFT_END)), SHAFT],
-		[POD_AT, POD],
-	]
-	var flat := Vector2(local.x, local.y)
-	var side := flat.normalized() if flat.length() > 0.01 else Vector2.UP
-	near.append([Vector3(side.x * RING_RADIUS, side.y * RING_RADIUS, RING_Z), RING_TUBE])
-	for i in SPOKES:
-		var dir := Vector3(cos(spin + TAU * i / SPOKES), sin(spin + TAU * i / SPOKES), 0)
-		var hub := Vector3(0, 0, RING_Z)
-		near.append([Geometry3D.get_closest_point_to_segment(local, hub, hub + dir * RING_RADIUS), SPOKE])
-	for part in near:
-		var off: Vector3 = local - part[0]
-		var reach: float = part[1] + SHIP_SIZE
-		if off.length() < reach and off.length() > 0.01:
-			_push(flight, off.normalized(), reach - off.length())
-			return true
-	return false
+	_push(flight, move.normalized(), move.length())
+	return true
 
 
 func _push(flight: Flight, normal: Vector3, depth: float) -> void:

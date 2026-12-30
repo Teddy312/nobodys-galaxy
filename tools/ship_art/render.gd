@@ -3,8 +3,8 @@
 ##   xvfb-run -a godot --rendering-driver opengl3 --path . -s tools/ship_art/render.gd -- --out=DIR [--ship=heavy|compare]
 extends SceneTree
 
-const Starter := preload("res://tools/ship_art/starter_fighter.gd")
-const Heavy := preload("res://tools/ship_art/heavy_fighter.gd")
+const Starter := preload("res://scripts/models/starter_fighter.gd")
+const Heavy := preload("res://scripts/models/heavy_fighter.gd")
 const SIZE := Vector2i(1600, 1100)
 ## name, direction to the camera, width of view in units, up
 const VIEWS := [

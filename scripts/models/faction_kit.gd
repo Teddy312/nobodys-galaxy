@@ -1,9 +1,10 @@
 ## Shared parts for the faction designs, on top of the house style in ship_kit.
-## One unit is a metre. Nose or entrance towards -Z. Not used by the game yet.
-extends "res://tools/ship_art/ship_kit.gd"
+## One unit is a metre. Nose or entrance towards -Z. The game loads these through Port and Designs.
+extends "res://scripts/models/ship_kit.gd"
 
 var lamps := []          ## [position, colour, size]
 var rng := RandomNumberGenerator.new()
+var open := Vector2.ZERO   ## a real way in of this half size, for the game's own hangar
 
 
 ## A block with its own axes.
@@ -69,15 +70,21 @@ func door(at: Vector3, w: float, h: float, trim: Color, light: Color) -> void:
 	var outer := [Vector3(-w, -h, -1), Vector3(w, -h, -1), Vector3(w, h, -1), Vector3(-w, h, -1)]
 	var inner := []
 	for p: Vector3 in outer:
-		inner.append(Vector3(p.x * 0.45, p.y * 0.4, -1.2))
+		if open == Vector2.ZERO:
+			inner.append(Vector3(p.x * 0.45, p.y * 0.4, -1.2))
+		else:
+			inner.append(Vector3(signf(p.x) * open.x, signf(p.y) * open.y, -1.0))
 	var shades := [Color("#4a4550"), Color("#322e3a"), Color("#1d1a24"), Color("#322e3a")]
 	for k in 4:
 		var j := (k + 1) % 4
 		quad(at + outer[k], at + outer[j], at + inner[j], at + inner[k], shades[k], at + Vector3(0, 0, 10), "glow")
+		if open != Vector2.ZERO:
+			continue
 		var lit_a: Vector3 = (outer[k] as Vector3).lerp(inner[k], 0.5)
 		var lit_b: Vector3 = (outer[j] as Vector3).lerp(inner[j], 0.5)
 		_beam(at + lit_a + Vector3(0, 0, -1), at + lit_b + Vector3(0, 0, -1), h * 0.045, light, "glow")
-	quad(at + inner[0], at + inner[1], at + inner[2], at + inner[3], light.darkened(0.2), at + Vector3(0, 0, 10), "glow")
+	if open == Vector2.ZERO:
+		quad(at + inner[0], at + inner[1], at + inner[2], at + inner[3], light.darkened(0.2), at + Vector3(0, 0, 10), "glow")
 	var t := h * 0.22
 	for s in [-1.0, 1.0]:
 		box(at + Vector3(0, s * (h + t / 2.0), -t / 2.0), Vector3(w * 2 + t * 2, t, t), trim)

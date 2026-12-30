@@ -16,7 +16,7 @@ func _initialize() -> void:
 			faction = a.trim_prefix("--faction=")
 		elif a.begins_with("--only="):
 			only = Array(a.trim_prefix("--only=").split(","))
-	var Kit: GDScript = load("res://tools/faction_art/%s.gd" % faction)
+	var Kit: GDScript = load("res://scripts/models/%s.gd" % faction)
 	if Kit == null or not Kit.can_instantiate():
 		quit(1)
 		return

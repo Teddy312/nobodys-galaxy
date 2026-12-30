@@ -257,6 +257,26 @@ func _name_places(id: int) -> void:
 		if port.hub:
 			Economy.HUB = port.id
 
+## Every station, hub and outpost here takes the look of whoever holds it.
+func _design_places() -> void:
+	var id: int = economy.system
+	for p: Dictionary in atlas.ports(id):
+		if not docking.system.places.has(p.id):
+			continue
+		var entry: Dictionary = docking.system.places[p.id]
+		var faction: int = Law.OWNERS.get(p.id, atlas.owner(economy.last_settled if economy.wild else id))
+		var variant := absi(hash("%d %s" % [id, p.id])) % 2
+		if StarSystem.outpost(p.id):
+			var moon: bool = docking.system.places.get(entry.get("parent", ""), {}).get("kind", "") == "moon"
+			entry["design"] = Port.of(Port.Kind.OUTPOST, faction, 1 if moon else 0)
+		elif p.hub:
+			# The five capitals have their faction's own hub; the other great
+			# stations are the first one, which belongs to nobody.
+			entry["design"] = Port.of(Port.Kind.HUB, faction if atlas.capital(id) else -1)
+		else:
+			entry["design"] = Port.of(Port.Kind.STATION, faction, variant)
+
+
 func _dress_system() -> void:
 	var look := atlas.look(economy.system)
 	var wild := not atlas.settled(economy.system)
@@ -267,6 +287,8 @@ func _dress_system() -> void:
 	docking.system.wild = wild
 	docking.host = "kestrel"
 	docking.rock = "picket"
+	_design_places()
+	docking.traffic.use(docking.shape())
 	if economy.dens.has(economy.system):
 		for p: Dictionary in docking.system.places.values():
 			p.erase("hidden")
@@ -608,6 +630,7 @@ func _physics_process(delta: float) -> void:
 		_reached(cruise.target)
 		_dropped("ARRIVING AT %s" % StarSystem.NAMES[cruise.target])
 	elif not cruise.cruising():
+		flight.up = docking.up_at(flight.position)
 		flight.step(delta)
 	var ground := docking.system.hold_off(flight)
 	if ground != "" and controls.flash <= 0.0:

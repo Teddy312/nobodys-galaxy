@@ -1,10 +1,10 @@
 ## The hangar of the hub station: a drum that turns slowly inside the still hull,
 ## with landing pads all the way round. The spin holds you to whichever side you
 ## land on. Built about the Z axis in station coordinates.
-extends "res://tools/ship_art/ship_kit.gd"
+extends "res://scripts/models/ship_kit.gd"
 
-const Starter := preload("res://tools/ship_art/starter_fighter.gd")
-const Heavy := preload("res://tools/ship_art/heavy_fighter.gd")
+const Starter := preload("res://scripts/models/starter_fighter.gd")
+const Heavy := preload("res://scripts/models/heavy_fighter.gd")
 const WARM := Color("#ffd58a")
 const COOL := Color("#aee4ff")
 

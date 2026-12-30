@@ -3,8 +3,8 @@
 ##   xvfb-run -a godot --rendering-driver opengl3 --path . -s tools/station_art/render_hangar.gd -- --out=DIR [--clip]
 extends SceneTree
 
-const Hub := preload("res://tools/station_art/hub_station.gd")
-const Starter := preload("res://tools/ship_art/starter_fighter.gd")
+const Hub := preload("res://scripts/models/hub_station.gd")
+const Starter := preload("res://scripts/models/starter_fighter.gd")
 
 
 func _initialize() -> void:
