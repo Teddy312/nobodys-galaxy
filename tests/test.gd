@@ -200,14 +200,6 @@ func _run_all() -> void:
 			or view.position.y > 0.0, "gunsight sits in the middle of the view (%d)" % tall)
 	main._layout()
 
-	# Fly straight at the first ring.
-	main.flight.position = Vector3.ZERO
-	main.flight.basis = Basis.IDENTITY
-	main.flight.throttle = 1.0
-	for i in 240:
-		main._physics_process(1.0 / 60.0)
-	check(main.space.next_ring >= 1, "flying through a ring counts it")
-
 	# The fight, running inside the real scene.
 	main.flight.position = Vector3(0, 0, 0)
 	main.flight.basis = Basis.IDENTITY
@@ -247,6 +239,7 @@ func _run_all() -> void:
 	_test_station_shape()
 	_test_orbits()
 	_test_traffic()
+	_test_real_ships(main)
 	_test_economy()
 	await _test_loop(main, c)
 	await _test_cruise(main, c)
@@ -836,3 +829,39 @@ func _test_cruise(main: Node, c: Controls) -> void:
 				main.docking.hail(main.flight)
 	print("pad to pad: %.0fs" % time)
 	check(main.docked and time < 150.0, "a whole run to Picket Rock takes under two minutes")
+
+
+## Every ship you can see is one of the station's: solid, shot-proof cover, and
+## gone only by flying off far enough to light its drive.
+func _test_real_ships(main: Node) -> void:
+	var t := Traffic.new(5)
+	var seen_far := false
+	var popped := false
+	var last := {}
+	for i in 15 * 60 * 10:
+		t.step(1.0 / 15.0)
+		for k in t.ships.size():
+			var ship := t.ships[k]
+			seen_far = seen_far or ship.state != Traffic.State.AWAY and ship.position.z < -2000.0
+			if last.has(k) and (last[k] == Traffic.State.AWAY) != (ship.state == Traffic.State.AWAY):
+				popped = popped or ship.position.z > -Traffic.JUMP_NEAR + 1.0
+			last[k] = ship.state
+	check(seen_far, "ships fly far out from the station")
+	check(not popped, "no ship appears or vanishes close to the station")
+
+	var d := Docking.new()
+	var f := Flight.new()
+	var flyer: Traffic.Ship = d.traffic.ships[0]
+	flyer.state = Traffic.State.LEAVING
+	flyer.path = PackedVector3Array([Vector3(0, 0, -900), Vector3(0, 0, -901)])
+	flyer.leg = 1
+	flyer.speed = 0.0
+	flyer.position = Vector3(0, 0, -900)
+	f.position = d.mouth() + flyer.position + Vector3(2, 0, 0)
+	check(d.step(0.0, f) == "bumped", "you cannot fly through another ship")
+
+	var space: Space = main.space
+	space.docking.traffic = d.traffic
+	space.place()
+	check(space.obstacles().any(func(o: Node3D) -> bool:
+		return o.position.is_equal_approx(space.docking.mouth() + flyer.position)), "and a ship stops shots")

@@ -31,6 +31,8 @@ paid, upgrade.
 - Docking ends a fight; weapons are locked indoors.
 - The station is built by `scripts/station_view.gd`, the other ships are run by
   `scripts/traffic.gd`, and the rules are in `scripts/docking.gd`.
+- Every ship you see flying is a real one: it is solid, stops shots, shows on the
+  radar, and only comes or goes by lighting its drive far out from the station.
 
 Green circle: where the ship is really going. Amber arrow: your course.
 

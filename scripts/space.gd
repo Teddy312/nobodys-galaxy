@@ -1,4 +1,4 @@
-## The 3D world seen through the window: stars, dust, asteroids, a beacon and a ring course.
+## The 3D world seen through the window: stars, dust, asteroids and the stations.
 class_name Space
 extends Node3D
 
@@ -6,21 +6,16 @@ const FIELD := 700.0        ## asteroids wrap around the ship inside a cube this
 const DUST := 90.0
 const ROCKS := 140
 const DUST_COUNT := 350
-const RING_RADIUS := 14.0
 
 var camera := Camera3D.new()
 var rocks: Array[MeshInstance3D] = []
-var rings: Array[MeshInstance3D] = []
-var next_ring := 0
-var laps := 0
-var beacon := Node3D.new()
 var docking: Docking
 var cruise := Cruise.new()
 var station := StationView.new()
 var bulk: Array[Node3D] = []    ## the station as something that stops shots and pirates
+var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
-var _kestrel := Node3D.new()     ## the beacon and the ring course, which go where Kestrel goes
 var _dust_view := MultiMeshInstance3D.new()
 
 var _dust := MultiMesh.new()
@@ -56,12 +51,9 @@ func _ready() -> void:
 	if docking == null:
 		docking = Docking.new()
 	add_child(_picket)
-	add_child(_kestrel)
 
 	_build_dust()
 	_build_rocks()
-	_build_beacon()
-	_build_rings()
 	_build_station()
 	_build_picket()
 
@@ -195,63 +187,13 @@ func _build_rocks() -> void:
 		var rock := _instance(meshes[i % meshes.size()], mats[i % mats.size()], self)
 		var size := _rng.randf_range(3.0, 14.0) if i % 12 else _rng.randf_range(25.0, 45.0)
 		rock.scale = Vector3.ONE * size
-		# Keep the start area and the ring course clear.
+		# Keep the start area clear.
 		while true:
 			rock.position = Vector3(_rng.randf_range(-FIELD, FIELD), _rng.randf_range(-FIELD, FIELD), _rng.randf_range(-FIELD, FIELD))
 			if rock.position.length() > 120.0 + size:
 				break
 		rocks.append(rock)
 		_spins.append(_random_dir() * _rng.randf_range(0.02, 0.2))
-
-
-func _build_beacon() -> void:
-	_kestrel.add_child(beacon)
-	beacon.position = Vector3(60, 25, -420)
-	var core := CylinderMesh.new()
-	core.top_radius = 7.0
-	core.bottom_radius = 7.0
-	core.height = 40.0
-	core.radial_segments = 6
-	_instance(core, _rock_material(Color("#b9bfd0"), 32), beacon)
-	var arm := BoxMesh.new()
-	arm.size = Vector3(60, 3, 3)
-	_instance(arm, _rock_material(Color("#8088a0"), 32), beacon)
-	var lamp := BoxMesh.new()
-	lamp.size = Vector3(5, 5, 5)
-	for x in [-30.0, 30.0]:
-		_instance(lamp, _flat(Color("#ffb340")), beacon).position.x = x
-		Glow.add(beacon, Color(1.0, 0.65, 0.2, 0.8), 26.0, Vector3(x, 0, 0))
-	_instance(lamp, _flat(Color("#58d6ff")), beacon).position.y = 23.0
-	Glow.add(beacon, Color(0.3, 0.8, 1.0, 0.8), 26.0, Vector3(0, 23, 0))
-
-
-func _build_rings() -> void:
-	var torus := TorusMesh.new()
-	torus.inner_radius = RING_RADIUS
-	torus.outer_radius = RING_RADIUS + 1.6
-	torus.rings = 16
-	torus.ring_segments = 6
-	var points := [
-		Vector3(0, 0, -140), Vector3(40, 10, -290), Vector3(170, 30, -370), Vector3(290, 0, -260),
-		Vector3(270, -50, -80), Vector3(150, -30, 40), Vector3(20, 40, 110), Vector3(-90, 10, 20),
-	]
-	for i in points.size():
-		var ring := _instance(torus, _flat(Color.WHITE), _kestrel)
-		ring.position = points[i]
-		var through: Vector3 = (points[(i + 1) % points.size()] - points[(i - 1 + points.size()) % points.size()]).normalized()
-		ring.basis = Basis(Quaternion(Vector3.UP, through))
-		rings.append(ring)
-	_color_rings()
-
-
-func _color_rings() -> void:
-	for i in rings.size():
-		var color := Color("#343b63")
-		if i == next_ring:
-			color = Color("#ffb340")
-		elif i == (next_ring + 1) % rings.size():
-			color = Color("#3f8fb0")
-		(rings[i].material_override as StandardMaterial3D).albedo_color = color
 
 
 func _build_station() -> void:
@@ -264,6 +206,11 @@ func _build_station() -> void:
 		ball.position = docking.mouth() + part[0]
 		ball.scale = Vector3.ONE * part[1]
 		bulk.append(ball)
+	for ship in docking.traffic.ships:
+		var ball := Node3D.new()
+		add_child(ball)
+		ball.scale = Vector3.ONE * Traffic.RADIUS[ship.kind]
+		ships.append(ball)
 
 
 ## Rocks that would sit in the station or its way in are taken out of the game.
@@ -282,12 +229,13 @@ func _near_station(at: Vector3, size: float) -> bool:
 
 ## Puts the stations where they now are.
 func place() -> void:
-	_kestrel.position = docking.system.local("kestrel")
 	_picket.position = docking.picket()
 	station.position = docking.mouth()
 	var parts := [Docking.HULL_AT, Docking.POD_AT]
 	for i in bulk.size():
 		bulk[i].position = docking.mouth() + parts[i]
+	for i in mini(ships.size(), docking.traffic.ships.size()):
+		ships[i].position = docking.mouth() + docking.traffic.ships[i].position
 
 
 ## Positions are now measured from somewhere else. The loose rocks and dust come along.
@@ -305,11 +253,16 @@ func obstacles() -> Array[Node3D]:
 	for rock in rocks:
 		if rock.visible:
 			out.append(rock)
+	var flying := docking.traffic.ships
+	for i in mini(ships.size(), flying.size()):
+		# Only the ones outside: nobody fights in the hangar.
+		if flying[i].state != Traffic.State.AWAY and flying[i].position.z < 0.0:
+			out.append(ships[i])
 	return out
 
 
 ## Moves the camera with the ship and returns true if the ship hit a rock.
-func advance(flight: Flight, previous: Vector3, delta: float) -> bool:
+func advance(flight: Flight, delta: float) -> bool:
 	var bank := Basis(flight.forward(), flight.stick.x * 0.12)
 	camera.transform = Transform3D(bank * flight.basis, flight.position)
 	place()
@@ -317,8 +270,6 @@ func advance(flight: Flight, previous: Vector3, delta: float) -> bool:
 	# No space dust indoors.
 	_dust_view.visible = not Docking.within_hangar(flight.position - docking.mouth())
 	_update_dust(flight, delta)
-	if not cruise.cruising():
-		_check_ring(previous - _kestrel.position, flight.position - _kestrel.position)
 
 	var hit := false
 	for i in rocks.size():
@@ -340,22 +291,6 @@ func advance(flight: Flight, previous: Vector3, delta: float) -> bool:
 			flight.bounce(normal)
 			hit = true
 	return hit
-
-
-func _check_ring(from: Vector3, to: Vector3) -> void:
-	var ring := rings[next_ring]
-	var axis := ring.basis.y.normalized()
-	var a := (from - ring.position).dot(axis)
-	var b := (to - ring.position).dot(axis)
-	if a == b or signf(a) == signf(b):
-		return
-	var crossing := from.lerp(to, a / (a - b))
-	if crossing.distance_to(ring.position) <= RING_RADIUS:
-		next_ring += 1
-		if next_ring == rings.size():
-			next_ring = 0
-			laps += 1
-		_color_rings()
 
 
 func _update_dust(flight: Flight, delta: float) -> void:

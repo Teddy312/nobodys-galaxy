@@ -9,7 +9,7 @@ const FADE := 1.2          ## seconds to change from one piece of music to anoth
 const LEVELS := {
 	"gun": 0.35, "enemy_gun": 0.5, "missile": 0.7, "spark": 0.45, "blast": 0.8, "boom": 1.0,
 	"shield_hit": 0.8, "hull_hit": 1.0, "shield_down": 0.7, "lost": 1.0, "alarm": 0.6, "warning": 0.7,
-	"click": 0.7, "arm": 0.7, "disarm": 0.7, "target": 0.6, "cleared": 0.7, "deny": 0.7, "ring": 0.6,
+	"click": 0.7, "arm": 0.7, "disarm": 0.7, "target": 0.6, "cleared": 0.7, "deny": 0.7,
 	"bump": 0.9, "dock": 0.8, "launch": 0.8, "repair": 0.7,
 }
 ## The shortest time between two of the same effect, so rapid fire doesn't pile up.
