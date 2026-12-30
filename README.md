@@ -92,7 +92,12 @@ capital system.
   one, then fly (or cruise) to your system's gate and through the ring. A course
   several jumps long is taken one gate at a time.
 - Every system has its own station, outpost, sun, planets, owner and prices.
-- Unsettled stars cannot be reached yet.
+- Stars without gates are reached with **JUMP**: up to 17 light years at a time,
+  burning fuel from a 50 light year tank. You arrive beside the sun. The map shows
+  the reach of one jump as a ring, and plots a way through gates and jumps.
+- Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
+  Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
+- About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 500 galaxies.
 
 ## Trading, jobs and upgrades
 

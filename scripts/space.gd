@@ -90,7 +90,12 @@ func _build_gate() -> void:
 
 
 ## Makes the view that of another system.
-func dress(look: Dictionary, owner: String) -> void:
+func dress(look: Dictionary, owner: String, wild := false) -> void:
+	station.visible = not wild
+	_picket.visible = not wild
+	gate.visible = not wild
+	for ship in ships:
+		ship.visible = not wild
 	sky.dress(look)
 	_sun.light_color = (look.sun as Color).lerp(Color.WHITE, 0.2)
 	_picket_sign.text = look.outpost

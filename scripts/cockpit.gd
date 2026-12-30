@@ -28,6 +28,7 @@ const MISSILE_RADIUS := 21.0
 const DOCK_HIT := Rect2(206, 378, 80, 22)
 ## Starts and stops super cruise. The autopilot button uses the docking button's place.
 const CRUISE_HIT := Rect2(74, 378, 80, 22)
+const JUMP_HIT := Rect2(206, 378, 80, 22)
 
 const THROTTLE_LOW := Vector2(57, 766)
 const THROTTLE_HIGH := Vector2(57, 698)

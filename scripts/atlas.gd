@@ -16,7 +16,10 @@ const REAL_SUNS := {
 const PLACES := ["ANVIL", "BEACON", "CROW", "DUNLIN", "EMBER", "FERRY", "GRANITE", "HARBOUR", "IVORY",
 	"JACKDAW", "LOOM", "MERLIN", "NIMBUS", "OSPREY", "PILGRIM", "QUARRY", "RAVEN", "SEXTANT", "TERN", "UMBER"]
 
+const JUMP_MAX := 17.0   ## light years in one jump
+
 var seed_value := 0
+var _plots := {}        ## (from, to) -> the way, once worked out
 var sim: GalaxySim
 var stars: Array[GalaxyMap.Star]
 var _gates := {}               ## settled id -> Array[int]
@@ -101,6 +104,54 @@ func route(from: int, to: int) -> Array:
 
 
 ## Everything that makes a system look and sound like itself. The same every visit.
+## A star the drive can draw fuel from.
+func scoopable(id: int) -> bool:
+	return ["ORANGE", "YELLOW", "WHITE"].has(look(id)["class"])
+
+
+func distance(from: int, to: int) -> float:
+	return at(from).distance_to(at(to))
+
+
+## The best way there by any means: gates where they run, jumps of JUMP_MAX where not.
+## Lists the systems passed through, ending at the destination; empty if there is no way.
+func plot(from: int, to: int) -> Array:
+	var key := Vector2i(from, to)
+	if _plots.has(key):
+		return _plots[key]
+	var cost := {from: 0.0}
+	var came := {}
+	var open := {from: true}
+	while not open.is_empty():
+		var here: int = -1
+		for id: int in open:
+			if here < 0 or cost[id] < cost[here]:
+				here = id
+		open.erase(here)
+		if here == to:
+			break
+		var linked: Array = gates(here)
+		for star in stars:
+			var next: int = star.id
+			var step := INF
+			if linked.has(next):
+				step = 1.0
+			elif next != here and distance(here, next) <= JUMP_MAX:
+				step = 5.0 + distance(here, next)
+			if cost[here] + step < cost.get(next, INF):
+				cost[next] = cost[here] + step
+				came[next] = here
+				open[next] = true
+	var path: Array = []
+	if came.has(to):
+		var at_id := to
+		while at_id != from:
+			path.push_front(at_id)
+			at_id = came[at_id]
+	_plots[key] = path
+	return path
+
+
 func look(id: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d star %d" % [seed_value, id])

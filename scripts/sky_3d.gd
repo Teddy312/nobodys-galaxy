@@ -10,6 +10,7 @@ uniform sampler2D stars : filter_nearest, repeat_enable;
 uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
 uniform sampler2D pits : filter_linear_mipmap, repeat_enable;
 uniform vec3 sun_dir;
+uniform float sun_far = 50.0;     // distance over radius
 uniform vec3 planet_dir;
 uniform float planet_far = 3.0;   // distance over radius
 uniform vec3 moon_dir;
@@ -91,7 +92,16 @@ void sky() {
 		vec2 uv = vec2(atan(ray.x, ray.z) / TAU + 0.5, acos(clamp(ray.y, -1.0, 1.0)) / PI);
 		vec3 color = vec3(0.027, 0.035, 0.086) + textureLod(stars, uv, 0.0).rgb;
 		float sun = dot(ray, sun_dir);
-		color += sun_tint * (smoothstep(0.99965, 0.9998, sun) + pow(max(sun, 0.0), 600.0) * 0.5);
+		float wide = asin(min(1.0 / sun_far, 0.99));
+		float edge = cos(wide);
+		float disc = smoothstep(cos(wide * 1.06), edge, sun);
+		// Close up it is a deep, mottled ball with a darker rim, not a flat white wall.
+		float near = 1.0 - smoothstep(3.0, 14.0, sun_far);
+		float rim = clamp((sun - edge) / (1.0 - edge), 0.0, 1.0);
+		float grains = paint(grain, ray, 5.0) * 0.6 + paint(grain, ray, 19.0) * 0.4;
+		vec3 ball = mix(sun_tint * vec3(0.85, 0.42, 0.12), sun_tint * vec3(1.05, 0.85, 0.45), smoothstep(0.38, 0.68, grains)) * (0.6 + 0.4 * sqrt(rim));
+		color = mix(color, mix(sun_tint, ball, near), disc);
+		color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * mix(0.5, 0.22, 1.0 - smoothstep(3.0, 14.0, sun_far));
 		if (moon_in_front) {
 			color = body(ray, color, planet_dir, planet_far, false);
 			color = body(ray, color, moon_dir, moon_far, true);

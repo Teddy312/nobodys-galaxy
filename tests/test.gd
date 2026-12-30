@@ -242,6 +242,7 @@ func _run_all() -> void:
 	await _test_law(main, c)
 	await _test_trade(main, c)
 	await _test_galaxy(main, c)
+	await _test_jumps(main, c)
 	_test_real_ships(main)
 	_test_economy()
 	await _test_loop(main, c)
@@ -1154,3 +1155,83 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	check(main.economy.system == home and Economy.PORT_SHORT.kestrel == "KESTREL", "the gate leads back")
 	await main.restart()
 	check(main.economy.system == home, "a restart begins at home")
+
+
+func _test_jumps(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var e: Economy = main.economy
+	var home: int = e.system
+	# The nearest unsettled star within a jump of somewhere settled, and that somewhere.
+	var from := -1
+	var to := -1
+	var best := INF
+	for a in atlas.stars:
+		if not atlas.settled(a.id):
+			continue
+		for b in atlas.stars:
+			if not atlas.settled(b.id) and atlas.distance(a.id, b.id) < best:
+				best = atlas.distance(a.id, b.id)
+				from = a.id
+				to = b.id
+	check(best < Atlas.JUMP_MAX and not atlas.plot(home, to).is_empty(), "there is a way to the wild from home")
+	while e.system != from:
+		main.set_course(to)
+		var by_gate: bool = e.by_gate
+		if not by_gate:
+			e.fuel = Economy.TANK
+		main.start_jump(by_gate)
+		for i in int(Main.JUMP_TIME * 60) + 2:
+			main._physics_process(1.0 / 60.0)
+	main.set_course(to)
+	check(not e.by_gate and c.jump_ly > 0.0, "beyond the gates the course needs a jump")
+	_free_at(main, Vector3(0, 0, -30000), Vector3.ZERO)
+	e.fuel = 1.0
+	_tap_art(c, Cockpit.JUMP_HIT)
+	check(main.jumping <= 0.0, "no jump without the fuel")
+	e.fuel = Economy.TANK
+	_tap_art(c, Cockpit.JUMP_HIT)
+	check(main.jumping > 0.0 and e.fuel < Economy.TANK, "JUMP burns fuel and goes")
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	var system: StarSystem = main.docking.system
+	check(e.system == to and e.wild and system.wild, "out to an unsettled star")
+	var sun: Vector3 = system.local("sun")
+	check(absf(main.flight.position.distance_to(sun) - Cruise.LOCK["sun"]) < 2000.0, "you arrive beside its sun")
+	check(not main.space.station.visible and not main.space.gate.visible, "no station and no gate out here")
+	check(not main.cruise.places().has("kestrel") and main.cruise.places().has("sun"), "the drive knows only what is there")
+	for i in 120:
+		main._physics_process(1.0 / 60.0)
+	e.fuel = 10.0
+	var before := e.fuel
+	e.scoopable = true
+	main.flight.position = system.local("sun") + Vector3(0, 0, 170000)
+	main.flight.velocity = Vector3.ZERO
+	main.flight.throttle = 0.0
+	for i in 60:
+		main._physics_process(1.0 / 60.0)
+	check(e.fuel > before + 2.0, "close to the sun you scoop fuel")
+	# Fly from the sun to the planet.
+	_free_at(main, system.local("sun") + (system.local("planet") - system.local("sun")).normalized() * 171000.0, system.local("planet"))
+	main.cruise.engage(main.flight, "planet")
+	main.cruise.autopilot = true
+	var took := _cruise_for(main, 400.0)
+	check(main.flight.position.distance_to(system.local("planet")) < 130000.0 and took < 240.0, "the autopilot reaches the planet (%ds)" % roundi(took))
+	main.save()
+	var again := Economy.new(2)
+	again.load_save(main.save_path)
+	check(again.system == to and is_equal_approx(again.fuel, e.fuel), "fuel and place are saved")
+	# A tug back.
+	var money := e.credits
+	main.star_map.stranded = true
+	main.rescue()
+	check(main.docked and atlas.settled(e.system) and e.fuel == Economy.TANK and e.credits <= money, "a tug brings you in")
+	# The mechanic fills the tank.
+	main.hangar.page = ""
+	e.fuel = 10.0
+	e.credits = 500
+	main.hangar._choose("MECHANIC")
+	check(e.fuel == Economy.TANK and e.credits < 500, "the mechanic sells fuel")
+	await main.restart()
+	check(main.economy.fuel == Economy.TANK and not main.economy.wild, "a restart is at home with a full tank")
