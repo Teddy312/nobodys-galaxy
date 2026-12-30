@@ -252,6 +252,7 @@ func _run_all() -> void:
 	await _test_jobs(main, c)
 	await _test_cruise(main, c)
 	await _test_debug(main, c)
+	_test_sway(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -1508,6 +1509,50 @@ func _test_jumps(main: Node, c: Controls) -> void:
 	check(e.fuel == Economy.TANK and e.credits < 500, "the mechanic sells fuel")
 	await main.restart()
 	check(main.economy.fuel == Economy.TANK and not main.economy.wild, "a restart is at home with a full tank")
+
+
+func _test_sway(main: Node, c: Controls) -> void:
+	var s := Sway.new()
+	var f := Flight.new()
+	var fly := func(seconds: float) -> Vector2:
+		var furthest := Vector2.ZERO
+		for i in int(seconds * 60):
+			f.step(1.0 / 60.0)
+			s.tick(1.0 / 60.0, f.basis)
+			if s.offset.length() > furthest.length():
+				furthest = s.offset
+		return furthest
+	fly.call(1.0)
+	check(s.offset == Vector2.ZERO, "flying straight, the cockpit is still")
+	f.stick = Vector2(1, 0)
+	fly.call(1.0)
+	check(s.offset.x > 4.0 and s.offset.x < 9.0, "turning right leans it right (%.1f)" % s.offset.x)
+	f.stick = Vector2(-1, 0)
+	fly.call(1.0)
+	check(s.offset.x < -4.0, "and turning left leans it left")
+	f.stick = Vector2.ZERO
+	fly.call(3.0)
+	check(s.offset == Vector2.ZERO, "then it settles back")
+	f.stick = Vector2(0, 1)
+	var up: Vector2 = fly.call(0.5)
+	check(up.y < -2.0, "pulling up lifts it (%.1f)" % up.y)
+	# Wild turning and slow frames never carry it past the mirrored edge.
+	var most := 0.0
+	for i in 2000:
+		f.stick = Vector2(1 if i % 40 < 20 else -1, 1 if i % 54 < 27 else -1)
+		f.drifting = true
+		f.step(0.05)
+		s.tick(0.05, f.basis)
+		most = maxf(most, maxf(absf(s.offset.x), absf(s.offset.y)))
+	check(most + Damage.MAX_JOLT < Controls.EDGE, "it never leaves the edge bare (%.1f)" % most)
+	s.clear()
+	s.tick(1.0 / 60.0, Basis.IDENTITY)
+	s.tick(1.0 / 60.0, Basis(Vector3.UP, 2.0))
+	check(s.offset == Vector2.ZERO, "a jump elsewhere is not a turn")
+	main.dock()
+	c.sway.offset = Vector2(5, 0)
+	main._physics_process(1.0 / 60.0)
+	check(c.sway.offset == Vector2.ZERO, "parked, it sits square")
 
 
 func _test_debug(main: Node, c: Controls) -> void:

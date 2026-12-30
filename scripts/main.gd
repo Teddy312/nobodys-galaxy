@@ -711,6 +711,7 @@ func _physics_process(delta: float) -> void:
 			_come_out()
 		combat.fade_message(delta)
 		sound.engine(true, 1.6, 1.0, false)
+		controls.sway.tick(delta, flight.basis)
 		space.advance(flight, delta)
 		controls.queue_redraw()
 		return
@@ -719,6 +720,11 @@ func _physics_process(delta: float) -> void:
 	controls.active = docking.phase == Docking.Phase.FREE
 	if docking.phase != Docking.Phase.FREE:
 		_station_step(delta)
+		# Coming in and leaving, the station turns the ship; parked, all is still.
+		if docking.phase == Docking.Phase.PARKED:
+			controls.sway.clear()
+		else:
+			controls.sway.tick(delta, flight.basis)
 		return
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = (0.7 + 0.15 * controls.power[2]) * Economy.ENGINE_POWER[economy.levels["ENGINE"]]
@@ -798,6 +804,7 @@ func _physics_process(delta: float) -> void:
 	var pace := minf(cruise.speed / 6000.0, 1.0) + 0.6 if cruise.cruising() else flight.velocity.length() / flight.top_speed
 	sound.engine(not controls.tuning_open, pace, flight.throttle, flight.drifting)
 	controls.damage.tick(delta, combat, sound)
+	controls.sway.tick(delta, flight.basis)
 	space.camera.transform.basis *= controls.damage.camera_shake()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
 	controls.queue_redraw()

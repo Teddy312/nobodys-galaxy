@@ -10,6 +10,7 @@ paid, upgrade.
 
 - Left thumb: drag to steer, from wherever it lands.
 - Left edge: throttle.
+- The cockpit leans a little as you turn and settles back (`scripts/sway.gd`).
 - Hold DRIFT: keep sliding the same way while the nose turns. Tap it to lock
   drift on, so the right thumb is free to fire; tap again to let go.
 - Left screen: swipe between ship, map, comms, trade and fleet.
