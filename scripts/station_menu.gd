@@ -82,18 +82,18 @@ func open(news: Array = []) -> void:
 	page = ""
 	note = ""
 	_time = 0.0
-	var who: Dictionary = PEOPLE[here()]
+	var who: Dictionary = PEOPLE[Economy.kind(here())]
 	var latest: Array = economy.trade.news
 	if not news.is_empty():
 		_say(who["chief"], news.slice(0, 3))
 	elif combat.hull < 100.0 or combat.ammo < Combat.MISSILES:
 		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES. TAP MECHANIC AND I'LL", "PATCH HER UP."])
-	elif here() == "picket":
-		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES.picket, "NOT MUCH, BUT THE ORE'S CHEAP."])
+	elif StarSystem.outpost(here()):
+		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES[here()], "NOT MUCH, BUT THE ORE'S CHEAP."])
 	elif not latest.is_empty():
 		_say(who["chief"], ["NEWS FROM THE RUN:"] + _wrap(latest[-1]))
 	else:
-		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES.kestrel, "YOU'RE ON PAD %02d. LAUNCH" % (docking.pad + 1), "WHEN YOU'RE READY."])
+		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES[here()], "YOU'RE ON PAD %02d. LAUNCH" % (docking.pad + 1), "WHEN YOU'RE READY."])
 	queue_redraw()
 
 
@@ -209,7 +209,7 @@ func _press_ship(art: Vector2) -> void:
 
 
 func _choose(what: String) -> void:
-	var who: Dictionary = PEOPLE[here()]
+	var who: Dictionary = PEOPLE[Economy.kind(here())]
 	match what:
 		"MECHANIC":
 			if combat.hull < 100.0 or combat.shield < 100.0 or combat.ammo < Combat.MISSILES or economy.fuel < Economy.TANK - 0.5:
@@ -232,11 +232,13 @@ func _choose(what: String) -> void:
 			if cry != null:
 				_say(who["chief"], ["THE %s IS UNDER ATTACK." % cry.name, "LAUNCH, POINT AT THE RED", "MARK AND CRUISE. THEY PAY."])
 				return
-			var talk: Array = PICKET_LINES if here() == "picket" else CHIEF_LINES
+			var talk: Array = PICKET_LINES if StarSystem.outpost(here()) else CHIEF_LINES
 			_say(who["chief"], talk[_chief_line % talk.size()])
 			_chief_line += 1
 		"BAR":
 			sound.play("click")
+			if StarSystem.outpost(here()) and _tell_of_den(who["bar"]):
+				return
 			var tip := economy.rumour()
 			_say(who["bar"], ["WORD IS %s FETCHES" % Economy.GOODS[tip[0]][0],
 				"ABOUT %d AT %s." % [tip[1], Economy.PORT_SHORT[Economy.other(here())]],
@@ -247,6 +249,18 @@ func _choose(what: String) -> void:
 			page = what
 			note = ""
 			_sure = false
+
+
+## Over a drink at an outpost you may hear where the pirates put in.
+func _tell_of_den(who: String) -> bool:
+	for p: Dictionary in docking.system.places.values():
+		if p.get("hidden", false):
+			p.erase("hidden")
+			economy.dens[economy.system] = true
+			_say(who, ["THERE'S A DEN OUT HERE THEY", "DON'T PUT ON CHARTS. %s." % p.label, "STIMS COME CHEAP. IT'S ON", "YOUR LIST NOW."])
+			changed.emit()
+			return true
+	return false
 
 
 func _input(event: InputEvent) -> void:
@@ -274,7 +288,7 @@ func _draw() -> void:
 	var title: String = Economy.PORT_NAMES[here()] if page == "" else page
 	_write(PANEL.position.x + 8, PANEL.position.y + 9, title, Holo.LIGHT)
 	var right := "%d CR" % economy.credits
-	if page == "" and here() == "kestrel":
+	if page == "" and StarSystem.hangar(here()):
 		right = "PAD %02d   %s" % [docking.pad + 1, right]
 	_write(PANEL.end.x - 8 - Pixel.width(right, 1), PANEL.position.y + 9, right, Holo.ORANGE)
 

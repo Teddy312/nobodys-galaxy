@@ -2,15 +2,15 @@
 ## Run with: godot --headless --path . -s tools/loop/run.gd -- [players] [fights]
 extends SceneTree
 
-const LEG := 80.0          ## seconds from one menu to the next by cruise, as measured by tests/test.gd
+const LEG := 215.0         ## seconds from one menu to the next by cruise, as measured by tests/test.gd
 const MENU := 20.0         ## seconds a player spends shopping
 const DT := 1.0 / 30.0
 
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	var players := int(args[0]) if args.size() > 0 else 500
-	var fights := int(args[1]) if args.size() > 1 else 500
+	var players := int(args[0]) if args.size() > 0 else 200
+	var fights := int(args[1]) if args.size() > 1 else 200
 	var odds := {}
 	for upgrades in [0, 2]:
 		for size in [1, 2, 3]:

@@ -4,8 +4,10 @@ class_name Economy
 extends RefCounted
 
 const SAVE_PATH := "user://save.cfg"
-const PORTS := ["kestrel", "picket"]
-## The names of the two places in the system you are in.
+const SHAPE := 2                 ## raised when the galaxy is laid out anew
+## The places you can dock at in the system you are in, and their names.
+static var PORTS: Array = ["kestrel", "picket"]
+static var HUB := ""             ## the port that is a great hub, if this system has one
 static var PORT_NAMES := {"kestrel": "KESTREL STATION", "picket": "PICKET ROCK"}
 static var PORT_SHORT := {"kestrel": "KESTREL", "picket": "PICKET"}
 
@@ -82,6 +84,7 @@ var galaxy_seed := 0             ## zero until the game gives it one
 var system := -1                 ## the star system you are in
 var course := -1                 ## the system you have set a course for
 var elsewhere := {}              ## system -> its market as you left it
+var dens := {}                   ## system -> true once someone has told you of its den
 const TANK := 50.0               ## light years of fuel the jump drive holds
 const FUEL_PRICE := 2            ## credits for a light year of it
 const RESCUE_PRICE := 200
@@ -89,7 +92,11 @@ var fuel := TANK
 var last_settled := -1           ## where a pod or a rescue takes you
 var wild := false                ## in a system with no stations
 var scoopable := false           ## this sun gives fuel
-var by_gate := false             ## the course goes on through this system's gate
+var by_gate := false             ## the course goes on through a gate here
+var next_gate := ""              ## which one
+var picked := ""                 ## a place in this system chosen from the list
+var goal_system := -1            ## the system of the place last chosen for the GPS
+var goal_place := ""             ## and the place
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
 var trade: Trade
@@ -113,6 +120,8 @@ func _init(seed_value := 0) -> void:
 ## Fresh shelves, job boards and haulers for the system you are in.
 func _stock_up() -> void:
 	for p in PORTS:
+		if not natural.has(p):
+			natural[p] = HOME_NATURAL[kind(p)].duplicate()
 		var shelf: Array[float] = []
 		for n in natural[p]:
 			shelf.append(float(n))
@@ -127,8 +136,32 @@ func _stock_up() -> void:
 		short[p] = none
 
 
+## The usual run from a place: the main outpost from the main station, else home to it.
 static func other(p: String) -> String:
 	return "picket" if p == "kestrel" else "kestrel"
+
+
+## "kestrel" for a station with a hangar, "picket" for an outpost.
+static func kind(p: String) -> String:
+	return "picket" if StarSystem.outpost(p) else "kestrel"
+
+
+## Stocks and boards for any place in this system that has none yet.
+func open_ports() -> void:
+	var done: Array = stock.keys()
+	for p: String in done:
+		if not PORTS.has(p):
+			stock.erase(p)
+			boards.erase(p)
+			short.erase(p)
+	var missing := PORTS.filter(func(p: String) -> bool: return not boards.has(p))
+	if not missing.is_empty():
+		var kept := {"stock": stock.duplicate(true), "short": short.duplicate(true), "boards": boards.duplicate()}
+		_stock_up()
+		for p: String in kept.boards:
+			stock[p] = kept.stock[p]
+			short[p] = kept.short[p]
+			boards[p] = kept.boards[p]
 
 
 # --- prices and trading ---
@@ -277,7 +310,11 @@ func go_short(p: String, good: int, amount: int) -> void:
 func _offer(p: String, slot: int) -> Job:
 	var job := Job.new()
 	job.from = p
-	job.to = other(p)
+	var away := PORTS.filter(func(q: String) -> bool: return q != p)
+	job.to = away[_rng.randi() % away.size()]
+	# Most work still runs between the main station and its outpost.
+	if _rng.randf() < 0.4 and p != other(p):
+		job.to = other(p)
 	job.system = system
 	job.place = PORT_SHORT[job.to]
 	job.shelf = _rng.randf_range(70.0, 240.0)
@@ -286,17 +323,20 @@ func _offer(p: String, slot: int) -> Job:
 	if roll < 0.55:
 		job.kind = "HAUL"
 		job.size = _rng.randi_range(3, 8)
-		job.pay = 25 + job.size * _rng.randi_range(8, 12)
+		job.pay = 60 + job.size * _rng.randi_range(20, 30)
 	elif roll < 0.77:
 		job.kind = "RUSH"
 		job.size = _rng.randi_range(2, 4)
-		job.left = 135.0
-		job.pay = 60 + job.size * _rng.randi_range(18, 26)
+		job.left = 420.0
+		job.pay = 150 + job.size * _rng.randi_range(45, 65)
 	else:
 		job.kind = "HUNT"
 		job.to = p
 		job.size = _rng.randi_range(2, 4)
-		job.pay = job.size * _rng.randi_range(30, 45)
+		job.pay = job.size * _rng.randi_range(75, 112)
+	# A hub is where the money is.
+	if p == HUB:
+		job.pay = roundi(job.pay * 1.2)
 	return job
 
 
@@ -346,7 +386,7 @@ func arrive(at: String) -> Array[String]:
 			credits += job.pay
 			law.delivered(at)
 			news.append("DELIVERED: %d CR" % job.pay)
-	if at == "kestrel" and cargo[5] > 0 and _rng.randf() < SCAN_CHANCE:
+	if StarSystem.hangar(at) and cargo[5] > 0 and _rng.randf() < SCAN_CHANCE:
 		var fine := mini(credits, cargo[5] * FINE_PER_UNIT)
 		news.append("SCANNED! STIMS SEIZED, FINE %d" % fine)
 		credits -= fine
@@ -383,9 +423,16 @@ func fuel_cost() -> int:
 
 ## Where the nose should go if nothing else is asked for.
 func usual_course() -> String:
+	if picked != "":
+		return picked
 	if wild:
 		return "sun" if scoopable and fuel < TANK - 1.0 else "planet"
-	return "gate" if by_gate else other(port)
+	if by_gate:
+		return next_gate
+	for job in jobs:
+		if job.kind != "HUNT" and job.system == system and job.to != port and PORTS.has(job.to):
+			return job.to
+	return other(port)
 
 
 ## Pays what it can. The mechanic never leaves a pilot stuck.
@@ -434,7 +481,8 @@ func settle_in(id: int) -> void:
 ## This system's market as plain values, for putting away.
 func _pack() -> Dictionary:
 	var lines := {}
-	for p in PORTS:
+	# The names in PORTS may already be the next system's: go by what is on the shelves.
+	for p in boards:
 		lines[p] = boards[p].map(func(j: Job) -> Array: return [j.kind, j.from, j.to, j.size, j.pay, j.left, j.shelf, j.system, j.place])
 	var cfg := ConfigFile.new()
 	trade.save_to(cfg)
@@ -463,13 +511,22 @@ func travel(to: int, its_natural: Dictionary) -> void:
 	system = to
 	natural = its_natural
 	seen = {}
+	stock = {}
+	boards = {}
+	short = {}
+	if not PORTS.has(port):
+		port = "kestrel"
 	_stock_up()
 	trade = Trade.new(hash("%d run %d" % [galaxy_seed, to]))
 	if elsewhere.has(to):
 		var kept: Dictionary = elsewhere[to]
 		for p in PORTS:
+			if not kept.stock.has(p):
+				continue
 			stock[p].assign(kept.stock[p])
 			short[p].assign(kept.short[p])
+			if not kept.boards.has(p):
+				continue
 			for n in BOARD_SIZE:
 				var row: Array = kept.boards[p][n]
 				var job := _job(row)
@@ -505,8 +562,12 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("ship", "jobs", list)
 	law.save_to(cfg)
 	cfg.set_value("galaxy", "seed", galaxy_seed)
+	cfg.set_value("galaxy", "shape", SHAPE)
+	cfg.set_value("galaxy", "dens", dens)
 	cfg.set_value("galaxy", "system", system)
 	cfg.set_value("galaxy", "course", course)
+	cfg.set_value("galaxy", "goal_system", goal_system)
+	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "elsewhere", elsewhere)
 	cfg.set_value("galaxy", "natural", natural)
 	trade.save_to(cfg)
@@ -529,17 +590,25 @@ func load_save(path := SAVE_PATH) -> bool:
 	clock = cfg.get_value("world", "clock", 0.0)
 	var saved: Dictionary = cfg.get_value("world", "stock", {})
 	for p in saved:
+		if not stock.has(p):
+			var shelf: Array[float] = []
+			stock[p] = shelf
 		stock[p].assign(saved[p])
 	seen = cfg.get_value("world", "seen", seen)
 	law.load_from(cfg)
 	galaxy_seed = cfg.get_value("galaxy", "seed", galaxy_seed)
 	system = cfg.get_value("galaxy", "system", system)
 	course = cfg.get_value("galaxy", "course", -1)
+	goal_system = cfg.get_value("galaxy", "goal_system", -1)
+	goal_place = cfg.get_value("galaxy", "goal_place", "")
 	elsewhere = cfg.get_value("galaxy", "elsewhere", {})
 	natural = cfg.get_value("galaxy", "natural", natural)
 	trade.load_from(cfg)
 	var bare: Dictionary = cfg.get_value("world", "short", {})
 	for p in bare:
+		if not short.has(p):
+			var none: Array[float] = []
+			short[p] = none
 		short[p].assign(bare[p])
 	jobs.clear()
 	for row: Array in cfg.get_value("ship", "jobs", []):
@@ -547,4 +616,25 @@ func load_save(path := SAVE_PATH) -> bool:
 		job.system = row[6] if row.size() > 6 else system
 		job.place = row[7] if row.size() > 7 else PORT_SHORT[job.to]
 		jobs.append(job)
+	dens = cfg.get_value("galaxy", "dens", {})
+	if galaxy_seed != 0 and cfg.get_value("galaxy", "shape", 1) != SHAPE:
+		_move_house()
 	return true
+
+
+## The galaxy has been laid out anew: keep the pilot and the ship, start again at home.
+func _move_house() -> void:
+	system = -1
+	course = -1
+	last_settled = -1
+	elsewhere = {}
+	dens = {}
+	seen = {}
+	port = "kestrel"
+	natural = HOME_NATURAL.duplicate(true)
+	stock = {}
+	boards = {}
+	short = {}
+	jobs.clear()
+	_stock_up()
+	trade = Trade.new(galaxy_seed)

@@ -7,6 +7,7 @@ signal opened
 signal closed
 signal course_set(system: int)   ## -1 clears it
 signal rescue_called
+signal system_asked(system: int)   ## show what is in it
 
 const COLOURS := [Color("#ffb340"), Color("#58b8ff"), Color("#6eeb5a"), Color("#ff5a5c"), Color("#b58aff")]
 const DARK := Color("#6a7296")
@@ -75,6 +76,10 @@ func close_rect() -> Rect2:
 
 func rescue_rect() -> Rect2:
 	return Rect2(182, 668, 156, 32)
+
+
+func system_rect() -> Rect2:
+	return Rect2(234, 603, 106, 24)
 
 
 func zoom_in_rect() -> Rect2:
@@ -154,7 +159,9 @@ func touch(finger: int, art: Vector2) -> void:
 	elif zoom_out_rect().grow(5).has_point(art):
 		zoom = clampf(zoom / 1.4, ZOOM_MIN, ZOOM_MAX)
 	elif info_rect().has_point(art):
-		if course_rect().grow(4).has_point(art) and can_set():
+		if selected >= 0 and system_rect().grow(4).has_point(art):
+			system_asked.emit(selected)
+		elif course_rect().grow(4).has_point(art) and can_set():
 			course = -1 if selected == course else selected
 			course_set.emit(course)
 		elif stranded and rescue_rect().grow(4).has_point(art):
@@ -316,6 +323,7 @@ func _draw_info() -> void:
 	Pixel.text(self, r.position + Vector2(8, 28), owner, 1, colour)
 	Pixel.text(self, r.position + Vector2(8, 42), "%s SUN  %d LY FROM SOL" % [look["class"], roundi(atlas.at(selected).length())], 1, Holo.BLUE)
 	Pixel.text(self, r.position + Vector2(8, 56), _way(), 1, Holo.ORANGE)
+	_button(system_rect(), "SYSTEM MAP", true)
 	if selected != here:
 		_button(course_rect(), "CLEAR COURSE" if selected == course else "SET COURSE", can_set())
 	if stranded:

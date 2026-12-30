@@ -2,6 +2,7 @@
 class_name Space
 extends Node3D
 
+const SEEN := 300000.0     ## stations and gates further off than this are not drawn
 const FIELD := 700.0        ## asteroids wrap around the ship inside a cube this far each way
 const DUST := 90.0
 const ROCKS := 140
@@ -17,6 +18,8 @@ var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
 var _picket_sign := Label3D.new()
+var _named := ""                  ## the two names now painted up
+var _owner := ""
 var gate := Node3D.new()         ## the ring you fly through to another system
 var _sun := DirectionalLight3D.new()
 var _dust_view := MultiMeshInstance3D.new()
@@ -90,15 +93,12 @@ func _build_gate() -> void:
 
 
 ## Makes the view that of another system.
-func dress(look: Dictionary, owner: String, wild := false) -> void:
-	station.visible = not wild
-	_picket.visible = not wild
-	gate.visible = not wild
-	for ship in ships:
-		ship.visible = not wild
+func dress(look: Dictionary, owner: String) -> void:
 	sky.dress(look)
 	_sun.light_color = (look.sun as Color).lerp(Color.WHITE, 0.2)
 	_picket_sign.text = look.outpost
+	_named = ""
+	_owner = owner
 	station.rename("%s STATION" % look.station, owner)
 
 
@@ -265,18 +265,42 @@ func _near_station(at: Vector3, size: float) -> bool:
 	# Nor among the shaft, the ring and the vanes behind.
 	if local.z > Docking.HALL_END and local.z < 1600.0 + size and Vector2(local.x, local.y).length() < Docking.RING_RADIUS + 90.0 + size:
 		return true
-	if at.distance_to(docking.system.local("gate")) < 220.0 + size:
-		return true
+	for name: String in docking.system.gates():
+		if at.distance_to(docking.system.local(name)) < 220.0 + size:
+			return true
 	if at.distance_to(docking.picket()) < 150.0 + size:
 		return true
 	var close := Geometry3D.get_closest_point_to_segment(at, docking.mouth(), docking.mouth() + Vector3(0, 0, -300))
 	return at.distance_to(close) < 100.0 + size
 
 
+## Only the nearest station and outpost are there to see: they wear their own names.
+func _name_stations() -> void:
+	var names := docking.host + docking.rock
+	if names == _named or not Economy.PORT_NAMES.has(docking.host):
+		return
+	_named = names
+	station.rename(Economy.PORT_NAMES[docking.host], _owner)
+	_picket_sign.text = Economy.PORT_NAMES[docking.rock]
+
+
 ## Puts the stations where they now are.
 func place() -> void:
+	var system := docking.system
 	_picket.position = docking.picket()
-	gate.position = docking.system.local("gate")
+	_name_stations()
+	# Only one gate is ever near enough to see: the nearest.
+	var nearest := INF
+	for name: String in system.gates():
+		var at := system.local(name)
+		if at.distance_to(camera.position) < nearest:
+			nearest = at.distance_to(camera.position)
+			gate.position = at
+	gate.visible = nearest < SEEN
+	_picket.visible = not system.wild and docking.picket().distance_to(camera.position) < SEEN
+	station.visible = not system.wild and docking.mouth().distance_to(camera.position) < SEEN
+	for ship in ships:
+		ship.visible = station.visible
 	# The ring turns to face whoever is coming.
 	var off := camera.position - gate.position
 	if off.length() > 250.0 and absf(off.normalized().y) < 0.99:
@@ -314,6 +338,10 @@ func advance(flight: Flight, delta: float) -> bool:
 	camera.transform = Transform3D(bank * flight.basis, flight.position)
 	place()
 	sky.look_from(flight.position, docking.system)
+	# The light comes from where the sun really is.
+	var sunward := docking.system.local("sun") - flight.position
+	if absf(sunward.normalized().y) < 0.99:
+		_sun.basis = Basis.looking_at(-sunward.normalized())
 	# No space dust indoors.
 	_dust_view.visible = not Docking.within_hangar(flight.position - docking.mouth())
 	_update_dust(flight, delta)

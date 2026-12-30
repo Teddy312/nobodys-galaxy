@@ -19,6 +19,10 @@ uniform bool moon_in_front;
 uniform vec3 sun_tint : source_color = vec3(1.0, 0.92, 0.75);
 uniform float hue = 0.0;       // turns the planet's colours round
 uniform float moon_hue = 0.0;
+uniform mat3 planet_turn = mat3(1.0);  // into each world's own ground, which spins
+uniform mat3 moon_turn = mat3(1.0);
+uniform vec3 dots[40];     // worlds too far off to show a face
+uniform int dot_count = 0;
 
 vec3 turned(vec3 c, float by) {
 	vec3 k = vec3(0.57735);
@@ -61,15 +65,15 @@ vec3 moon_ground(vec3 n) {
 vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, bool is_moon) {
 	vec3 c = dir * far;
 	float b = dot(ray, c);
-	if (b <= 0.0) {
+	if (b <= 0.0 || far > 2000.0) {
 		return behind;
 	}
 	float miss = length(c - ray * b);
 	if (miss < 1.0) {
 		vec3 n = normalize(ray * (b - sqrt(1.0 - miss * miss)) - c);
-		vec3 color = is_moon ? turned(moon_ground(n), moon_hue) : turned(planet_ground(n), hue);
+		vec3 color = is_moon ? turned(moon_ground(moon_turn * n), moon_hue) : turned(planet_ground(planet_turn * n), hue);
 		float day = smoothstep(-0.12, 0.45, dot(n, sun_dir));
-		color *= 0.07 + 1.08 * day;
+		color *= 0.16 + 1.0 * day;
 		if (!is_moon) {
 			color += vec3(0.30, 0.45, 0.95) * pow(miss, 6.0) * 0.55 * (0.1 + day);
 		}
@@ -102,6 +106,9 @@ void sky() {
 		vec3 ball = mix(sun_tint * vec3(0.85, 0.42, 0.12), sun_tint * vec3(1.05, 0.85, 0.45), smoothstep(0.38, 0.68, grains)) * (0.6 + 0.4 * sqrt(rim));
 		color = mix(color, mix(sun_tint, ball, near), disc);
 		color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * mix(0.5, 0.22, 1.0 - smoothstep(3.0, 14.0, sun_far));
+		for (int i = 0; i < dot_count; i++) {
+			color += vec3(0.85, 0.8, 0.95) * smoothstep(0.999990, 0.999996, dot(ray, dots[i]));
+		}
 		if (moon_in_front) {
 			color = body(ray, color, planet_dir, planet_far, false);
 			color = body(ray, color, moon_dir, moon_far, true);
@@ -115,6 +122,8 @@ void sky() {
 """
 
 var material := ShaderMaterial.new()
+var _hue := 0.0
+var _moon_hue := 0.0
 
 
 func build(sun_dir: Vector3) -> Sky:
@@ -134,19 +143,47 @@ func build(sun_dir: Vector3) -> Sky:
 ## Another system: its sun and the colours of its worlds.
 func dress(look: Dictionary) -> void:
 	material.set_shader_parameter("sun_tint", look.sun)
-	material.set_shader_parameter("hue", look.hue)
-	material.set_shader_parameter("moon_hue", look.moon_hue)
+	_hue = look.hue
+	_moon_hue = look.moon_hue
 
 
-## Call each frame with where the camera is.
+## Call each frame with where the camera is. The two worlds that look biggest get a face,
+## a planet and a moon; the rest are points of light.
 func look_from(at: Vector3, system: StarSystem) -> void:
+	var best := {"planet": "", "moon": ""}
+	var size := {"planet": 0.0, "moon": 0.0}
+	for body: String in system.bodies():
+		if body == "sun":
+			continue
+		var slot: String = "moon" if system.places[body].kind == "moon" else "planet"
+		var looks := system.radius(body) / system.local(body).distance_to(at)
+		if looks > size[slot]:
+			size[slot] = looks
+			best[slot] = body
 	var far := {}
-	for body in StarSystem.BODIES:
-		var to := system.local(body) - at
-		far[body] = to.length()
-		material.set_shader_parameter(body + "_dir", to / to.length())
-		material.set_shader_parameter(body + "_far", to.length() / StarSystem.RADIUS[body])
+	for slot: String in best:
+		var to: Vector3 = system.local(best[slot]) - at if best[slot] != "" else Vector3(0, -1.0e12, 0)
+		far[slot] = to.length()
+		var ratio: float = to.length() / system.radius(best[slot]) if best[slot] != "" else 1.0e6
+		material.set_shader_parameter(slot + "_dir", to / to.length())
+		material.set_shader_parameter(slot + "_far", ratio)
+		material.set_shader_parameter(slot + "_turn", system.turn(best[slot]).inverse())
+		# Each world its own colour; the two the game is about keep the system's.
+		var tint: float = _hue if slot == "planet" else _moon_hue
+		if best[slot] != slot and best[slot] != "":
+			tint += (hash(best[slot]) % 100) / 100.0
+		material.set_shader_parameter("hue" if slot == "planet" else "moon_hue", fposmod(tint, 1.0))
+	var sun := system.local("sun") - at
+	material.set_shader_parameter("sun_dir", sun.normalized())
+	material.set_shader_parameter("sun_far", sun.length() / system.radius("sun"))
 	material.set_shader_parameter("moon_in_front", far["moon"] < far["planet"])
+	var points := PackedVector3Array()
+	for body: String in system.bodies():
+		if body != "sun" and points.size() < 40 and (body != best.planet and body != best.moon or size["moon" if system.places[body].kind == "moon" else "planet"] < 0.0005):
+			points.append((system.local(body) - at).normalized())
+	material.set_shader_parameter("dot_count", points.size())
+	points.resize(40)
+	material.set_shader_parameter("dots", points)
 
 
 static func _noise(type: int, frequency: float) -> Texture2D:

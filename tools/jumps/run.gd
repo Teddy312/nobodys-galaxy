@@ -7,7 +7,7 @@ extends SceneTree
 
 
 func _initialize() -> void:
-	var args := {from = 1000, count = 500, tank = Economy.TANK, jump = Atlas.JUMP_MAX}
+	var args := {from = 1000, count = 200, tank = Economy.TANK, jump = Atlas.JUMP_MAX}
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=")
 		if kv.size() == 2 and args.has(kv[0]):

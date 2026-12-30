@@ -73,15 +73,19 @@ Green circle: where the ship is really going. Amber arrow: your course.
 - AUTOPILOT flies to the place, brakes in time and lines you up. Drag to take
   the ship back.
 - Point the nose at Tallow or Cinder before tapping CRUISE to fly up to them.
+- Everything orbits at its true speed, by the calendar on your phone: a low
+  station circles in about two hours, a moon in days or weeks, a planet in
+  months or years. Orbits are a little oval and tilted. Worlds spin, moons keep
+  one face to their planet, and Sol's planets are where they are today.
 - The drive will not run close to a station or while pirates are near, and
   pirates can pull you out of it. Guns are locked in cruise.
 - The rules are in `scripts/cruise.gd`, the orbits in `scripts/star_system.gd`,
   and the planet, moon and stars are painted by `scripts/sky_3d.gd`.
-  `tools/cruise/run.gd` flies the autopilot 500 times each way.
+  `tools/cruise/run.gd` flies the autopilot 200 times.
 
 ## The galaxy and its gates
 
-A new game makes a galaxy of 300 star systems, 60 of them settled. The near real
+A new game makes a galaxy of 600 star systems, 300 of them settled. The near real
 stars sit in their real places. You start at Kestrel in the Meridian Combine's
 capital system.
 
@@ -91,19 +95,36 @@ capital system.
 - Settled systems are coloured by faction and joined by gates. **SET COURSE** on
   one, then fly (or cruise) to your system's gate and through the ring. A course
   several jumps long is taken one gate at a time.
-- Every system has its own station, outpost, sun, planets, owner and prices.
+- Every system has its own stations, outposts, sun, planets, owner and prices:
+  one to three stations with a hangar and one to three small outposts in rocks,
+  about 500 and 400 in all. Eight are great hubs (the five capitals, Sol and busy
+  crossroads) with deeper shelves and better pay. About twenty systems hide a
+  pirates' den, which you only learn of over a drink at an outpost there.
+- Systems are full size. Suns, planets and moons have real radii and real
+  distances (Sol is laid out as it is). Stations are hundreds of light
+  seconds apart, and there is one gate for each linked system: fly into a gate
+  and you come out at the one leading back.
+- Tap the **NAV** monitor for a list of everything in the system, and tap a place
+  to set your course. A long trip takes about three and a half minutes on
+  autopilot. `tools/cruise/run.gd` flies 200 of them.
 - Stars without gates are reached with **JUMP**: up to 17 light years at a time,
   burning fuel from a 50 light year tank. You arrive beside the sun. The map shows
   the reach of one jump as a ring, and plots a way through gates and jumps.
 - Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
   Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
-- About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 500 galaxies.
+- About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 200 galaxies.
+- **SYSTEM MAP** (on the star map, for the system picked) draws it as a line: the
+  sun, the planets going out with their moons below, stations beside what they
+  circle, and the gates at the end. Tap anything and the GPS leads there; in
+  another system it sets the course and finds the place on arrival. The drawing
+  is `scripts/system_map.gd`.
 
 ## Trading, jobs and upgrades
 
 - Two places: Kestrel Station, which orbits the planet Tallow, and the small
-  outpost Picket Rock, which orbits Tallow's moon Cinder. They are hundreds of
-  kilometres apart and always moving. Super cruise between them. At Picket Rock, request docking and come close slowly.
+  outpost Picket Rock, which orbits the moon Cinder. They are millions of
+  kilometres apart and always moving. Super cruise between them. At Picket
+  Rock, request docking and come close slowly.
 - MARKET: six goods whose prices follow stock, four units a tap. Medicine
   spoils, crystals crack when hit, stims are illegal at Kestrel.
 - JOB BOARD: hauling, timed medicine runs and pirate hunts, three at most.

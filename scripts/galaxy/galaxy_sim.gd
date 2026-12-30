@@ -8,11 +8,15 @@ extends RefCounted
 
 const C := Faction.Culture
 
-const BUBBLE := 60             ## settled systems at the start
+const BUBBLE := 300            ## settled systems at the start
+const ROOM := BUBBLE / 60.0   ## the rules were tuned on sixty systems: powers govern this many times more
+const WIDTH := 2.24            ## and the bubble is this many times wider (the root of ROOM)
+const STRETCH := 3.5           ## and hold together over this many times more
+const FRONTS := 3              ## fleets a war can send in a month
 const MAX_POWERS := 12         ## breakaways stop founding new states past this
 const TRUCE_MONTHS := 72
-const THARN_WARNING := 28.0    ## clues can be found this close to the nest
-const THARN_WAKES := 13.0      ## and this close they wake
+const THARN_WARNING := 22.0    ## clues can be found this close to the nest
+const THARN_WAKES := 5.0       ## and this close they wake
 
 ## Ships on their way somewhere. The game can turn one of these into real ships
 ## when the player is there to see it; until then it is this.
@@ -62,7 +66,7 @@ func _init(new_seed: int) -> void:
 	rng.seed = hash("nobodys-galaxy %d" % new_seed)
 	map.generate(rng)
 	_settle_bubble()
-	nest = Vector2.from_angle(rng.randf() * TAU) * GalaxyMap.RADIUS * 0.92
+	nest = Vector2.from_angle(rng.randf() * TAU) * GalaxyMap.RADIUS * 0.99
 
 
 func year() -> int:
@@ -262,7 +266,7 @@ func _listen(f: Faction) -> void:
 
 func _worth(f: Faction, s: GalaxyMap.Star) -> float:
 	var v := 0.5 + s.food * (1.0 + 4.0 * f.hunger) + s.ore
-	return v - map.stars[f.capital].pos.distance_to(s.pos) * 0.03
+	return v - map.stars[f.capital].pos.distance_to(s.pos) * 0.03 / WIDTH
 
 
 func _best(f: Faction, list: Array[GalaxyMap.Star]) -> GalaxyMap.Star:
@@ -279,7 +283,7 @@ func _best(f: Faction, list: Array[GalaxyMap.Star]) -> GalaxyMap.Star:
 func _colonise(f: Faction, own: Array, frontier: Array[GalaxyMap.Star]) -> void:
 	if frontier.is_empty() or f.money < 60.0:
 		return
-	var eager := 0.035 + f.hunger * 0.12
+	var eager := (0.035 + f.hunger * 0.12) * 2.0
 	if rng.randf() >= eager:
 		return
 	var s := _best(f, frontier)
@@ -293,7 +297,7 @@ func _colonise(f: Faction, own: Array, frontier: Array[GalaxyMap.Star]) -> void:
 
 ## The Combine's way: pay the owner. A poor or unhappy system sells.
 func _buy(f: Faction, rivals: Array[GalaxyMap.Star]) -> void:
-	if f.money < 100.0 or rivals.is_empty() or rng.randf() > 0.08:
+	if f.money < 100.0 or rivals.is_empty() or rng.randf() > 0.2:
 		return
 	var offers: Array[GalaxyMap.Star] = []
 	for s in rivals:
@@ -466,6 +470,12 @@ func _launch_attacks() -> void:
 
 
 func _launch(w: War) -> void:
+	# A long front sees more than one fleet set out.
+	for i in FRONTS:
+		_send(w)
+
+
+func _send(w: War) -> void:
 	if not factions[w.a].wars.has(w.b) or rng.randf() > 0.45:
 		return
 	# Whoever is stronger presses harder.
@@ -526,8 +536,8 @@ func _battle(fleet: Fleet) -> void:
 	var w: War = att.wars[def.id]
 
 	# A fleet fighting far from home arrives weaker.
-	var far := 1.0 / (1.0 + map.stars[att.capital].pos.distance_to(s.pos) / 90.0)
-	var near := 1.0 / (1.0 + map.stars[def.capital].pos.distance_to(s.pos) / 180.0)
+	var far := 1.0 / (1.0 + map.stars[att.capital].pos.distance_to(s.pos) / (90.0 * WIDTH))
+	var near := 1.0 / (1.0 + map.stars[def.capital].pos.distance_to(s.pos) / (180.0 * WIDTH))
 	var agree_a := 1.0
 	var agree_d := 1.0
 	# The clans rarely agree: often only some of them turn up.
@@ -587,11 +597,11 @@ func _unrest() -> void:
 	for f: Faction in factions.slice(0, held.size()):
 		if not f.alive or held[f.id].is_empty():
 			continue
-		var over := maxf(0.0, held[f.id].size() / f.trait_of("reach") - 1.0)
+		var over := maxf(0.0, held[f.id].size() / (f.trait_of("reach") * STRETCH) - 1.0)
 		var home := map.stars[f.capital].pos
 		var angry: Array[GalaxyMap.Star] = []
 		for s: GalaxyMap.Star in held[f.id]:
-			var far := maxf(0.0, s.pos.distance_to(home) - 25.0) / 100.0
+			var far := maxf(0.0, s.pos.distance_to(home) / WIDTH - 25.0) / 100.0
 			var target := 1.0 - over * (0.5 + far * 2.0) - far * 0.6 - f.hunger * 0.7 \
 					- 0.06 * f.wars.size()
 			s.loyalty += (clampf(target, 0.0, 1.0) - s.loyalty) * 0.02
@@ -789,7 +799,7 @@ func _tharn_turn() -> void:
 		if front.is_empty():
 			break
 		var t := front[rng.randi() % front.size()]
-		var far := 1.0 / (1.0 + map.stars[f.capital].pos.distance_to(t.pos) / 120.0)
+		var far := 1.0 / (1.0 + map.stars[f.capital].pos.distance_to(t.pos) / (120.0 * WIDTH))
 		var push := f.strength() * f.trait_of("attack") * far * 0.8
 		var hold := tharn_ships * 0.5
 		var won := rng.randf() < pow(push, 2) / maxf(1.0, pow(push, 2) + pow(hold, 2))

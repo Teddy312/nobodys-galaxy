@@ -1,5 +1,5 @@
-## The galaxy as the player meets it: the simulation's 300 systems, the gates between
-## the settled ones, and what each system looks like. No scene code here.
+## The galaxy as the player meets it: the simulation's systems, the gates and stations
+## in the settled ones, and what each system looks like. No scene code here.
 class_name Atlas
 extends RefCounted
 
@@ -17,12 +17,15 @@ const PLACES := ["ANVIL", "BEACON", "CROW", "DUNLIN", "EMBER", "FERRY", "GRANITE
 	"JACKDAW", "LOOM", "MERLIN", "NIMBUS", "OSPREY", "PILGRIM", "QUARRY", "RAVEN", "SEXTANT", "TERN", "UMBER"]
 
 const JUMP_MAX := 17.0   ## light years in one jump
+const MOONS_MOST := 16
+const HUBS := 8          ## great stations: the five capitals, Sol and the busiest crossroads
 
 var seed_value := 0
 var _plots := {}        ## (from, to) -> the way, once worked out
 var sim: GalaxySim
 var stars: Array[GalaxyMap.Star]
 var _gates := {}               ## settled id -> Array[int]
+var hubs := {}                 ## system id -> true
 
 
 func _init(new_seed: int) -> void:
@@ -30,6 +33,84 @@ func _init(new_seed: int) -> void:
 	sim = GalaxySim.new(new_seed)
 	stars = sim.map.stars
 	_link_gates()
+	_pick_hubs()
+
+
+func _pick_hubs() -> void:
+	for f in sim.factions:
+		hubs[f.capital] = true
+	var rest: Array = _gates.keys()
+	for id: int in rest:
+		if stars[id].name == "Sol":
+			hubs[id] = true
+	rest.sort_custom(func(a: int, b: int) -> bool:
+		return a < b if _gates[a].size() == _gates[b].size() else _gates[a].size() > _gates[b].size())
+	for id: int in rest:
+		if hubs.size() >= HUBS:
+			break
+		hubs[id] = true
+
+
+## Where you can dock in a system, the main station first: one to three stations with a
+## hangar, one to three outposts in rocks, now and then one of those a pirates' den.
+## {id, name, hub, den}
+func ports(id: int) -> Array:
+	var look := look(id)
+	var rock: String = (look.outpost as String).trim_suffix(" ROCK")
+	var out: Array = [{"id": "kestrel", "name": look.station, "hub": hubs.has(id), "den": false}]
+	var picket := {"id": "picket", "name": rock, "hub": false, "den": false}
+	if not settled(id):
+		return out + [picket]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d ports %d" % [seed_value, id])
+	var free := PLACES.filter(func(n: String) -> bool: return n != look.station and n != rock)
+	for i in range(free.size() - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var keep: String = free[i]
+		free[i] = free[j]
+		free[j] = keep
+	var roll := rng.randf()
+	var stations := 3 if hubs.has(id) else 1 + int(roll > 0.55) + int(roll > 0.82)
+	for n in range(2, stations + 1):
+		out.append({"id": "kestrel%d" % n, "name": free.pop_back(), "hub": false, "den": false})
+	out.append(picket)
+	roll = rng.randf()
+	var rocks := 1 + int(roll > 0.72) + int(roll > 0.95)
+	for n in range(2, rocks + 1):
+		out.append({"id": "picket%d" % n, "name": free.pop_back(), "hub": false, "den": false})
+	if rocks > 1 and id != home() and rng.randf() < 0.25:
+		out[-1].den = true
+	return out
+
+
+## Puts the stations beyond the first two round worlds and moons of their own.
+func _more_stations(out: Array, id: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d orbits %d" % [seed_value, id])
+	var by := {}
+	for p: Dictionary in out:
+		by[p.name] = p
+	var used := {by.kestrel.parent: true, by.picket.parent: true}
+	for port: Dictionary in ports(id):
+		if by.has(port.id):
+			continue
+		var small := StarSystem.outpost(port.id)
+		var wanted: Array = ["moon"] if small else ["planet", "giant"]
+		var spots: Array = out.filter(func(p: Dictionary) -> bool: return wanted.has(p.kind) and not used.has(p.name))
+		if spots.is_empty():
+			spots = out.filter(func(p: Dictionary) -> bool: return p.kind == "planet" or p.kind == "giant" or p.kind == "moon")
+		var host: Dictionary = spots[rng.randi() % spots.size()]
+		used[host.name] = true
+		# Starting on the day side, wherever its world is on its way round the sun.
+		var top := host
+		while top.parent != "sun":
+			top = by[top.parent]
+		var height: float = host.radius + maxf(3.0e5 if small else 1.5e6, host.radius * (0.2 if small else 0.3))
+		var made := StarSystem.place(port.id, "station", host.name, height, top.angle + PI + rng.randf_range(-0.7, 0.7),
+			0.0, port.name, 0.3 if small else 0.45)
+		if port.den:
+			made.hidden = true
+		out.append(made)
 
 
 ## Where a star is, in light years from Sol, up being out of the galaxy's plane.
@@ -152,6 +233,140 @@ func plot(from: int, to: int) -> Array:
 	return path
 
 
+## Fills the worlds with moons: a crowd round each giant, now and then one round a rock.
+## "moon" and "m2", where people live, are always moons of the first giant.
+func _moons(out: Array, rng: RandomNumberGenerator, richness: float) -> void:
+	var made := 0
+	for p: Dictionary in out.duplicate():
+		if p.kind == "moon":
+			made += 1
+	for p: Dictionary in out.duplicate():
+		if p.kind != "planet" and p.kind != "giant":
+			continue
+		var has: Array = out.filter(func(q: Dictionary) -> bool: return q.parent == p.name and q.kind == "moon")
+		var wanted := 0
+		if p.kind == "giant":
+			wanted = roundi(rng.randi_range(2, 7) * richness)
+		elif rng.randf() < 0.3 * richness:
+			wanted = 1
+		if p.name == "giant":
+			wanted = maxi(wanted, 2)
+		for i in range(has.size(), wanted):
+			var name := "%s.%d" % [p.name, i]
+			if p.name == "giant" and i < 2:
+				name = "moon" if i == 0 else "m2"
+			elif made >= MOONS_MOST:
+				break
+			var big: bool = p.kind == "giant"
+			# Each further out than the last, and clear of it.
+			var distance: float = p.radius * (8.0 + i * (4.5 if big else 30.0)) * rng.randf_range(0.9, 1.15)
+			out.append(StarSystem.place(name, "moon", p.name, distance, rng.randf() * TAU,
+				rng.randf_range(1.2e6, 2.6e6) if name == "moon" else rng.randf_range(2.0e5, 1.6e6),
+				"%s %s" % [p.label, "ABCDEFGH"[mini(i, 7)]], rng.randf_range(-0.1, 0.1)))
+			made += 1
+
+
+## The system at its real size: what circles the sun, and where the stations and the
+## gates are. Sol is laid out as it really is.
+func layout(id: int) -> Array:
+	var look := look(id)
+	var out: Array = []
+	var au := StarSystem.AU
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d worlds %d" % [seed_value, id])
+	var name: String = stars[id].name.to_upper()
+	var kind := 0
+	for i in SUNS.size():
+		if SUNS[i][0] == look["class"]:
+			kind = i
+	# Where water stays wet, which is where people build.
+	var mild: float = [0.3, 0.7, 1.0, 1.7, 3.0][kind] * au
+	if id == home():
+		out = StarSystem.home_layout().filter(func(p: Dictionary) -> bool: return p.kind != "gate")
+		mild = 0.92 * au
+		_moons(out, rng, 1.0)
+	elif stars[id].name == "Sol":
+		out = _sol()
+		mild = au
+	else:
+		out.append(StarSystem.place("sun", "star", "", 0.0, 0.0, [3.0e8, 5.5e8, 7.0e8, 1.2e9, 2.5e9][kind], "SUN"))
+		# Red dwarfs keep small families, sun-like stars big ones, hot stars anything.
+		var span: Vector2i = [Vector2i(2, 5), Vector2i(4, 9), Vector2i(4, 9), Vector2i(2, 6), Vector2i(2, 6)][kind]
+		var count := rng.randi_range(span.x, span.y)
+		var worlds: Array = []
+		var inner := rng.randi_range(0, mini(count - 2, 2))
+		for i in inner:
+			worlds.append(["p%d" % i, "planet", mild * rng.randf_range(0.25, 0.7), rng.randf_range(2.0e6, 5.0e6)])
+		worlds.append(["planet", "planet", mild * rng.randf_range(0.92, 1.1), rng.randf_range(4.5e6, 8.0e6)])
+		var giant := mild * rng.randf_range(2.0, 2.8)
+		worlds.append(["giant", "giant", giant, rng.randf_range(3.0e7, 7.0e7)])
+		var far := giant
+		for i in count - inner - 2:
+			far *= rng.randf_range(1.35, 1.8)
+			worlds.append(["o%d" % i, "giant" if rng.randf() < 0.5 else "planet", far, rng.randf_range(3.0e6, 3.0e7)])
+		worlds.sort_custom(func(x: Array, y: Array) -> bool: return x[2] < y[2])
+		for i in worlds.size():
+			var w: Array = worlds[i]
+			out.append(StarSystem.place(w[0], w[1], "sun", w[2], rng.randf() * TAU, w[3],
+				"%s %s" % [name, ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"][i]], rng.randf_range(-0.06, 0.06)))
+		_moons(out, rng, [0.6, 1.0, 1.0, 0.8, 0.8][kind])
+		var world := 0.0
+		var rock := 0.0
+		for p: Dictionary in out:
+			if p.name == "planet":
+				world = p.radius
+			elif p.name == "moon":
+				rock = p.radius
+		var day := {}
+		for p: Dictionary in out:
+			day[p.name] = p.angle
+		out.append(StarSystem.place("kestrel", "station", "planet", world + 1.5e6, day["planet"] + PI + rng.randf_range(-0.7, 0.7), 0.0,
+			look.station, 0.45))
+		out.append(StarSystem.place("picket", "station", "moon", rock + 3.0e5, day["giant"] + PI + rng.randf_range(-0.7, 0.7), 0.0,
+			(look.outpost as String).trim_suffix(" ROCK"), 0.3))
+	if settled(id):
+		_more_stations(out, id)
+	# One gate for each system this one is linked to, out on the side it lies.
+	for other: int in gates(id):
+		var way := at(other) - at(id)
+		out.append(StarSystem.place("gate:%d" % other, "gate", "sun", mild * rng.randf_range(1.15, 1.7),
+			atan2(way.z, way.x), 0.0, "%s GATE" % stars[other].name.to_upper(), asin(way.y / way.length()) * 0.3))
+	return out
+
+
+## Our own system, with the planets where they are on the calendar's day: NASA's figures
+## for each orbit at the start of 2000 (angles in degrees), and how long a day lasts.
+func _sol() -> Array:
+	var au := StarSystem.AU
+	var out: Array = [StarSystem.place("sun", "star", "", 0.0, 0.0, StarSystem.SUN_RADIUS, "SOL")]
+	# name, kind, label, radius, AU, oval, tilt, longitude, closest at, crosses at, day in hours, lean
+	for w: Array in [
+			["p1", "planet", "MERCURY", 2.44e6, 0.3871, 0.2056, 7.0, 252.25, 77.46, 48.33, 1407.6, 0.0],
+			["p2", "planet", "VENUS", 6.05e6, 0.7233, 0.0068, 3.39, 181.98, 131.6, 76.68, -5832.5, 3.1],
+			["planet", "planet", "EARTH", 6.37e6, 1.0, 0.0167, 0.0, 100.46, 102.94, 0.0, 23.93, 23.4],
+			["p4", "planet", "MARS", 3.39e6, 1.5237, 0.0934, 1.85, 355.45, 336.06, 49.56, 24.62, 25.2],
+			["giant", "giant", "JUPITER", 6.99e7, 5.2029, 0.0484, 1.3, 34.4, 14.73, 100.47, 9.93, 3.1],
+			["p6", "giant", "SATURN", 5.82e7, 9.5367, 0.0539, 2.49, 49.95, 92.6, 113.66, 10.66, 26.7],
+			["p7", "giant", "URANUS", 2.54e7, 19.189, 0.0473, 0.77, 313.24, 170.95, 74.02, -17.24, 82.2],
+			["p8", "giant", "NEPTUNE", 2.46e7, 30.07, 0.0086, 1.77, 304.88, 44.96, 131.78, 16.11, 28.3]]:
+		out.append(StarSystem.place(w[0], w[1], "sun", w[4] * au, deg_to_rad(w[7]), w[3], w[2], deg_to_rad(w[6]),
+			{"oval": w[5], "node": deg_to_rad(w[9]), "near": deg_to_rad(w[8] - w[9]),
+			"day": w[10] * 3600.0, "lean": deg_to_rad(w[11])}))
+	# The Moon is named for its month: its size alone would get it a few hours wrong.
+	out.append(StarSystem.place("m0", "moon", "planet", 3.844e8, deg_to_rad(218.32), 1.737e6, "LUNA", 0.09,
+		{"period": 27.321661 * 86400.0, "oval": 0.0549}))
+	out.append(StarSystem.place("moon", "moon", "giant", 1.07e9, 0.8, 2.63e6, "GANYMEDE", 0.01))
+	out.append(StarSystem.place("m2", "moon", "giant", 1.88e9, 3.9, 2.41e6, "CALLISTO", -0.01))
+	for m: Array in [["p4", 9.38e6, 1.1e4, "PHOBOS"], ["p4", 2.35e7, 6.2e3, "DEIMOS"], ["giant", 4.22e8, 1.82e6, "IO"],
+			["giant", 6.71e8, 1.56e6, "EUROPA"], ["p6", 1.22e9, 2.57e6, "TITAN"], ["p6", 2.38e8, 2.52e5, "ENCELADUS"],
+			["p6", 5.27e8, 7.64e5, "RHEA"], ["p7", 4.36e8, 7.88e5, "TITANIA"], ["p7", 5.83e8, 7.61e5, "OBERON"],
+			["p8", 3.55e8, 1.35e6, "TRITON"]]:
+		out.append(StarSystem.place("s_%s" % (m[3] as String).to_lower(), "moon", m[0], m[1], fmod(m[1] * 1.0e-7, TAU), m[2], m[3]))
+	out.append(StarSystem.place("kestrel", "station", "planet", 7.9e6, 4.3, 0.0, "GALILEO", 0.45))
+	out.append(StarSystem.place("picket", "station", "moon", 2.95e6, 5.0, 0.0, "CASSINI", 0.3))
+	return out
+
+
 func look(id: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d star %d" % [seed_value, id])
@@ -168,29 +383,37 @@ func look(id: int) -> Dictionary:
 		"hue": rng.randf(), "moon_hue": rng.randf(), "turn": rng.randf() * TAU,
 		"planet": "%s I" % stars[id].name.to_upper(), "moon": "%s IA" % stars[id].name.to_upper(),
 		"station": PLACES[first], "outpost": "%s ROCK" % PLACES[(first + 1 + rng.randi() % (PLACES.size() - 1)) % PLACES.size()]}
+	if stars[id].name == "Sol":
+		out.merge({"station": "GALILEO", "outpost": "CASSINI ROCK", "planet": "EARTH", "moon": "GANYMEDE"}, true)
 	if id == home():
 		out.merge({"hue": 0.0, "moon_hue": 0.0, "turn": 0.0, "sun": Color("#ffe3b8"),
 			"planet": "TALLOW", "moon": "CINDER", "station": "KESTREL", "outpost": "PICKET ROCK"}, true)
 	return out
 
 
-## What a system's two places normally hold, per good. Rich soil and ore show in the shops.
+## What a system's places normally hold, per good. Rich soil and ore show in the shops.
 func natural(id: int) -> Dictionary:
-	if id == home():
-		return Economy.HOME_NATURAL.duplicate(true)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d goods %d" % [seed_value, id])
 	var out := {}
 	var food := stars[id].food / 3.0
 	var ore := stars[id].ore / 3.0
-	for port in Economy.PORTS:
+	for port: Dictionary in ports(id):
+		var base: Array = Economy.HOME_NATURAL[Economy.kind(port.id)]
+		if id == home() and port.id == Economy.kind(port.id):
+			out[port.id] = base.duplicate()
+			continue
 		var shelf := []
 		for good in Economy.GOODS.size():
-			var usual: float = Economy.HOME_NATURAL[port][good] * rng.randf_range(0.75, 1.25)
+			var usual: float = base[good] * rng.randf_range(0.75, 1.25)
+			if port.hub:
+				usual *= 1.3
+			if port.den and good == 5:
+				usual = 170.0
 			if good == 0:
 				usual *= 0.7 + food * 0.8
 			elif good == 1:
 				usual *= 0.7 + ore * 0.8
-			shelf.append(clampf(roundf(usual), 20.0, 160.0))
-		out[port] = shelf
+			shelf.append(clampf(roundf(usual), 20.0, 180.0))
+		out[port.id] = shelf
 	return out

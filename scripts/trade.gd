@@ -13,7 +13,7 @@ const RUN_MAX := 220.0
 const FIRST_RAID := 70.0
 const RAID_MIN := 150.0          ## seconds between pirate attacks
 const RAID_MAX := 270.0
-const RAID_TIME := 150.0         ## how long a hauler holds out on its own
+const RAID_TIME := 360.0         ## how long a hauler holds out on its own
 const LOSS_CHANCE := 0.7         ## if nobody comes
 const SHORTAGE := 25.0           ## how much dearer a lost load leaves its destination
 const NAMES := ["AMBER", "GANNET", "PLODDER", "SECOND WIFE", "OXEN", "THRIFT", "MULE", "JUNIPER",
@@ -52,7 +52,7 @@ func _init(seed_value := 0) -> void:
 	for i in HAULERS:
 		var h := Hauler.new()
 		_christen(h)
-		h.from = "kestrel" if i % 2 else "picket"
+		h.from = Economy.PORTS[(i + 1) % Economy.PORTS.size()]
 		h.to = Economy.other(h.from)
 		h.wait = 5.0 + i * 40.0
 		haulers.append(h)

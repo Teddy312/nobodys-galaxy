@@ -79,8 +79,7 @@ static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy,
 	on.draw_arc(c, 15, 0, TAU, 24, Holo.ORANGE, 2)
 	on.draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Holo.ORANGE)
 	var distance := flight.position.distance_to(cruise.centre(to))
-	if StarSystem.BODIES.has(to):
-		distance -= StarSystem.RADIUS[to]
+	distance -= cruise.system.radius(to)
 	label(on, size.y - 9, "DST", Controls.far(distance), size, Holo.ORANGE, Holo.CREAM)
 	if cruise.cruising():
 		Pixel.centred(on, Vector2(size.x / 2.0, 67), "ETA %dS" % ceili(cruise.eta(flight.position)), 1, Holo.CYAN)
@@ -246,55 +245,55 @@ static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space, econ
 	on.draw_colored_polygon(PackedVector2Array([me + nose * 6, me - nose * 3 + side, me - nose * 3 - side]), Holo.GREEN)
 
 
-## Far from Kestrel the map draws back to show the planet, the moon, both stations and you.
+## Far from a station the map draws back to the whole system, with the sun in the middle.
+## Distances are squeezed, or everything but the outer worlds would be one dot.
 static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: StarSystem, haulers: Array) -> void:
-	var spots := {}
-	var bounds := Rect2(Vector2(flight.position.x, flight.position.z), Vector2.ZERO)
-	for name in StarSystem.NAMES:
-		if name == "distress" and not system.marked:
+	var middle := area.get_center()
+	var half := minf(area.size.x, area.size.y) / 2.0 - 3.0
+	var most := 1.0
+	for name: String in system.places:
+		var at := system.absolute(name)
+		most = maxf(most, Vector2(at[0], at[2]).length())
+	var flat := func(x: float, z: float) -> Vector2:
+		var d := sqrt(x * x + z * z)
+		if d < 1.0:
+			return middle
+		var r := clampf(log(d / 2.0e9) / log(most / 2.0e9), 0.04, 1.0) * half
+		return (middle + Vector2(x, z) / d * r).round()
+	var place := func(name: String) -> Vector2:
+		var at := system.absolute(name)
+		return flat.call(at[0], at[2])
+	on.draw_circle(middle, 4.0, Color("#ffd060"))
+	for name: String in system.bodies():
+		if name == "sun" or system.places[name].parent != "sun":
 			continue
-		# The sun is so far off that it is only drawn when you are out near it.
-		if name == "sun" and not system.wild and flight.position.distance_to(system.local("sun")) > 1.0e6:
-			continue
-		if system.wild and StarSystem.STATIONS.has(name):
-			continue
-		var at := system.local(name)
-		spots[name] = Vector2(at.x, at.z)
-		bounds = bounds.expand(spots[name])
-	var room := area.grow(-10)
-	var scale := minf(room.size.x / maxf(bounds.size.x, 1.0), room.size.y / maxf(bounds.size.y, 1.0))
-	var place := func(flat: Vector2) -> Vector2:
-		return (area.get_center() + (flat - bounds.get_center()) * scale).clamp(area.position + Vector2(2, 2), area.end - Vector2(2, 2)).round()
-	for body in StarSystem.BODIES:
-		if not spots.has(body):
-			continue
-		var c: Vector2 = place.call(spots[body])
-		var r: float = maxf(StarSystem.RADIUS[body] * scale, 2.0)
-		on.draw_circle(c, r, {"planet": Color("#5b3b7a"), "moon": Color("#6d665e"), "sun": Color("#ffd060")}[body])
+		var p: Vector2 = place.call(name)
+		on.draw_arc(middle, (p - middle).length(), 0, TAU, 32, Color(Holo.DIM, 0.35), 1)
+		on.draw_circle(p, 3.0 if system.places[name].kind == "giant" else 2.0, Color("#b08adf") if name == "planet" else Color("#8a86a0"))
+	for name: String in system.calls():
+		var p: Vector2 = place.call(name)
+		match system.places[name].kind:
+			"gate":
+				on.draw_arc(p, 3, 0, TAU, 8, Holo.CYAN, 1)
+			_:
+				on.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), Holo.LIGHT if StarSystem.hangar(name) else Color("#ffb340"))
 	if not system.wild:
-		var port: Vector2 = place.call(spots["kestrel"])
-		var picket: Vector2 = place.call(spots["picket"])
-		on.draw_arc(port, 4, 0, TAU, 12, Holo.LIGHT, 1)
-		on.draw_rect(Rect2(picket - Vector2(3, 3), Vector2(6, 6)), Color("#ffb340"))
 		for h: Trade.Hauler in haulers:
 			if h.state == Trade.State.ROUTE:
-				var at := system.between(h.from, h.to, h.progress) - system.orbit_position(system.anchor) - system.offset
-				on.draw_rect(Rect2(place.call(Vector2(at.x, at.z)) - Vector2(1, 1), Vector2(2, 2)), Holo.CYAN)
-		if system.marked:
-			var cry: Vector2 = place.call(spots["distress"])
-			var blink := int(Time.get_ticks_msec() / 350) % 2 == 0
-			on.draw_rect(Rect2(cry - Vector2(3, 3), Vector2(6, 6)), Holo.RED if blink else Color(Holo.RED, 0.4))
-			Pixel.text(on, cry + Vector2(-12, 6), "MAYDAY", 1, Holo.RED)
-		Pixel.text(on, port + Vector2(-12, 7), Economy.PORT_SHORT.kestrel, 1, Holo.LIGHT)
-		Pixel.text(on, picket + Vector2(-12, -12), Economy.PORT_SHORT.picket, 1, Holo.ORANGE)
-		var gate: Vector2 = place.call(spots["gate"])
-		on.draw_arc(gate, 3, 0, TAU, 8, Holo.CYAN, 1)
-		Pixel.text(on, gate + Vector2(-8, 6), "GATE", 1, Holo.CYAN)
-	var me: Vector2 = place.call(Vector2(flight.position.x, flight.position.z))
+				var at := system.between(h.from, h.to, h.progress)
+				on.draw_rect(Rect2(flat.call(at[0], at[2]) - Vector2(1, 1), Vector2(2, 2)), Holo.CYAN)
+	if system.marked:
+		var cry: Vector2 = place.call("distress")
+		var blink := int(Time.get_ticks_msec() / 350) % 2 == 0
+		on.draw_rect(Rect2(cry - Vector2(3, 3), Vector2(6, 6)), Holo.RED if blink else Color(Holo.RED, 0.4))
+		Pixel.text(on, cry + Vector2(-12, 6), "MAYDAY", 1, Holo.RED)
+	var here := system.absolute(system.anchor)
+	var me: Vector2 = flat.call(here[0] + system.offset[0] + flight.position.x, here[2] + system.offset[2] + flight.position.z)
 	var nose := Vector2(flight.forward().x, flight.forward().z)
 	nose = nose.normalized() if nose.length() > 0.05 else Vector2.UP
 	var side := nose.orthogonal() * 3
 	on.draw_colored_polygon(PackedVector2Array([me + nose * 6, me - nose * 3 + side, me - nose * 3 - side]), Holo.GREEN)
+
 
 
 ## Power to weapons, shields and engines, one column each.

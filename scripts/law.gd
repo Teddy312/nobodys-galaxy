@@ -29,7 +29,7 @@ func wanted() -> bool:
 
 
 func distrusted(port: String) -> bool:
-	return standing[OWNERS[port]] <= DISTRUST
+	return standing[OWNERS.get(port, LAWGIVER)] <= DISTRUST
 
 
 func like(faction: int, amount: float) -> void:
@@ -62,7 +62,7 @@ func patrol_destroyed() -> void:
 
 
 func delivered(port: String) -> void:
-	like(OWNERS[port], 4.0)
+	like(OWNERS.get(port, LAWGIVER), 4.0)
 
 
 func pirate_down() -> void:
