@@ -77,7 +77,7 @@ Green circle: where the ship is really going. Amber arrow: your course.
   pirates can pull you out of it. Guns are locked in cruise.
 - The rules are in `scripts/cruise.gd`, the orbits in `scripts/star_system.gd`,
   and the planet, moon and stars are painted by `scripts/sky_3d.gd`.
-  `tools/cruise/run.gd` flies the autopilot 500 times each way.
+  `tools/cruise/run.gd` flies the autopilot 200 times.
 
 ## The galaxy and its gates
 
@@ -92,12 +92,19 @@ capital system.
   one, then fly (or cruise) to your system's gate and through the ring. A course
   several jumps long is taken one gate at a time.
 - Every system has its own station, outpost, sun, planets, owner and prices.
+- Systems are full size. Suns, planets and moons have real radii and real
+  distances (Sol is laid out as it is). The two stations are hundreds of light
+  seconds apart, and there is one gate for each linked system: fly into a gate
+  and you come out at the one leading back.
+- Tap the **NAV** monitor for a list of everything in the system, and tap a place
+  to set your course. A long trip takes about three and a half minutes on
+  autopilot. `tools/cruise/run.gd` flies 200 of them.
 - Stars without gates are reached with **JUMP**: up to 17 light years at a time,
   burning fuel from a 50 light year tank. You arrive beside the sun. The map shows
   the reach of one jump as a ring, and plots a way through gates and jumps.
 - Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
   Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
-- About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 500 galaxies.
+- About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 200 galaxies.
 
 ## Trading, jobs and upgrades
 

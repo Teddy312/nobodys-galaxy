@@ -33,6 +33,7 @@ var answer_left: Callable   ## seconds the patrol still waits
 var hunting := false        ## armed near a station: pirates find you once you are clear
 var map_open := false       ## the star map has the screen
 var open_map: Callable
+var open_places: Callable
 var jumping := 0.0          ## seconds left in a gate tunnel
 var course_text := ""
 var jump_ly := 0.0          ## how long the next jump is, or zero when there is none
@@ -207,6 +208,8 @@ func press(finger: int, at: Vector2) -> void:
 	elif armed and _on_monitor(Cockpit.RIGHT, art):
 		combat.next_part()
 		sound.play("target")
+	elif _on_monitor(Cockpit.RIGHT, art) and open_places.is_valid():
+		open_places.call()
 	elif _on_monitor(Cockpit.LEFT, art):
 		if armed:
 			_press_power(Cockpit.in_screen(Cockpit.LEFT, art).x)
@@ -249,13 +252,18 @@ func jump_blocked() -> String:
 	return ""
 
 
+func _clear_of_gates() -> bool:
+	return docking.system.gates().all(func(g: String) -> bool:
+		return flight.position.distance_to(docking.system.local(g)) >= Main.PATROLLED.gate)
+
+
 ## Why the drive will not engage here, or "".
 func cruise_blocked() -> String:
 	if combat.fighting() or combat.countdown >= 0.0:
 		return "PATROL TOO CLOSE" if combat.patrolled() else "PIRATES TOO CLOSE"
 	var lock := cruise.locked_by(flight.position, flight.forward())
 	if lock != "":
-		if StarSystem.BODIES.has(lock):
+		if docking.system.is_body(lock):
 			return "%s: PULL AWAY" % StarSystem.NAMES[lock]
 		return "%s: %dM MORE" % [StarSystem.NAMES[lock], ceili(-cruise.clear_of(lock, flight.position))]
 	return ""
@@ -312,7 +320,7 @@ func set_armed(value: bool) -> void:
 func _clear_of_stations() -> bool:
 	return flight.position.distance_to(docking.mouth()) >= Main.PATROLLED.kestrel \
 		and flight.position.distance_to(docking.picket()) >= Main.PATROLLED.picket \
-		and flight.position.distance_to(docking.system.local("gate")) >= Main.PATROLLED.gate
+		and _clear_of_gates()
 
 
 func card_shown() -> bool:
@@ -629,15 +637,28 @@ func _draw_cruise() -> void:
 		_button(Cockpit.CRUISE_HIT, "CRUISE", Holo.CYAN if free else Holo.DIM)
 
 
-static func far(metres: float) -> String:
-	if metres < 3000.0:
-		return "%dM" % roundi(metres)
-	return "%.1fKM" % (metres / 1000.0) if metres < 100000.0 else "%dKM" % roundi(metres / 1000.0)
+static func far(distance: float) -> String:
+	if distance < 1000.0:
+		return "%dM" % roundi(distance)
+	if distance < 100000.0:
+		return "%.1fKM" % (distance / 1000.0)
+	if distance < 0.1 * StarSystem.LS:
+		return "%dKM" % roundi(distance / 1000.0)
+	if distance < 10.0 * StarSystem.LS:
+		return "%.1fLS" % (distance / StarSystem.LS)
+	return "%dLS" % roundi(distance / StarSystem.LS)
 
 
 ## Metres a second, shortened once the number gets long.
 static func speed_text(speed: float) -> String:
-	return "%d" % roundi(speed) if speed < 10000.0 else "%dK" % roundi(speed / 1000.0)
+	if speed < 10000.0:
+		return "%d" % roundi(speed)
+	if speed < 1.0e6:
+		return "%dK" % roundi(speed / 1000.0)
+	# Past this it is easier read against the speed of light.
+	if speed < 0.1 * StarSystem.LS:
+		return "%dMM" % roundi(speed / 1.0e6)
+	return ("%.1fC" if speed < 10.0 * StarSystem.LS else "%.0fC") % (speed / StarSystem.LS)
 
 
 func _place_at(place: String) -> Vector3:
@@ -648,8 +669,7 @@ func _place_at(place: String) -> Vector3:
 func _draw_course_mark(place: String, color := Holo.ORANGE) -> void:
 	var at := _place_at(place)
 	var distance := flight.position.distance_to(at)
-	if StarSystem.BODIES.has(place):
-		distance -= StarSystem.RADIUS[place]
+	distance -= docking.system.radius(place)
 	var seen: Variant = _project(at)
 	if distance < Docking.HAIL_RANGE or seen == null or not sight_rect().has_point(seen):
 		return

@@ -10,16 +10,21 @@ extends RefCounted
 enum State { OFF, SPOOL, ON }
 
 const SPOOL_TIME := 3.0
-const ACCEL := 1200.0        ## metres per second, every second, before engine upgrades
-const BRAKE := 1800.0        ## how hard the drive counts on braking when it plans a stop
+const ACCEL := 1200.0        ## metres per second, every second, to get under way
+const RAMP := 4.0            ## the drive also gains by itself: e times faster every this many seconds
+const BRAKE := 1800.0
+const APPROACH := 5.0        ## never faster than would take this many seconds to get there
+const TOP := 6.0e11          ## two thousand times the speed of light
 const SLOW := 120.0          ## the speed it drops out at
 const TURN := 0.9            ## radians per second; the ship is heavy at these speeds
 const EXIT_THROTTLE := 0.35  ## slow enough to dock
 const HOLD_LOW := 0.45       ## the throttle between these two holds the speed
 const HOLD_HIGH := 0.55
 
-## Mass lock: nobody can cruise within this far of the middle of a place, and cruise ends there.
-const LOCK := {"kestrel": 1100.0, "picket": 500.0, "planet": 112000.0, "moon": 35000.0, "distress": 500.0, "gate": 700.0, "sun": 170000.0}
+## Mass lock: nobody can cruise within this far of the middle of these, and cruise ends
+## there. Gates and planets have their own; see lock_of().
+const LOCK := {"kestrel": 1100.0, "picket": 500.0, "distress": 500.0}
+const GATE_LOCK := 700.0
 
 var system := StarSystem.new()
 var state := State.OFF
@@ -37,12 +42,20 @@ func centre(place: String) -> Vector3:
 	return system.local(place)
 
 
+func lock_of(place: String) -> float:
+	if LOCK.has(place):
+		return LOCK[place]
+	if not system.is_body(place):
+		return GATE_LOCK
+	return system.radius(place) * (1.6 if system.places[place].kind == "star" else 1.05)
+
+
 ## Everything that can hold the drive down just now.
 func places() -> Array:
-	return LOCK.keys().filter(func(p: String) -> bool:
-		if system.wild and StarSystem.STATIONS.has(p):
-			return false
-		return p != "distress" or system.marked)
+	var out: Array = system.calls() + system.bodies()
+	if system.marked:
+		out.append("distress")
+	return out
 
 
 ## Where the autopilot lets go: in front of Kestrel's door, on Kestrel's side of the
@@ -50,49 +63,59 @@ func places() -> Array:
 func approach(place: String, at: Vector3) -> Vector3:
 	match place:
 		"kestrel":
-			return centre(place) + Vector3(0, 0, -LOCK[place])
+			return centre(place) + Vector3(0, 0, -lock_of(place))
 		"picket":
-			return centre(place) + (centre("kestrel") - centre(place)).normalized() * LOCK[place]
-	return centre(place) + (at - centre(place)).normalized() * LOCK[place]
+			return centre(place) + (centre("kestrel") - centre(place)).normalized() * lock_of(place)
+	return centre(place) + (at - centre(place)).normalized() * lock_of(place)
 
 
 ## Metres still to go before a place locks the drive; below zero means locked.
 func clear_of(place: String, at: Vector3) -> float:
-	return at.distance_to(centre(place)) - LOCK[place]
+	return at.distance_to(centre(place)) - lock_of(place)
 
 
 ## The place holding the drive down here, or "". A planet lets go of a nose pointed away.
 func locked_by(at: Vector3, forward: Vector3) -> String:
 	for place in places():
 		if clear_of(place, at) < -0.5:
-			if StarSystem.BODIES.has(place) and forward.dot((at - centre(place)).normalized()) > 0.3:
+			if system.is_body(place) and forward.dot((at - centre(place)).normalized()) > 0.3:
 				continue
 			return place
 	return ""
 
 
-## The place to head for: the one the nose points at, else the usual course.
+## The place to head for: what the nose is squarely on, else your course.
 func pick(flight: Flight, course: String) -> String:
+	# A cry for help often lies right on the way to a station: a nose on it means it.
+	if system.marked and clear_of("distress", flight.position) > 0.0:
+		var cry := flight.forward().angle_to(centre("distress") - flight.position)
+		if cry < 0.06 and (not places().has(course) or cry < flight.forward().angle_to(centre(course) - flight.position)):
+			return "distress"
 	var best := ""
-	var best_angle := 0.8
-	var calls: Array = ([] if system.wild else StarSystem.STATIONS) + (["distress"] if system.marked else [])
-	for place: String in calls:
+	var best_angle := 0.15
+	for place: String in places():
+		if system.is_body(place) or clear_of(place, flight.position) <= 0.0:
+			continue
 		var angle := flight.forward().angle_to(centre(place) - flight.position)
-		if clear_of(place, flight.position) > 0.0 and angle < best_angle:
+		if angle < best_angle:
 			best = place
 			best_angle = angle
-	# A planet or moon, when the nose is on it and nearer its middle than any station.
-	for body in StarSystem.BODIES:
+	# Your course, if the nose is about as near it as anything.
+	if places().has(course) and clear_of(course, flight.position) > 0.0 \
+			and flight.forward().angle_to(centre(course) - flight.position) < best_angle + 0.05:
+		best = course
+		best_angle = flight.forward().angle_to(centre(course) - flight.position)
+	# A planet or moon, when the nose is on it. A far one is given some slack.
+	for body: String in system.bodies():
 		var to := centre(body) - flight.position
-		# A far sun is a small target, so it is given some slack.
-		var size := maxf(asin(minf(StarSystem.RADIUS[body] / to.length(), 1.0)), 0.08 if body == "sun" else 0.0)
+		var size := maxf(asin(minf(system.radius(body) / to.length(), 1.0)), 0.05)
 		var angle := flight.forward().angle_to(to)
-		if clear_of(body, flight.position) > 0.0 and angle < size * 0.8 and angle < best_angle:
+		if clear_of(body, flight.position) > 0.0 and angle < size and angle < best_angle:
 			best = body
 			best_angle = angle
 	if best != "":
 		return best
-	if clear_of(course, flight.position) > 0.0:
+	if places().has(course) and clear_of(course, flight.position) > 0.0:
 		return course
 	if system.wild:
 		return "planet" if course == "sun" else "sun"
@@ -132,12 +155,16 @@ func drop(flight: Flight) -> void:
 	flight._turn = Vector2.ZERO
 
 
-## Seconds to the place, flying it as the autopilot would.
+## Seconds to the place, roughly, flying it as the autopilot would.
 func eta(at: Vector3) -> float:
-	var left := maxf(at.distance_to(approach(target, at)), 0.0)
-	var gain := ACCEL
-	var peak := maxf(sqrt((2.0 * gain * BRAKE * left + BRAKE * speed * speed) / (gain + BRAKE)), speed)
-	return (peak - speed) / gain + peak / BRAKE
+	return time_for(at.distance_to(approach(target, at)), speed)
+
+
+static func time_for(left: float, from: float) -> float:
+	var peak := clampf(left / (RAMP + APPROACH), maxf(from, SLOW), TOP)
+	var cruising_time := maxf(left - peak * (RAMP + APPROACH), 0.0) / peak
+	var floor_speed := ACCEL * RAMP
+	return RAMP * log((peak + floor_speed) / (from + floor_speed)) + cruising_time + APPROACH * log(peak / SLOW)
 
 
 ## Call once per frame. Returns "" , "engaged" or "arrived".
@@ -173,7 +200,7 @@ func step(delta: float, flight: Flight) -> String:
 		var near := Geometry3D.get_closest_point_to_segment(centre(place), before, flight.position)
 		if clear_of(place, near) < 0.0 and clear_of(place, flight.position) < clear_of(place, before):
 			var out: Vector3 = (near - centre(place)).normalized()
-			flight.position = centre(place) + out * LOCK[place]
+			flight.position = centre(place) + out * lock_of(place)
 			# The autopilot only ever arrives where it was sent: anything else it slides round.
 			if autopilot and place != target:
 				continue
@@ -184,24 +211,25 @@ func step(delta: float, flight: Flight) -> String:
 
 
 func _throttle(delta: float, flight: Flight, off_course: float) -> void:
-	var gain := ACCEL * flight.boost
-	var limit := _ahead(flight)
+	var gain := ACCEL * flight.boost + speed / RAMP
+	var limit := minf(_ahead(flight), TOP)
 	var wanted := speed
 	var rate := gain
 	if autopilot:
-		wanted = _stopping(flight.position.distance_to(approach(target, flight.position)))
+		wanted = minf(_stopping(flight.position.distance_to(approach(target, flight.position))), TOP)
 		# Gently near a station, and slowly enough to swing round when pointing the wrong way.
-		for station in StarSystem.STATIONS:
-			wanted = minf(wanted, SLOW + maxf(clear_of(station, flight.position), 0.0))
-		wanted = minf(wanted, 400.0 / maxf(off_course - 0.05, 0.001))
-		rate = gain if wanted > speed else BRAKE * 2.0
-		doing = "ACCELERATING" if wanted > speed + 1.0 else "BRAKING"
+		for station: String in system.calls():
+			wanted = minf(wanted, _stopping(clear_of(station, flight.position)))
+		if off_course > 0.05:
+			wanted = minf(wanted, 400.0 / maxf(off_course - 0.05, 0.001))
+		rate = gain if wanted > speed else maxf(BRAKE * 2.0, speed)
+		doing = "ACCELERATING" if wanted > speed * 1.001 + 1.0 else "BRAKING"
 	elif flight.throttle > HOLD_HIGH:
 		rate = gain * (flight.throttle - HOLD_HIGH) / (1.0 - HOLD_HIGH)
-		wanted = speed + rate * delta
+		wanted = minf(speed + rate * delta, TOP)
 		doing = "ACCELERATING"
 	elif flight.throttle < HOLD_LOW:
-		rate = BRAKE * (HOLD_LOW - flight.throttle) / HOLD_LOW
+		rate = maxf(BRAKE, speed / 2.0) * (HOLD_LOW - flight.throttle) / HOLD_LOW
 		wanted = maxf(speed - rate * delta, SLOW)
 		doing = "BRAKING" if speed > SLOW else "HOLDING"
 	else:
@@ -209,14 +237,14 @@ func _throttle(delta: float, flight: Flight, off_course: float) -> void:
 	if limit < wanted:
 		wanted = limit
 		if limit < speed:
-			rate = BRAKE * 2.0
+			rate = maxf(BRAKE * 2.0, speed)
 			doing = "SLOWING"
 	speed = move_toward(speed, wanted, rate * delta)
 
 
-## The fastest that can still stop in this distance.
+## The fastest that still arrives gently from this distance.
 static func _stopping(distance: float) -> float:
-	return sqrt(SLOW * SLOW + 2.0 * BRAKE * maxf(distance, 0.0))
+	return SLOW + maxf(distance, 0.0) / APPROACH
 
 
 ## The speed limit set by whatever lies ahead. Open space has none.
@@ -228,7 +256,7 @@ func _ahead(flight: Flight) -> float:
 		var along := to.dot(forward)
 		if along <= 0.0:
 			continue
-		var lock: float = LOCK[place]
+		var lock := lock_of(place)
 		var miss := (to - forward * along).length()
 		if miss < lock:
 			limit = minf(limit, _stopping(along - sqrt(lock * lock - miss * miss)))
@@ -273,13 +301,16 @@ func waypoint(at: Vector3, place: String) -> Vector3:
 	var blocker := ""
 	var first := INF
 	for other in places():
-		var body: bool = StarSystem.BODIES.has(other)
+		var body: bool = system.is_body(other)
 		if body and other == place:
 			continue
 		var c := centre(other)
-		var lock: float = LOCK[other]
+		var lock: float = lock_of(other)
 		var near := Geometry3D.get_closest_point_to_segment(c, at, goal)
 		if near.distance_to(c) > lock + (lock * 0.03 if body else 150.0) or near.distance_to(goal) <= 1.0:
+			continue
+		# Already clear of it and heading away: nothing to go round.
+		if (goal - at).dot(at - c) > 0.0 and at.distance_to(c) >= lock * 0.999:
 			continue
 		if c.distance_to(at) - lock < first:
 			first = c.distance_to(at) - lock
@@ -292,9 +323,9 @@ func waypoint(at: Vector3, place: String) -> Vector3:
 ## A point to fly at that passes just outside a place.
 func _round(at: Vector3, goal: Vector3, blocker: String) -> Vector3:
 	var c := centre(blocker)
-	var lock: float = LOCK[blocker]
+	var lock: float = lock_of(blocker)
 	# Head just past the edge of it, on the side nearest the way on.
-	var wide := lock * (1.1 if StarSystem.BODIES.has(blocker) else 1.6)
+	var wide := lock * (1.1 if system.is_body(blocker) else 1.6)
 	var out := at - c
 	var far := out.length()
 	out /= far

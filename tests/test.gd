@@ -618,7 +618,7 @@ func _test_loop(main: Node, c: Controls) -> void:
 	tap.call(StationMenu.LAUNCH_HIT)
 	for i in int(Docking.LIFT_TIME * 60) + 5:
 		main._physics_process(1.0 / 60.0)
-	check(main.docking.phase == Docking.Phase.FREE and not main.docking.inside and main.flight.forward().z > 0.8, "you lift off facing Kestrel")
+	check(main.docking.phase == Docking.Phase.FREE and not main.docking.inside and main.flight.forward().dot((main.docking.mouth() - main.flight.position).normalized()) > 0.8, "you lift off facing Kestrel")
 	main.combat.hurt_player(500.0)
 	for i in 60 * 6:
 		main._physics_process(1.0 / 60.0)
@@ -666,23 +666,23 @@ func _home(main: Node) -> void:
 
 func _test_orbits() -> void:
 	var sys := StarSystem.new()
-	var kestrel := sys.orbit_position("kestrel")
-	var picket := sys.orbit_position("picket")
-	var moon := sys.orbit_position("moon")
+	var au := StarSystem.AU
+	check(absf(sys.offset_between("planet", "sun").length() - 0.92 * au) < 1.0e6, "Tallow is as far from its sun as a real world")
+	check(sys.radius("sun") > 3.0e8 and sys.radius("planet") > 3.0e6 and sys.radius("moon") > 5.0e5, "suns, planets and moons are full size")
+	var apart := sys.offset_between("picket", "kestrel").length()
+	check(apart > 0.5 * au, "the stations are %d light seconds apart" % roundi(apart / StarSystem.LS))
+	var kestrel := sys.offset_between("kestrel", "planet")
 	sys.time = 300.0
-	check(absf(sys.orbit_position("kestrel").length() - kestrel.length()) < 10.0 and sys.orbit_position("kestrel").distance_to(kestrel) > 50000.0,
-		"Kestrel circles the planet")
-	check(absf(sys.orbit_position("picket").distance_to(sys.orbit_position("moon")) - picket.distance_to(moon)) < 10.0
-		and sys.orbit_position("moon").distance_to(moon) > 10000.0, "Picket circles the moon as the moon circles the planet")
-	var nearest := INF
-	for i in 2000:
-		sys.time = i * 37.0
-		nearest = minf(nearest, sys.orbit_position("kestrel").distance_to(sys.orbit_position("picket")))
-	check(nearest > 200000.0, "the stations are always hundreds of km apart (nearest %dKM)" % roundi(nearest / 1000.0))
-	# Measuring from somewhere else does not move anything.
+	check(absf(sys.offset_between("kestrel", "planet").length() - kestrel.length()) < 10.0
+		and sys.offset_between("kestrel", "planet").distance_to(kestrel) > 50000.0, "Kestrel circles the planet")
+	# Measuring from somewhere else does not move anything, however far it is.
+	sys.reframe("kestrel")
 	var before := sys.local("picket")
 	var shift := sys.reframe("moon")
-	check(sys.local("picket").distance_to(before + shift) < 1.0 and sys.local("moon") == Vector3.ZERO, "changing the measuring point moves nothing")
+	check(sys.local("picket").distance_to(before + shift) < before.length() * 1.0e-6 and sys.local("moon") == Vector3.ZERO,
+		"changing the measuring point moves nothing")
+	sys.reframe("picket")
+	check(sys.local("picket") == Vector3.ZERO and absf(sys.local("moon").length() - 2.2e6) < 1.0, "and close by, it is exact")
 
 
 func _test_cruise(main: Node, c: Controls) -> void:
@@ -691,7 +691,7 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	main.docking.traffic.ships.clear()
 	_home(main)
 	var far: float = main.docking.picket().distance_to(main.docking.mouth())
-	check(far > 250000.0, "the stations are far apart (%dKM)" % roundi(far / 1000.0))
+	check(far > 0.5 * StarSystem.AU, "the stations are far apart (%dLS)" % roundi(far / StarSystem.LS))
 
 	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200), main.docking.picket())
 	_tap_art(c, Cockpit.CRUISE_HIT)
@@ -705,11 +705,11 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	check(not c.armed, "no arming in cruise")
 	_tap_art(c, Cockpit.DOCK_HIT)
 	check(main.cruise.autopilot, "AUTOPILOT takes the stick")
-	var took: float = _cruise_for(main, 200.0)
+	var took: float = _cruise_for(main, 500.0)
 	print("autopilot to Picket: %.0fs" % took)
-	check(not main.cruise.active() and took < 80.0, "and gets there quickly")
+	check(not main.cruise.active() and took > 90.0 and took < 270.0, "and takes a few minutes (%ds)" % roundi(took))
 	var short: float = main.flight.position.distance_to(main.docking.picket())
-	check(absf(short - 500.0) < 5.0 and main.flight.velocity.length() <= Docking.DOCK_SPEED, "dropping out short of it, slow enough to dock")
+	check(absf(short - 500.0) < 20.0 and main.flight.velocity.length() <= Docking.DOCK_SPEED, "dropping out short of it, slow enough to dock")
 	check(main.flight.forward().angle_to(main.docking.picket() - main.flight.position) < 0.2, "facing the outpost")
 	main._physics_process(1.0 / 60.0)
 	check(main.docking.system.anchor == "picket" and main.docking.picket() == Vector3.ZERO, "and the outpost holds still when you are there")
@@ -719,11 +719,11 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	main.economy.port = "picket"
 	_tap_art(c, Cockpit.CRUISE_HIT)
 	_tap_art(c, Cockpit.DOCK_HIT)
-	took = _cruise_for(main, 200.0)
+	took = _cruise_for(main, 500.0)
 	print("autopilot to Kestrel: %.0fs" % took)
 	var off: Vector3 = main.flight.position - main.docking.mouth()
 	print("arrived at ", off, " facing ", main.flight.forward())
-	check(took < 80.0 and off.z < -400.0 and main.flight.forward().z > 0.85, "arriving in front of Kestrel's door")
+	check(took < 270.0 and off.z < -400.0 and main.flight.forward().z > 0.85, "arriving in front of Kestrel's door")
 
 	# Even from behind the station it goes round, not through.
 	_home(main)
@@ -759,28 +759,37 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	# By hand, a station in the way slows the drive and stops it rather than being flown through.
 	_home(main)
 	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200000), main.docking.mouth())
+	main.economy.port = "picket"
 	main.cruise.engage(main.flight, "kestrel")
 	took = _cruise_for(main, 200.0)
 	check(absf(main.cruise.clear_of("kestrel", main.flight.position)) < 5.0, "flying by hand, the drive stops at the station (%.0fs)" % took)
 
-	# The same for the planet, from a long way out at full throttle.
-	for body in StarSystem.BODIES:
+	# The same for every kind of world, from a long way out at full throttle.
+	for body in ["planet", "moon", "giant", "sun"]:
 		_home(main)
-		var middle: Vector3 = main.docking.system.local(body)
-		var out := Vector3(0.3, 1.0, 0.2).normalized()
-		_free_at(main, middle + out * 300000.0, middle)
-		main.cruise.engage(main.flight, "picket")
+		var system: StarSystem = main.docking.system
+		var radius := system.radius(body)
+		_free_at(main, system.local(body) + Vector3(0.3, 1.0, 0.2).normalized() * radius * 4.0, Vector3.ZERO)
+		var shift: Vector3 = system.keep(main.flight.position)
+		main._shift(shift)
+		main.flight.basis = Basis.looking_at((system.local(body) - main.flight.position).normalized())
+		main.economy.port = "picket" if body == "moon" else "kestrel"
+		main.cruise.engage(main.flight, "kestrel" if body == "moon" else "picket")
 		check(main.cruise.target == body, "pointing at %s aims the drive at it" % StarSystem.NAMES[body])
 		main.cruise.autopilot = body == "planet"
-		took = _cruise_for(main, 200.0)
-		var height: float = main.flight.position.distance_to(main.docking.system.local(body)) - StarSystem.RADIUS[body]
-		check(not main.cruise.active() and absf(height - (Cruise.LOCK[body] - StarSystem.RADIUS[body])) < 50.0,
-			"flying up to %s, you come out %dKM above it (%.0fs)" % [StarSystem.NAMES[body], roundi(height / 1000.0), took])
+		var took_down := _cruise_for(main, 300.0)
+		var lock: float = main.cruise.lock_of(body)
+		var off_by: float = absf(main.flight.position.distance_to(system.local(body)) - lock)
+		check(not main.cruise.active() and off_by < maxf(radius * 0.001, 50.0),
+			"flying up to %s, you come out %s above it (%.0fs)" % [StarSystem.NAMES[body], Controls.far(lock - radius), took_down])
 		main.flight.throttle = 1.0
-		for i in 60 * 200:
+		main.flight.velocity = main.flight.forward() * main.flight.top_speed
+		main.flight.position = system.local(body) + (main.flight.position - system.local(body)).normalized() * (radius + system.floor_of(body) + 100.0)
+		main.flight.basis = Basis.looking_at((system.local(body) - main.flight.position).normalized())
+		for i in 600:
 			main._physics_process(1.0 / 60.0)
-		height = main.flight.position.distance_to(main.docking.system.local(body)) - StarSystem.RADIUS[body]
-		check(height >= StarSystem.FLOOR[body] - 1.0, "and cannot fly into the ground (%dM)" % roundi(height))
+		var height: float = main.flight.position.distance_to(system.local(body)) - radius
+		check(height >= system.floor_of(body) - radius * 1.0e-6 - 2.0, "and cannot fly into it")
 
 	_home(main)
 	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
@@ -808,7 +817,7 @@ func _test_cruise(main: Node, c: Controls) -> void:
 		if main.rng.randf() < main.ambush_chance(main.economy.cargo_value()):
 			main.rng.seed = s
 			break
-	_cruise_for(main, 60.0)
+	_cruise_for(main, 200.0)
 	check(not main.cruise.active() and main.combat.ambush > 0 and main.flight.velocity.length() < 100.0, "pirates pull you out of cruise")
 	_tap_art(c, Cockpit.CRUISE_HIT)
 	check(not main.cruise.active(), "and the drive stays off while they are close")
@@ -823,7 +832,7 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	var time := 0.0
 	var engaged := false
 	main._ambush_due = false
-	while time < 240.0 and not (main.docked and main.economy.port == "picket"):
+	while time < 500.0 and not (main.docked and main.economy.port == "picket"):
 		main._physics_process(1.0 / 60.0)
 		time += 1.0 / 60.0
 		if main.docking.phase == Docking.Phase.FREE and not main.cruise.active():
@@ -835,7 +844,7 @@ func _test_cruise(main: Node, c: Controls) -> void:
 			elif engaged and main.docking.can_hail(main.flight):
 				main.docking.hail(main.flight)
 	print("pad to pad: %.0fs" % time)
-	check(main.docked and time < 150.0, "a whole run to Picket Rock takes under two minutes")
+	check(main.docked and time < 320.0, "a whole run to Picket Rock takes a few minutes (%ds)" % roundi(time))
 
 
 ## Every ship you can see is one of the station's: solid, shot-proof cover, and
@@ -1130,7 +1139,10 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 
 	# Through the gate.
 	var shelf: int = main.economy.market["picket"][0] if "market" in main.economy else 0
-	_free_at(main, main.docking.system.local("gate") + Vector3(0, 0, 300), main.docking.system.local("gate"))
+	var ring := "gate:%d" % next
+	check(main.docking.system.gates().size() == atlas.gates(home).size(), "one gate for each system linked to")
+	main.set_course(-1)
+	_free_at(main, main.docking.system.local(ring) + Vector3(0, 0, 300), main.docking.system.local(ring))
 	main.flight.throttle = 0.5
 	for i in 1200:
 		main._physics_process(1.0 / 60.0)
@@ -1139,9 +1151,9 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	check(main.jumping > 0.0, "flying into the ring starts the jump")
 	for i in int(Main.JUMP_TIME * 60) + 2:
 		main._physics_process(1.0 / 60.0)
-	check(main.economy.system == next and main.economy.course == -1, "and you come out in the next system")
+	check(main.economy.system == next, "and you come out where that gate leads")
 	check(Economy.PORT_SHORT.kestrel != "KESTREL", "with its own station")
-	check(main.flight.position.distance_to(main.docking.system.local("gate")) < 400.0, "beside its gate")
+	check(main.flight.position.distance_to(main.docking.system.local("gate:%d" % home)) < 400.0, "beside the gate back")
 	check(Law.LAWGIVER == atlas.owner(next), "and its own law")
 	main.save()
 	var again := Economy.new(3)
@@ -1153,6 +1165,8 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	for i in int(Main.JUMP_TIME * 60) + 2:
 		main._physics_process(1.0 / 60.0)
 	check(main.economy.system == home and Economy.PORT_SHORT.kestrel == "KESTREL", "the gate leads back")
+	main.dock("picket")
+	check(main.docking.picket() == Vector3.ZERO and main.flight.position.length() < 500.0, "a game saved at the outpost comes back on its deck")
 	await main.restart()
 	check(main.economy.system == home, "a restart begins at home")
 
@@ -1198,7 +1212,7 @@ func _test_jumps(main: Node, c: Controls) -> void:
 	var system: StarSystem = main.docking.system
 	check(e.system == to and e.wild and system.wild, "out to an unsettled star")
 	var sun: Vector3 = system.local("sun")
-	check(absf(main.flight.position.distance_to(sun) - Cruise.LOCK["sun"]) < 2000.0, "you arrive beside its sun")
+	check(absf(main.flight.position.distance_to(sun) - main.cruise.lock_of("sun")) < 2000.0, "you arrive beside its sun")
 	check(not main.space.station.visible and not main.space.gate.visible, "no station and no gate out here")
 	check(not main.cruise.places().has("kestrel") and main.cruise.places().has("sun"), "the drive knows only what is there")
 	for i in 120:
@@ -1206,18 +1220,18 @@ func _test_jumps(main: Node, c: Controls) -> void:
 	e.fuel = 10.0
 	var before := e.fuel
 	e.scoopable = true
-	main.flight.position = system.local("sun") + Vector3(0, 0, 170000)
+	main.flight.position = system.local("sun") + Vector3(0, 0, system.radius("sun") * 1.6)
 	main.flight.velocity = Vector3.ZERO
 	main.flight.throttle = 0.0
 	for i in 60:
 		main._physics_process(1.0 / 60.0)
 	check(e.fuel > before + 2.0, "close to the sun you scoop fuel")
 	# Fly from the sun to the planet.
-	_free_at(main, system.local("sun") + (system.local("planet") - system.local("sun")).normalized() * 171000.0, system.local("planet"))
+	_free_at(main, system.local("sun") + (system.local("planet") - system.local("sun")).normalized() * main.cruise.lock_of("sun") * 1.001, system.local("planet"))
 	main.cruise.engage(main.flight, "planet")
 	main.cruise.autopilot = true
-	var took := _cruise_for(main, 400.0)
-	check(main.flight.position.distance_to(system.local("planet")) < 130000.0 and took < 240.0, "the autopilot reaches the planet (%ds)" % roundi(took))
+	var took := _cruise_for(main, 500.0)
+	check(main.cruise.clear_of("planet", main.flight.position) < 2000.0 and took < 300.0, "the autopilot reaches the planet (%ds)" % roundi(took))
 	main.save()
 	var again := Economy.new(2)
 	again.load_save(main.save_path)
