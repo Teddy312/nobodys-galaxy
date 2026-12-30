@@ -215,7 +215,13 @@ static func _batch(node: Node3D) -> void:
 
 # ------------------------------------------------------------------ solid parts
 
-## Sorts the triangles into cells, the first time anyone comes close.
+## Sorts the triangles into cells now, so it does not stall the first time anyone
+## comes close.
+func ready_solid() -> void:
+	if _grid.is_empty():
+		_sort()
+
+
 func _sort() -> void:
 	for i in range(0, _tris.size(), 3):
 		var low := _tris[i].min(_tris[i + 1]).min(_tris[i + 2])
@@ -233,8 +239,7 @@ func _sort() -> void:
 
 ## How far a ship of radius "reach" at "at" has to move to be clear, or zero.
 func push(at: Vector3, reach: float) -> Vector3:
-	if _grid.is_empty():
-		_sort()
+	ready_solid()
 	var moved := at
 	var a := Vector3i(((at - Vector3.ONE * reach) / _cell).floor())
 	var b := Vector3i(((at + Vector3.ONE * reach) / _cell).floor())

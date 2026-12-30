@@ -247,17 +247,29 @@ func _stand_in() -> void:
 	bulk[0].scale = Vector3.ONE * minf(half.x, minf(half.y, half.z)) * 0.8
 
 
-## Rocks that would sit in the station or its way in are taken out of the game.
-func _near_station(at: Vector3, size: float) -> bool:
-	var local := at - docking.mouth()
-	if docking.shape().bounds.grow(130.0 + size).has_point(local):
-		return true
+## Where no rock may sit: round the station and its way in, the gates and the outpost.
+## Asked for once a frame, because finding where each of them is costs far more than
+## the test does, and there are a lot of rocks.
+func _keep_out() -> Dictionary:
+	var mouth := docking.mouth()
+	var gates := PackedVector3Array()
 	for name: String in docking.system.gates():
-		if at.distance_to(docking.system.local(name)) < 220.0 + size:
-			return true
-	if at.distance_to(docking.picket()) < 150.0 + size:
+		gates.append(docking.system.local(name))
+	return {"mouth": mouth, "station": docking.shape().bounds.grow(130.0),
+		"gates": gates, "picket": docking.picket()}
+
+
+## Rocks that would sit in the station or its way in are taken out of the game.
+func _near_station(at: Vector3, size: float, keep: Dictionary) -> bool:
+	var mouth: Vector3 = keep.mouth
+	if (keep.station as AABB).grow(size).has_point(at - mouth):
 		return true
-	var close := Geometry3D.get_closest_point_to_segment(at, docking.mouth(), docking.mouth() + Vector3(0, 0, -300))
+	for gate: Vector3 in keep.gates:
+		if at.distance_to(gate) < 220.0 + size:
+			return true
+	if at.distance_to(keep.picket) < 150.0 + size:
+		return true
+	var close := Geometry3D.get_closest_point_to_segment(at, mouth, mouth + Vector3(0, 0, -300))
 	return at.distance_to(close) < 100.0 + size
 
 
@@ -345,6 +357,8 @@ func advance(flight: Flight, delta: float) -> bool:
 	_update_dust(flight, delta)
 
 	var hit := false
+	var cruising := cruise.cruising()
+	var keep := {} if cruising else _keep_out()
 	for i in rocks.size():
 		var rock := rocks[i]
 		rock.rotate(_spins[i].normalized(), _spins[i].length() * delta)
@@ -354,7 +368,7 @@ func advance(flight: Flight, delta: float) -> bool:
 		if not wrapped.is_equal_approx(offset):
 			rock.position = flight.position + wrapped
 		# At cruise speed the rocks would only flicker past.
-		rock.visible = not cruise.cruising() and not _near_station(rock.position, size)
+		rock.visible = not cruising and not _near_station(rock.position, size, keep)
 		if not rock.visible:
 			continue
 		var reach := size * 0.95 + 2.0

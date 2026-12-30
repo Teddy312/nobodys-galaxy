@@ -275,6 +275,7 @@ func _design_places() -> void:
 			entry["design"] = Port.of(Port.Kind.HUB, faction if atlas.capital(id) else -1)
 		else:
 			entry["design"] = Port.of(Port.Kind.STATION, faction, variant)
+		(entry["design"] as Port).ready_solid()
 
 
 func _dress_system() -> void:
