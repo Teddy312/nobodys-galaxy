@@ -105,6 +105,11 @@ capital system.
 - Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
   Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
 - About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 200 galaxies.
+- **SYSTEM MAP** (on the star map, for the system picked) draws it as a line: the
+  sun, the planets going out with their moons below, stations beside what they
+  circle, and the gates at the end. Tap anything and the GPS leads there; in
+  another system it sets the course and finds the place on arrival. The drawing
+  is `scripts/system_map.gd`.
 
 ## Trading, jobs and upgrades
 

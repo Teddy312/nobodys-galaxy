@@ -243,6 +243,7 @@ func _run_all() -> void:
 	await _test_trade(main, c)
 	await _test_galaxy(main, c)
 	await _test_jumps(main, c)
+	await _test_system_map(main, c)
 	_test_real_ships(main)
 	_test_economy()
 	await _test_loop(main, c)
@@ -1169,6 +1170,73 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	check(main.docking.picket() == Vector3.ZERO and main.flight.position.length() < 500.0, "a game saved at the outpost comes back on its deck")
 	await main.restart()
 	check(main.economy.system == home, "a restart begins at home")
+
+
+func _test_system_map(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var e: Economy = main.economy
+	var home: int = e.system
+	var map: StarMap = main.star_map
+	var view: SystemMap = main.system_map
+	map.touch(0, map.button_rect().get_center())
+	map.touch(0, map.system_rect().get_center())
+	check(view.shown and view.viewing == home, "SYSTEM MAP opens the system picked on the star map")
+	var whole := true
+	for p: Dictionary in atlas.layout(home):
+		whole = whole and view.nodes.has(p.name)
+	check(whole, "it shows every planet, moon, station and gate")
+	var apart := true
+	for a: String in view.nodes:
+		for b: String in view.nodes:
+			apart = apart and (a == b or view.nodes[a].at.distance_to(view.nodes[b].at) >= 24.0)
+	check(apart, "with room to tap each one")
+	check(view.nodes.sun.at.x < view.nodes.planet.at.x and view.nodes.planet.at.x < view.nodes.giant.at.x, "the sun on the left and the planets going out")
+	check(view.nodes.moon.at.y > view.nodes.giant.at.y and absf(view.nodes.moon.at.x - view.nodes.giant.at.x) < 1.0, "a moon hangs below its planet")
+	check(view.nodes.picket.at.x > view.nodes.moon.at.x and absf(view.nodes.picket.at.y - view.nodes.moon.at.y) < 1.0, "a station sits beside what it circles")
+	var was: Vector2 = view.scroll
+	view.touch(1, Vector2(250, 300))
+	view.slide(1, Vector2(100, 300))
+	view.lift(1)
+	check(view.scroll.x < was.x, "dragging looks along the line")
+	_tap_node(view, "moon")
+	check(e.picked == "moon" and view.gps() == "moon" and view.shown, "a tap sets the GPS")
+	view.touch(0, view.back_rect().get_center())
+	check(not view.shown and map.shown, "STAR MAP goes back")
+	map.touch(0, map.system_rect().get_center())
+	view.touch(0, view.close_rect().get_center())
+	check(not view.shown and not map.shown and not c.map_open, "CLOSE goes back to the cockpit")
+
+	# A place in the next system.
+	var next: int = atlas.gates(home)[0]
+	map.touch(0, map.button_rect().get_center())
+	map.selected = next
+	map.touch(0, map.system_rect().get_center())
+	_tap_node(view, "planet")
+	check(e.course == next and e.picked == "" and e.usual_course() == "gate:%d" % next, "a place elsewhere sends the GPS to the gate")
+	check(view.gps() == "planet", "and the far map shows what was picked")
+	main.save()
+	var again := Economy.new(3)
+	again.load_save(main.save_path)
+	check(again.goal_system == next and again.goal_place == "planet", "the far GPS is saved")
+	view.touch(0, view.close_rect().get_center())
+	main.start_jump()
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(e.system == next and e.picked == "planet" and e.usual_course() == "planet", "on arrival the GPS leads to it")
+	main.set_course(home)
+	check(e.picked == "" and e.goal_system == -1, "a new course takes over")
+	await main.restart()
+
+
+func _tap_node(view: SystemMap, name: String) -> void:
+	view.scroll = Vector2.ZERO
+	var at: Vector2 = view.nodes[name].at
+	view.scroll = Vector2(minf(180.0 - at.x, 0.0), minf(300.0 - at.y, 0.0))
+	view._hold_scroll()
+	view.touch(3, view.on_glass(name))
+	view.lift(3)
 
 
 func _test_jumps(main: Node, c: Controls) -> void:
