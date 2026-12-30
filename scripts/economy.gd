@@ -29,15 +29,21 @@ const SPOIL_EVERY := 45.0
 const SCAN_CHANCE := 0.3
 const FINE_PER_UNIT := 40
 
+## War makes things dear: how much each good rises where the fleets are.
+const WAR_DEAR := [0.4, 0.35, 0.3, 0.6, 0.0, 0.25]
+const WAR_PAY := 0.4             ## and how much more work pays there
+const FLEET_PAY := 550           ## for winning a skirmish under contract
+const VOLUNTEER_PAY := 220       ## and without one
+
 const START_CREDITS := 250
 const MAX_JOBS := 3
 ## What each line of a job board is for, so there is always some of every sort.
 const SLOTS := ["HAUL", "HAUL", "HAUL", "RUSH", "HUNT", "HUNT", "HUNT", "SCAN", "SCAN", "SCAN", "FETCH", "FETCH", "FETCH"]
 const BOARD_SIZE := 13
 ## The sorts of work, in the order the board lists them.
-const TYPES := [["COURIER", ["HAUL", "RUSH"]], ["HUNTING", ["HUNT"]], ["SCANNING", ["SCAN"]], ["RETRIEVAL", ["FETCH"]]]
-const REPUTATION := {"HAUL": 3, "RUSH": 5, "HUNT": 6, "SCAN": 4, "FETCH": 5}
-const LOOT_CHANCE := {"HAUL": 0.06, "RUSH": 0.1, "HUNT": 0.15, "SCAN": 0.1, "FETCH": 0.2}
+const TYPES := [["COURIER", ["HAUL", "RUSH"]], ["HUNTING", ["HUNT"]], ["SCANNING", ["SCAN"]], ["RETRIEVAL", ["FETCH"]], ["FLEET", ["WAR"]]]
+const REPUTATION := {"WAR": 8, "HAUL": 3, "RUSH": 5, "HUNT": 6, "SCAN": 4, "FETCH": 5}
+const LOOT_CHANCE := {"WAR": 0.3, "HAUL": 0.06, "RUSH": 0.1, "HUNT": 0.15, "SCAN": 0.1, "FETCH": 0.2}
 const GOODS_CHANCE := 0.15      ## or else some trade goods on top of the pay
 const STIMS := 5                ## illegal, so never handed out
 ## Rare things a job sometimes turns up, and what a collector gives for them.
@@ -108,6 +114,8 @@ class Job:
 				return "RUSH %d MEDS TO %s" % [size, place]
 			"SCAN":
 				return "SCAN %s" % target_name
+			"WAR":
+				return "FIGHT FOR %s AT %s" % [target_name, place]
 			"FETCH":
 				return "RECOVER POD AT %s" % target_name
 		return "HAUL %d CRATES TO %s" % [size, place]
@@ -149,6 +157,8 @@ var goal_system := -1            ## the system of the place last chosen for the 
 var goal_place := ""             ## and the place
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
+var war := 0.0                  ## 1 where war fleets are, 0.5 where the owner is at war
+var contracts: Array[Job] = []   ## what the war fleets are offering here
 var trade: Trade
 var short := {}                 ## port -> Array[float], shelves left bare by lost cargo
 
@@ -218,7 +228,7 @@ func open_ports() -> void:
 
 func price(p: String, good: int) -> int:
 	var scarcity := pow(USUAL / maxf(stock[p][good], 10.0), 0.8)
-	return maxi(1, roundi(GOODS[good][1] * clampf(scarcity, 0.45, 2.2)))
+	return maxi(1, roundi(GOODS[good][1] * clampf(scarcity, 0.45, 2.2) * (1.0 + war * WAR_DEAR[good])))
 
 
 func sell_price(p: String, good: int) -> int:
@@ -394,6 +404,7 @@ func _offer(p: String, slot: int) -> Job:
 			var base := _rng.randi_range(60, 100) if job.kind == "SCAN" else _rng.randi_range(90, 140)
 			job.pay = base + roundi(trip * (0.4 if job.kind == "SCAN" else 0.55))
 	_add_bonus(job)
+	job.pay = roundi(job.pay * (1.0 + war * WAR_PAY))
 	# A hub is where the money is.
 	if p == HUB:
 		job.pay = roundi(job.pay * 1.2)
@@ -464,6 +475,69 @@ func take(slot: int) -> String:
 	return ""
 
 
+## A war contract: the fleet at `star` wants a pilot on `power`'s side.
+func contract(fleet_id: int, power: int, side: String, star: int, star_name: String, far: int) -> Job:
+	var job := Job.new()
+	job.kind = "WAR"
+	job.from = port
+	job.to = port
+	job.serial = fleet_id
+	job.size = power
+	job.system = star
+	job.place = star_name
+	job.target = "front"
+	job.target_name = side
+	job.pay = FLEET_PAY + mini(far, 8) * 30
+	job.rep = REPUTATION["WAR"]
+	_add_bonus(job)
+	return job
+
+
+## Signs up for a war contract. Returns "" or why not.
+func enlist(job: Job) -> String:
+	if law.distrusted(port):
+		return "NOBODY HERE WILL HIRE YOU."
+	if jobs.size() >= MAX_JOBS:
+		return "THREE JOBS IS YOUR LIMIT."
+	if jobs.any(func(j: Job) -> bool: return j.kind == "WAR" and j.serial == job.serial):
+		return "YOU HAVE SIGNED UP FOR THAT FIGHT."
+	contracts.erase(job)
+	jobs.append(job)
+	return ""
+
+
+## The skirmish is won for `culture`: the fleet pays on the spot.
+func war_won(fleet_id: int, culture: int, foe: int) -> Array[String]:
+	var pay := VOLUNTEER_PAY
+	var bonus := ""
+	var count := 0
+	for job in jobs.duplicate():
+		if job.kind == "WAR" and job.serial == fleet_id:
+			pay = job.pay
+			bonus = job.bonus
+			count = job.bonus_count
+			jobs.erase(job)
+	credits += pay
+	law.like(culture, REPUTATION["WAR"])
+	law.like(foe, -6.0)
+	var news: Array[String] = ["FLEET PAY: +%d CR" % pay]
+	if loot_price(bonus) > 0:
+		loot.append(bonus)
+		news.append("RARE FIND: %s" % bonus)
+	elif bonus != "" and used() + count <= hold():
+		cargo[good_index(bonus)] += count
+		news.append("SALVAGE: %d %s" % [count, bonus])
+	return news
+
+
+## Contracts whose fleets have gone, or been fought over, are off.
+func drop_contracts(live: Array) -> void:
+	for job in jobs.duplicate():
+		if job.kind == "WAR" and not live.has(job.serial):
+			jobs.erase(job)
+			notes.append("THE BATTLE AT %s IS OVER. CONTRACT ENDED" % job.place)
+
+
 ## One pirate destroyed. Returns the money earned: salvage only, the job pays when
 ## it is turned in.
 func killed() -> int:
@@ -487,7 +561,7 @@ func heading(job: Job) -> String:
 	if job.done or job.courier():
 		return job.turn_in()
 	match job.kind:
-		"SCAN":
+		"SCAN", "WAR":
 			return job.target
 		"FETCH":
 			return job.pod()

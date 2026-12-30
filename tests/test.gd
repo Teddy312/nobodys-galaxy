@@ -1673,6 +1673,12 @@ func _test_debug(main: Node, c: Controls) -> void:
 	await process_frame
 	var e: Economy = main.economy
 	var atlas: Atlas = main.atlas
+	await _war_fleets(main)
+	# That played its own game: start another for what follows.
+	await main.restart()
+	await process_frame
+	e = main.economy
+	atlas = main.atlas
 	var menu: DebugMenu = main.debug
 	var home: int = e.system
 	menu.press(menu.button_rect().get_center())
@@ -1926,3 +1932,101 @@ func _test_history(main: Node, c: Controls) -> void:
 	check(Law.LAWGIVER == atlas.owner(home) and atlas.home() == home, "the law is the new holder's")
 	await main.restart()
 	check(main.history.sim.month == History.PRELUDE + 1, "starting over starts the galaxy over")
+
+
+## War fleets: find them, pick a side, win, get paid.
+func _war_fleets(main: Node) -> void:
+	main.restart()
+	await process_frame
+	_home(main)
+	main.docking.traffic.ships.clear()
+	var e: Economy = main.economy
+	var h: History = main.history
+	var home: int = e.system
+	for p: String in e.boards:
+		e.boards[p].fill(e.boards[p][0])
+	var calm := e.price("kestrel", 3)
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+	check(main.front.is_empty() and e.war == 0.0 and not main.docking.system.sites.has("front"), "in peace there are no war fleets")
+	check(h.stage_war(home, e.clock), "a war can be staged here")
+	main._update_war()
+	check(not main.front.is_empty() and main.docking.system.sites.has("front") and main.docking.system.local("front").length() < 1.0e12,
+		"war fleets gather in the system, at a place you can fly to")
+	check(e.war == 1.0 and e.price("kestrel", 3) > calm * 1.3, "war makes medicine dear")
+	check(e.contracts.size() > 0 and e.contracts[0].kind == "WAR", "the station offers a contract")
+	var menu: StationMenu = main.hangar
+	check(menu.job_rows().any(func(r: Dictionary) -> bool: return r.get("slot", 0) == -2), "and it is on the job board")
+	var saved: Dictionary = h.sim.to_state()
+	var fleet_count := h.sim.fleets.size()
+	h.sim.from_state(saved)
+	check(h.sim.fleets.size() == fleet_count and h.sim.fleets[-1].id > 0, "fleets survive being saved")
+	var job: Economy.Job = e.contracts[0]
+	check(e.enlist(job) == "" and e.jobs.has(job), "sign up")
+
+	_free_at(main, Vector3(0, 0, -3000), main.docking.mouth())
+	var site: Vector3 = main.docking.system.local("front")
+	main._shift(main.docking.system.reframe("front"))
+	main.flight.position = main.docking.system.local("front") + Vector3(0, 0, 500)
+	main.flight.basis = Basis.IDENTITY
+	main.flight.velocity = Vector3.ZERO
+	main.flight.throttle = 0.0
+	main.combat.invulnerable = true
+	for i in 30:
+		main._physics_process(1.0 / 60.0)
+	var k: Combat = main.combat
+	check(k.battle and k.hulls.size() == 6, "arriving, you find two fleets")
+	check(k.joined != 0 and k.pirates.size() == 4 and k.allies.size() == 4, "your contract puts you on its side")
+	var money: int = e.credits
+	var standing: float = e.law.standing[h.sim.factions[job.size].culture]
+	for wave in 2:
+		for p in k.pirates:
+			k.hurt(p, 1000.0, "HULL")
+		k._bury()
+		main._feel()
+		for i in 3:
+			main._physics_process(1.0 / 60.0)
+	check(e.credits >= money + job.pay and not e.jobs.has(job), "winning pays the contract")
+	check(e.law.standing[h.sim.factions[job.size].culture] > standing and not e.law.wanted(), "and earns their thanks, not a bounty")
+	var fleet: GalaxySim.Fleet = h._fleet(job.serial)
+	check(fleet.aid_att + fleet.aid_def > 0.0 and fleet.arrives == h.sim.month + 1, "it tips the main battle, which follows")
+	check(k.countdown < 0.0 and not k.fighting(), "no pirates follow")
+	main.flight.position += Vector3(0, 0, 6000)
+	for i in 3:
+		main._physics_process(1.0 / 60.0)
+	check(not k.battle and k.hulls.is_empty() and k.allies.is_empty(), "fly off and the fleets are left behind")
+	k.invulnerable = false
+
+	# A volunteer chooses on the spot.
+	h.sim.fleets.clear()
+	h.stage_war(home, e.clock)
+	main._update_war()
+	main.flight.position = main.docking.system.local("front") + Vector3(0, 0, 500)
+	for i in 5:
+		main._physics_process(1.0 / 60.0)
+	check(k.battle and k.joined == 0 and main.war_sides().size() == 2 and k.pirates.is_empty(), "without one, you are asked")
+	k.provoke()
+	check(k.countdown < 0.0, "arming among the fleets brings no pirates")
+	main.controls.queue_redraw()
+	_tap_art(main.controls, main.controls.side_rect(2))
+	check(k.joined == 2 and not k.pirates.is_empty(), "tapping a side joins it")
+	main.dock("kestrel")
+	check(not k.battle and k.pirates.is_empty(), "docking leaves the fight")
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+	check(e.war == 0.0 and e.contracts.is_empty() and not main.docking.system.sites.has("front"), "peace puts it all away")
+	main.debug.open()
+	main.debug.press(DebugMenu.war_rect().get_center())
+	check(not main.front.is_empty(), "the debug menu can bring a war here")
+	main.debug.close()
+	main.debug.open()
+	main.debug.press(DebugMenu.reset_rect().get_center())
+	main.debug.press(DebugMenu.confirm_rect().get_center())
+	await process_frame
+	check(not main.combat.battle and main.economy.contracts.all(func(j: Economy.Job) -> bool: return main.history.fronts(main.economy.clock).any(
+		func(f: Dictionary) -> bool: return f.id == j.serial)) and not main.economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "WAR"),
+		"resetting the galaxy leaves no old war behind")

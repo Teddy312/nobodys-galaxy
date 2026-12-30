@@ -259,7 +259,8 @@ func _keep_out() -> Dictionary:
 	for name: String in docking.system.gates():
 		gates.append(docking.system.local(name))
 	return {"mouth": mouth, "station": docking.shape().bounds.grow(130.0),
-		"gates": gates, "picket": docking.picket()}
+		"gates": gates, "picket": docking.picket(),
+		"front": docking.system.local("front") if docking.system.sites.has("front") else StarSystem.NOWHERE}
 
 
 ## Rocks that would sit in the station or its way in are taken out of the game.
@@ -271,6 +272,8 @@ func _near_station(at: Vector3, size: float, keep: Dictionary) -> bool:
 		if at.distance_to(gate) < 220.0 + size:
 			return true
 	if at.distance_to(keep.picket) < 150.0 + size:
+		return true
+	if at.distance_to(keep.front) < 1000.0 + size:
 		return true
 	var close := Geometry3D.get_closest_point_to_segment(at, mouth, mouth + Vector3(0, 0, -300))
 	return at.distance_to(close) < 100.0 + size
@@ -392,6 +395,8 @@ func _show_pods(delta: float) -> void:
 			_pods[name].queue_free()
 			_pods.erase(name)
 	for name: String in sites:
+		if name == "front":
+			continue
 		if not _pods.has(name):
 			var pod := Node3D.new()
 			var kit := MeshKit.new()

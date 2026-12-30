@@ -32,6 +32,8 @@ var top_inset := 0.0        ## canvas units hidden by a camera notch
 var settle: Callable        ## pays the bounty
 var card_time := 0.0        ## seconds the bounty card stays up after a refusal
 var answer_left: Callable   ## seconds the patrol still waits
+var sides: Callable         ## the two war fleets to choose between, or []
+var join: Callable          ## takes side 1 or 2
 var hunting := false        ## armed near a station: pirates find you once you are clear
 var map_open := false       ## the star map has the screen
 var open_map: Callable
@@ -151,6 +153,12 @@ func press(finger: int, at: Vector2) -> void:
 	if card_shown() and pay_rect().grow(4).has_point(art):
 		settle.call()
 		return
+	if sides.is_valid() and not (sides.call() as Array).is_empty():
+		for side in [1, 2]:
+			if side_rect(side).grow(3).has_point(art):
+				sound.play("click")
+				join.call(side)
+				return
 	if jumping > 0.0 and (Cockpit.ARM_HIT.has_point(art) or Cockpit.CRUISE_HIT.has_point(art)):
 		return
 	if jump_shown() and Cockpit.JUMP_HIT.grow(3).has_point(art):
@@ -347,6 +355,19 @@ func _draw_card() -> void:
 	Pixel.centred(self, r.get_center() + Vector2(0, 7), under, 1, Holo.CREAM)
 
 
+func side_rect(side: int) -> Rect2:
+	return Rect2(80, top_row() + 152 + (side - 1) * 38, 200, 34)
+
+
+func _draw_sides() -> void:
+	var names: Array = sides.call() if sides.is_valid() else []
+	for i in names.size():
+		var r := side_rect(i + 1)
+		Pixel.plate(self, r, Color(Holo.GLASS, 0.92), Holo.ORANGE if i == 0 else Holo.CYAN, Holo.DIM)
+		Pixel.centred(self, r.get_center() + Vector2(0, -6), "FIGHT FOR %s" % names[i], 1, Holo.CREAM)
+		Pixel.centred(self, r.get_center() + Vector2(0, 7), "ATTACKING" if i == 0 else "DEFENDING", 1, Holo.ORANGE if i == 0 else Holo.CYAN)
+
+
 ## A quick tap on a ship picks it as the target.
 func _tap(at: Vector2) -> void:
 	var best: Combat.Pirate = null
@@ -499,6 +520,7 @@ func _draw() -> void:
 	_draw_controls()
 	_draw_hud()
 	_draw_card()
+	_draw_sides()
 	damage.draw_alarm(self, combat, top_row())
 	# The corner buttons stay still, like MAP.
 	_art_space(Transform2D(0.0, -sway.offset))
@@ -691,6 +713,8 @@ func _place_at(place: String) -> Vector3:
 
 ## How close you get before the mark steps aside. A pod is small: keep it marked.
 func _mark_range(place: String) -> float:
+	if place == "front":
+		return 1500.0
 	return 40.0 if docking.system.sites.has(place) else Docking.HAIL_RANGE
 
 
@@ -753,6 +777,12 @@ func _draw_pirates() -> void:
 	var marked: Array[Combat.Pirate] = combat.pirates.duplicate()
 	if combat.target != null and combat.target.civil != null:
 		marked.append(combat.target)
+	# The other fighters round a war fleet get a small mark: green for your own.
+	for p: Combat.Pirate in combat.allies + combat.neutrals:
+		var seen: Variant = _project(p.position)
+		if seen != null:
+			var tint := Holo.GREEN if combat.joined != 0 else (Holo.ORANGE if p.side == 1 else Holo.CYAN)
+			draw_rect(Rect2(seen - Vector2(2, 2) * s, Vector2(4, 4) * s), Color(tint, 0.8))
 	for p in marked:
 		var at: Variant = _project(p.position)
 		if at == null:

@@ -16,6 +16,7 @@ const HOP := 20.0             ## seconds the news takes through one gate
 const PRELUDE := 24           ## turns already gone by when a new game starts
 const AWAY_LONGEST := 8 * 3600.0   ## the galaxy runs on this long with the game closed
 const KEPT := 40              ## headlines remembered
+const AID := 0.6              ## how much a won skirmish adds to that side's fleet
 const LONG_AGO := 1.0e7       ## seconds: news this old has reached everyone
 
 var atlas: Atlas
@@ -257,6 +258,64 @@ func _wars_now() -> Dictionary:
 			if f.id < other:
 				out["%d:%d" % [f.id, other]] = [f.id, other, sim.factions[(f.wars[other] as GalaxySim.War).a].capital]
 	return out
+
+
+## The war fleets still on their way to a system, one for each system: {id, star,
+## att, def, left}, with `left` the seconds until the main fleets meet. Until then a
+## pilot can still make a difference.
+func fronts(clock: float) -> Array:
+	var out: Array = []
+	var seen := {}
+	for fleet in sim.fleets:
+		var s: GalaxyMap.Star = sim.map.stars[fleet.target]
+		var att: Faction = sim.factions[fleet.faction]
+		if seen.has(s.id) or s.owner < 0 or not att.wars.has(s.owner):
+			continue
+		seen[s.id] = true
+		out.append({"id": fleet.id, "star": s.id, "att": att.id, "def": s.owner,
+			"aided": fleet.aid_att > 0.0 or fleet.aid_def > 0.0,
+			"left": maxf(next - clock, 0.0) + maxi(fleet.arrives - sim.month - 1, 0) * turn_length()})
+	return out
+
+
+func _fleet(id: int) -> GalaxySim.Fleet:
+	for fleet in sim.fleets:
+		if fleet.id == id:
+			return fleet
+	return null
+
+
+## The pilot is in the middle of it: the main fleets wait at least a turn more.
+func engage(id: int) -> void:
+	var fleet := _fleet(id)
+	if fleet != null:
+		fleet.arrives = maxi(fleet.arrives, sim.month + 2)
+
+
+## The pilot won the skirmish for one side. The main battle follows with the next turn.
+func aid(id: int, power: int) -> void:
+	var fleet := _fleet(id)
+	if fleet == null:
+		return
+	if power == fleet.faction:
+		fleet.aid_att += AID
+	else:
+		fleet.aid_def += AID
+	fleet.arrives = sim.month + 1
+
+
+## For the debug menu: a war over this system, and the word of it already here.
+func stage_war(at: int, clock: float) -> bool:
+	var fleet := sim.stage_war(at)
+	if fleet == null:
+		return false
+	var def: int = sim.map.stars[at].owner
+	pending.append({"t": clock - LONG_AGO, "at": at, "date": now(clock), "war": [mini(fleet.faction, def), maxi(fleet.faction, def)], "on": true})
+	pending.append({"t": clock - LONG_AGO, "at": at, "date": now(clock), "weight": 2,
+		"text": "A WAR FLEET OF %s IS SAID TO BE HEADING FOR %s." % [sim._mid(sim.factions[fleet.faction]), sim.map.stars[at].name]})
+	sim.events.clear()
+	_happen(clock)
+	return true
 
 
 ## Gates between two systems; a star with no gate counts as a long way.
