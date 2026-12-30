@@ -5,11 +5,13 @@ extends Control
 signal opened
 signal closed
 signal picked(place: String)
+signal teleport_asked(place: String)  ## debug menu
 
 var system: StarSystem
 var flight: Flight
 var course := ""                 ## where the nose would go now
 var shown := false
+var teleporting := false          ## opened from the debug menu: a tap goes there at once
 var top_row: Callable
 var _rows: Array = []
 
@@ -21,6 +23,7 @@ func _ready() -> void:
 
 func open(now: String) -> void:
 	course = now
+	teleporting = false
 	shown = true
 	_rows = system.calls() + system.bodies() + system.sites.keys()
 	_rows.sort_custom(func(a: String, b: String) -> bool: return distance(a) < distance(b))
@@ -66,8 +69,9 @@ func press(art: Vector2) -> void:
 		return
 	for i in _rows.size():
 		if row_rect(i).has_point(art):
-			picked.emit(_rows[i])
+			var jump := teleporting
 			close()
+			(teleport_asked if jump else picked).emit(_rows[i])
 			return
 
 
@@ -84,8 +88,8 @@ func _draw() -> void:
 	draw_set_transform(origin, 0.0, Vector2(s, s))
 	var top := -origin.y / s
 	draw_rect(Rect2(0, minf(top, 0.0), 360, 780 - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 0.97))
-	Pixel.centred(self, Vector2(180, _top() + 20), "THIS SYSTEM", 2, Holo.LIGHT)
-	Pixel.centred(self, Vector2(180, _top() + 36), "TAP A PLACE TO SET YOUR COURSE", 1, Holo.BLUE)
+	Pixel.centred(self, Vector2(180, _top() + 20), "TELEPORT" if teleporting else "THIS SYSTEM", 2, Holo.LIGHT)
+	Pixel.centred(self, Vector2(180, _top() + 36), "TAP A PLACE TO GO THERE AT ONCE" if teleporting else "TAP A PLACE TO SET YOUR COURSE", 1, Holo.BLUE)
 	for i in _rows.size():
 		var place: String = _rows[i]
 		var r := row_rect(i)

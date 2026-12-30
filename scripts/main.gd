@@ -45,6 +45,8 @@ const LEFT_BEHIND := 3500.0
 var meeting: Trade.Hauler        ## the hauler the player has come to
 var atlas: Atlas
 var sky_time := 0.0              ## where the calendar has got to, for the orbits
+var sky_rate := 1.0              ## the debug menu can run the sky fast
+var debug: DebugMenu             ## null when the build leaves it out
 var today: Callable = StarSystem.calendar  ## tests give a day that stands still
 var star_map := StarMap.new()
 var place_list := PlaceList.new()
@@ -137,6 +139,10 @@ func _ready() -> void:
 		controls.map_open = false)
 	controls.open_places = func() -> void: place_list.open(cruise.target if cruise.active() else economy.usual_course())
 	layer.add_child(place_list)
+	if DebugMenu.ENABLED:
+		debug = DebugMenu.new()
+		debug.game = self
+		layer.add_child(debug)
 	rng.randomize()
 	_begin(Economy.new())
 
@@ -665,6 +671,8 @@ func _layout() -> void:
 	star_map.size = size
 	system_map.size = size
 	place_list.size = size
+	if debug != null:
+		debug.size = size
 	var view := controls.view_rect()
 	_screen.position = view.position
 	_screen.size = view.size
@@ -680,7 +688,7 @@ func _layout() -> void:
 ## Everything in the sky moves with the calendar. It is counted on frame by frame, so it
 ## runs smoothly, and catches up after the game has been put away.
 func _turn_sky(delta: float) -> void:
-	sky_time += delta
+	sky_time += delta * sky_rate
 	var now: float = today.call()
 	if now - sky_time > 5.0:
 		sky_time = now

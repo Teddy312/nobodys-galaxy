@@ -96,6 +96,7 @@ var target: Pirate = null
 var part := 0                 ## index into PARTS that our weapons aim for
 var shield := 100.0
 var hull := 100.0
+var invulnerable := false  ## set from the debug menu
 var energy := 100.0
 var ammo := MISSILES
 var wave := 0
@@ -609,7 +610,7 @@ func hurt(p: Pirate, damage: float, where: String) -> void:
 
 
 func hurt_player(damage: float, from := Vector3.ZERO) -> void:
-	if lost > 0.0:
+	if lost > 0.0 or invulnerable:
 		return
 	_since_hit = 0.0
 	# Better shields lose less for the same hit.

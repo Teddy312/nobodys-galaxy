@@ -1,0 +1,302 @@
+## Cheats and shortcuts for testing: money, teleporting, and speeding up time.
+## Set ENABLED to false to leave the whole thing out of a build.
+class_name DebugMenu
+extends Control
+
+const ENABLED := true
+
+const MONEY := [1000, 10000, 100000]
+const SKY_RATES := [1.0, 100.0, 1000.0, 10000.0, 100000.0]
+const GAME_RATES := [1.0, 2.0, 4.0]
+const PANEL := Rect2(14, 220, 332, 494)
+
+var game: Main
+var shown := false
+var note := ""
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	game.star_map.teleport_asked.connect(teleport)
+	game.place_list.teleport_asked.connect(teleport_to)
+
+
+func art_scale() -> float:
+	return size.x / Cockpit.ART.x
+
+
+func art_origin() -> Vector2:
+	return Vector2(0, size.y - Cockpit.ART.y * art_scale())
+
+
+## Under TUNE, in the top left corner.
+func button_rect() -> Rect2:
+	return Rect2(4, game.controls.top_row() + 66, 40, 17)
+
+
+static func money_rect(i: int) -> Rect2:
+	return Rect2(24 + i * 106, 262, 100, 30)
+
+
+static func fill_rect() -> Rect2:
+	return Rect2(24, 318, 153, 30)
+
+
+static func armour_rect() -> Rect2:
+	return Rect2(183, 318, 153, 30)
+
+
+static func upgrades_rect() -> Rect2:
+	return Rect2(24, 354, 153, 30)
+
+
+static func bounty_rect() -> Rect2:
+	return Rect2(183, 354, 153, 30)
+
+
+static func system_rect() -> Rect2:
+	return Rect2(24, 410, 153, 30)
+
+
+static func place_rect() -> Rect2:
+	return Rect2(183, 410, 153, 30)
+
+
+static func sky_rect(i: int) -> Rect2:
+	return Rect2(24 + i * 63, 466, 60, 30)
+
+
+static func day_rect() -> Rect2:
+	return Rect2(24, 520, 153, 30)
+
+
+static func today_rect() -> Rect2:
+	return Rect2(183, 520, 153, 30)
+
+
+static func game_rect(i: int) -> Rect2:
+	return Rect2(24 + i * 106, 576, 100, 30)
+
+
+static func close_rect() -> Rect2:
+	return Rect2(110, 668, 140, 36)
+
+
+## The button keeps out of the way while another screen is up.
+func _button_shown() -> bool:
+	return not (shown or game.star_map.shown or game.system_map.shown or game.place_list.shown or game.controls.tuning_open)
+
+
+func open() -> void:
+	game.controls.release_all()
+	game.controls.map_open = true
+	game.hangar.map_open = true
+	note = ""
+	shown = true
+
+
+func close() -> void:
+	shown = false
+	game.controls.map_open = false
+	game.hangar.map_open = false
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and event.pressed:
+		var at: Vector2 = (make_input_local(event).position - art_origin()) / art_scale()
+		if shown or (_button_shown() and button_rect().grow(4).has_point(at)):
+			press(at)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag and shown:
+		get_viewport().set_input_as_handled()
+
+
+func press(art: Vector2) -> void:
+	if not shown:
+		if _button_shown() and button_rect().grow(4).has_point(art):
+			game.sound.play("click")
+			open()
+		return
+	var hit := func(r: Rect2) -> bool: return r.grow(2).has_point(art)
+	var e := game.economy
+	if hit.call(close_rect()):
+		close()
+	elif hit.call(fill_rect()):
+		fill_up()
+	elif hit.call(armour_rect()):
+		game.combat.invulnerable = not game.combat.invulnerable
+		note = "NO DAMAGE IS %s" % ("ON" if game.combat.invulnerable else "OFF")
+	elif hit.call(upgrades_rect()):
+		for part: String in Economy.UPGRADES:
+			e.levels[part] = e.COSTS[part].size()
+		game._upgrades()
+		game.save()
+		note = "EVERY UPGRADE FITTED"
+	elif hit.call(bounty_rect()):
+		e.law.fines = {}
+		game.combat.forgive()
+		game.combat.hold_fire = false
+		game.patrol_due = -1.0
+		game.save()
+		note = "BOUNTIES CLEARED"
+	elif hit.call(system_rect()):
+		close()
+		game.star_map.open(e.system, e.course)
+		game.star_map.teleporting = true
+	elif hit.call(place_rect()):
+		close()
+		game.place_list.open("")
+		game.place_list.teleporting = true
+	elif hit.call(day_rect()):
+		game.sky_time += 86400.0
+		note = "ONE DAY LATER"
+	elif hit.call(today_rect()):
+		game.sky_rate = 1.0
+		game.sky_time = game.today.call()
+		note = "THE SKY IS BACK TO TODAY"
+	for i in MONEY.size():
+		if hit.call(money_rect(i)):
+			e.credits += MONEY[i]
+			game.save()
+			note = "ADDED %d CR" % MONEY[i]
+	for i in SKY_RATES.size():
+		if hit.call(sky_rect(i)):
+			game.sky_rate = SKY_RATES[i]
+			note = ""
+	for i in GAME_RATES.size():
+		if hit.call(game_rect(i)):
+			Engine.time_scale = GAME_RATES[i]
+			note = ""
+	game.sound.play("click")
+
+
+func fill_up() -> void:
+	game.combat.repair()
+	game.economy.fuel = Economy.TANK
+	game.save()
+	note = "HULL, MISSILES AND FUEL FULL"
+
+
+## Takes the ship out of whatever it is doing, ready to be put somewhere else.
+func _free_ship() -> void:
+	game._station_takes_over()
+	game.combat.lost = 0.0
+	game._towing = false
+	game.jumping = 0.0
+	game.controls.jumping = 0.0
+	game.docked = false
+	game.hangar.close()
+	var docking := game.docking
+	docking.phase = Docking.Phase.FREE
+	docking.inside = false
+	docking.leaving = false
+	docking.cleared = false
+	game._ambush_due = false
+	game.flight.drifting = false
+	game.flight._turn = Vector2.ZERO
+
+
+## To another system: in front of its main station, or beside its sun if it has none.
+func teleport(to: int) -> void:
+	game.star_map.close()
+	_free_ship()
+	var e := game.economy
+	var from := e.system
+	if to != from:
+		if game.atlas.settled(to):
+			e.last_settled = to
+		game._name_places(to)
+		if e.goal_system == from:
+			game._forget_goal()
+		e.travel(to, game.atlas.natural(to))
+		e.port = "kestrel"
+		if e.course == to:
+			e.course = -1
+		game._dress_system()
+	teleport_to("sun" if e.wild else "kestrel")
+	game._arrived()
+
+
+## To a place in this system, at rest and facing it.
+func teleport_to(place: String) -> void:
+	_free_ship()
+	var system := game.docking.system
+	var cruise := game.cruise
+	game._shift(system.reframe(place))
+	var from: Vector3
+	if StarSystem.hangar(place):
+		from = cruise.approach(place, Vector3.ZERO)
+	elif system.is_body(place):
+		# Far enough to see all of it, on the side the sun lights.
+		var sunward := system.offset_between("planet" if place == "sun" else "sun", place).normalized()
+		from = cruise.centre(place) + sunward * system.radius(place) * 3.0
+	elif StarSystem.outpost(place):
+		from = cruise.approach(place, Vector3.ZERO)
+	else:
+		from = cruise.centre(place) + system.offset_between("sun", place).normalized() * cruise.lock_of(place)
+	var aim := cruise.centre(place) - from
+	game._shift(system.reframe(place, from))
+	game.flight.position = Vector3.ZERO
+	game.flight.basis = Basis.looking_at(aim, Vector3.UP if absf(aim.normalized().y) < 0.98 else Vector3.RIGHT)
+	game.flight.throttle = 0.0
+	game.flight.velocity = Vector3.ZERO
+	game.combat.say("TELEPORTED TO %s" % StarSystem.NAMES[place])
+	game.save()
+
+
+## How far the sky has been run on, in words.
+func ahead() -> String:
+	var seconds: float = game.sky_time - game.today.call()
+	if seconds < 60.0:
+		return "THE SKY IS ON TODAY'S DATE"
+	@warning_ignore("integer_division")
+	var minutes := int(seconds) / 60
+	@warning_ignore("integer_division")
+	return "THE SKY IS AHEAD BY %dD %dH %dM" % [minutes / 1440, minutes / 60 % 24, minutes % 60]
+
+
+func _process(_delta: float) -> void:
+	queue_redraw()
+
+
+func _button(r: Rect2, text: String, on := false) -> void:
+	Pixel.plate(self, r, Holo.GLASS, Holo.ORANGE if on else Holo.BLUE, Holo.DIM)
+	Pixel.centred(self, r.get_center(), text, 1, Holo.CREAM if on else Holo.LIGHT)
+
+
+func _heading(y: float, text: String) -> void:
+	Pixel.text(self, Vector2(24, y), text, 1, Holo.ORANGE)
+
+
+func _draw() -> void:
+	var s := art_scale()
+	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
+	if not shown:
+		if _button_shown():
+			_button(button_rect(), "DEBUG", game.sky_rate != 1.0 or Engine.time_scale != 1.0 or game.combat.invulnerable)
+		return
+	Pixel.plate(self, PANEL, Color(Holo.INK, 0.96), Holo.ORANGE, Holo.DIM)
+	Pixel.centred(self, Vector2(180, 232), "DEBUG MENU", 2, Holo.LIGHT)
+	_heading(250, "MONEY: %d CR" % game.economy.credits)
+	for i in MONEY.size():
+		_button(money_rect(i), "+%d" % MONEY[i])
+	_heading(306, "SHIP")
+	_button(fill_rect(), "FILL UP AND REPAIR")
+	_button(armour_rect(), "NO DAMAGE: %s" % ("ON" if game.combat.invulnerable else "OFF"), game.combat.invulnerable)
+	_button(upgrades_rect(), "ALL UPGRADES")
+	_button(bounty_rect(), "CLEAR BOUNTY")
+	_heading(398, "TELEPORT")
+	_button(system_rect(), "TO A SYSTEM")
+	_button(place_rect(), "TO A PLACE HERE")
+	_heading(454, "SKY SPEED (ORBITS AND SPIN)")
+	for i in SKY_RATES.size():
+		_button(sky_rect(i), "%dX" % int(SKY_RATES[i]), game.sky_rate == SKY_RATES[i])
+	Pixel.text(self, Vector2(24, 504), ahead(), 1, Holo.BLUE)
+	_button(day_rect(), "SKIP ONE DAY")
+	_button(today_rect(), "BACK TO TODAY")
+	_heading(564, "GAME SPEED (EVERYTHING)")
+	for i in GAME_RATES.size():
+		_button(game_rect(i), "%dX" % int(GAME_RATES[i]), Engine.time_scale == GAME_RATES[i])
+	Pixel.centred(self, Vector2(180, 640), note, 1, Holo.GREEN)
+	_button(close_rect(), "CLOSE")

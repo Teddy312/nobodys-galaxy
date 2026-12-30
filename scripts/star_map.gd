@@ -7,6 +7,7 @@ signal opened
 signal closed
 signal course_set(system: int)   ## -1 clears it
 signal rescue_called
+signal teleport_asked(system: int)   ## debug menu
 signal system_asked(system: int)   ## show what is in it
 
 const COLOURS := [Color("#ffb340"), Color("#58b8ff"), Color("#6eeb5a"), Color("#ff5a5c"), Color("#b58aff")]
@@ -21,6 +22,7 @@ var course := -1
 var fuel := 0.0
 var stranded := false           ## no fuel to be had here: a tug can be called
 var shown := false              ## the map is open
+var teleporting := false        ## opened from the debug menu
 var selected := -1
 var yaw := 0.3
 var pitch := 0.85               ## 0 is edge on, a right angle is straight down
@@ -96,6 +98,7 @@ func open(at: int, set_to: int) -> void:
 	selected = set_to if set_to >= 0 else at
 	focus = atlas.at(selected)
 	shown = true
+	teleporting = false
 	_fingers.clear()
 	opened.emit()
 	queue_redraw()
@@ -161,6 +164,9 @@ func touch(finger: int, art: Vector2) -> void:
 	elif info_rect().has_point(art):
 		if selected >= 0 and system_rect().grow(4).has_point(art):
 			system_asked.emit(selected)
+		elif teleporting:
+			if course_rect().grow(4).has_point(art):
+				teleport_asked.emit(selected)
 		elif course_rect().grow(4).has_point(art) and can_set():
 			course = -1 if selected == course else selected
 			course_set.emit(course)
@@ -298,7 +304,7 @@ func _draw() -> void:
 				draw_line(p + Vector2(x * 9, y * 9), p + Vector2(x * 4, y * 9), Holo.CREAM, 1)
 				draw_line(p + Vector2(x * 9, y * 9), p + Vector2(x * 9, y * 4), Holo.CREAM, 1)
 
-	Pixel.centred(self, Vector2(180, _top() + 20), "STAR MAP", 2, Holo.LIGHT)
+	Pixel.centred(self, Vector2(180, _top() + 20), "TELEPORT" if teleporting else "STAR MAP", 2, Holo.LIGHT)
 	Pixel.centred(self, Vector2(180, _top() + 36), "DRAG TO TURN. PINCH TO ZOOM.", 1, Holo.BLUE)
 	Pixel.centred(self, Vector2(180, _top() + 48), "FUEL %d/%d LY" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
 	_button(zoom_out_rect(), "-", true, 2)
@@ -324,6 +330,9 @@ func _draw_info() -> void:
 	Pixel.text(self, r.position + Vector2(8, 42), "%s SUN  %d LY FROM SOL" % [look["class"], roundi(atlas.at(selected).length())], 1, Holo.BLUE)
 	Pixel.text(self, r.position + Vector2(8, 56), _way(), 1, Holo.ORANGE)
 	_button(system_rect(), "SYSTEM MAP", true)
+	if teleporting:
+		_button(course_rect(), "TELEPORT HERE", true)
+		return
 	if selected != here:
 		_button(course_rect(), "CLEAR COURSE" if selected == course else "SET COURSE", can_set())
 	if stranded:

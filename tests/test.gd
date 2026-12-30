@@ -251,6 +251,7 @@ func _run_all() -> void:
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
 	await _test_cruise(main, c)
+	await _test_debug(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -1507,3 +1508,86 @@ func _test_jumps(main: Node, c: Controls) -> void:
 	check(e.fuel == Economy.TANK and e.credits < 500, "the mechanic sells fuel")
 	await main.restart()
 	check(main.economy.fuel == Economy.TANK and not main.economy.wild, "a restart is at home with a full tank")
+
+
+func _test_debug(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var atlas: Atlas = main.atlas
+	var menu: DebugMenu = main.debug
+	var home: int = e.system
+	menu.press(menu.button_rect().get_center())
+	check(menu.shown and c.map_open and main.hangar.map_open, "DEBUG opens over the station and takes the taps")
+	var had := e.credits
+	menu.press(DebugMenu.money_rect(1).get_center())
+	check(e.credits == had + 10000, "money is added")
+	e.fuel = 3.0
+	main.combat.hull = 20.0
+	menu.press(DebugMenu.fill_rect().get_center())
+	check(e.fuel == Economy.TANK and main.combat.hull == 100.0 and e.hull == 100.0, "fill up repairs and refuels")
+	menu.press(DebugMenu.armour_rect().get_center())
+	main.combat.hurt_player(500.0)
+	check(main.combat.invulnerable and main.combat.hull == 100.0 and main.combat.lost <= 0.0, "no damage means none")
+	menu.press(DebugMenu.armour_rect().get_center())
+	menu.press(DebugMenu.upgrades_rect().get_center())
+	check(e.levels["HOLD"] == 2 and e.hold() == 30 and main.combat.gun_power == Economy.GUN_POWER[2], "all upgrades are fitted")
+	e.law.fine = 400
+	menu.press(DebugMenu.bounty_rect().get_center())
+	check(not e.law.wanted(), "bounties are cleared")
+
+	# The sky runs fast, a day can be skipped, and today comes back.
+	var system: StarSystem = main.docking.system
+	menu.press(DebugMenu.sky_rect(3).get_center())
+	var was: float = main.sky_time
+	var moon := system.offset_between("moon", "giant")
+	for i in 60:
+		main._physics_process(1.0 / 60.0)
+	check(main.sky_time - was > 9000.0 and system.offset_between("moon", "giant").distance_to(moon) > 1.0e6, "the sky speeds up and moons move")
+	menu.press(DebugMenu.day_rect().get_center())
+	check(menu.ahead().begins_with("THE SKY IS AHEAD BY 1D"), "a day is skipped (%s)" % menu.ahead())
+	menu.press(DebugMenu.today_rect().get_center())
+	check(main.sky_rate == 1.0 and main.sky_time == main.today.call(), "back to today")
+	menu.press(DebugMenu.game_rect(1).get_center())
+	check(Engine.time_scale == 2.0, "the whole game can run faster")
+	menu.press(DebugMenu.game_rect(0).get_center())
+
+	# To a place here: from the pad, out into space.
+	menu.press(DebugMenu.place_rect().get_center())
+	var list: PlaceList = main.place_list
+	check(not menu.shown and list.shown and list.teleporting, "TO A PLACE HERE lists the system")
+	for place: String in system.calls() + system.bodies():
+		main.debug.teleport_to(place)
+		main._physics_process(1.0 / 60.0)
+		var off: Vector3 = main.cruise.centre(place) - main.flight.position
+		var good: bool = main.flight.forward().angle_to(off) < 0.05 and off.length() >= main.cruise.lock_of(place) * 0.99 \
+			and off.length() < main.cruise.lock_of(place) * 4.0 and main.docking.phase == Docking.Phase.FREE and not main.docked
+		check(good, "teleport to %s, facing it (%s)" % [place, Controls.far(off.length())])
+	list.press(list.row_rect(list._rows.find("giant")).get_center())
+	check(not list.shown and not c.map_open and main.flight.position.distance_to(system.local("giant")) < system.radius("giant") * 3.1, "a tap in the list goes there")
+
+	# To another system, settled and not.
+	var next: int = atlas.gates(home)[0]
+	menu.open()
+	menu.press(DebugMenu.system_rect().get_center())
+	var map: StarMap = main.star_map
+	check(map.shown and map.teleporting, "TO A SYSTEM opens the star map")
+	map.selected = next
+	map.touch(0, map.course_rect().get_center())
+	main._physics_process(1.0 / 60.0)
+	check(e.system == next and not map.shown and not c.map_open and main.flight.position.distance_to(main.docking.mouth()) < 3000.0, "TELEPORT HERE arrives at its station")
+	var wild := -1
+	for a in atlas.stars:
+		if not atlas.settled(a.id):
+			wild = a.id
+			break
+	main.debug.teleport(wild)
+	main._physics_process(1.0 / 60.0)
+	check(e.system == wild and e.wild and main.flight.position.distance_to(system.local("sun")) < system.radius("sun") * 4.0, "an unsettled star is reached beside its sun")
+	main.debug.teleport(home)
+	main._physics_process(1.0 / 60.0)
+	check(e.system == home and not e.wild, "and home again")
+	map.touch(0, map.button_rect().get_center())
+	check(map.shown and not map.teleporting, "the ordinary star map is as before")
+	map.close()
+	await main.restart()
