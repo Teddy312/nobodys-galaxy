@@ -4,8 +4,9 @@ class_name Law
 extends RefCounted
 
 const SHORT := ["MANDATE", "COMBINE", "CLANS", "CHOIR", "ACCORD"]
-const OWNERS := {"kestrel": Faction.Culture.COMBINE, "picket": Faction.Culture.CLANS}
-const LAWGIVER := Faction.Culture.COMBINE  ## whose law holds around Kestrel
+## Who runs the station and the outpost of the system you are in, and whose law holds.
+static var OWNERS := {"kestrel": Faction.Culture.COMBINE, "picket": Faction.Culture.CLANS}
+static var LAWGIVER: int = Faction.Culture.COMBINE
 
 const WARNING := 12.0           ## damage a ship takes before it counts as an attack
 const ASSAULT_FINE := 150
@@ -15,7 +16,12 @@ const PATROL_KILL_FINE := 500
 const DISTRUST := -30.0         ## below this a place treats you coldly
 
 var standing: Array = [0.0, 0.0, 0.0, 0.0, 0.0]
-var fine := 0                   ## the bounty on your head at Kestrel
+var fines := {}                 ## lawgiver -> the bounty on your head with them
+var fine: int:                  ## the bounty that counts where you are
+	get:
+		return fines.get(LAWGIVER, 0)
+	set(value):
+		fines[LAWGIVER] = value
 
 
 func wanted() -> bool:
@@ -65,9 +71,12 @@ func pirate_down() -> void:
 
 func save_to(cfg: ConfigFile) -> void:
 	cfg.set_value("law", "standing", standing)
-	cfg.set_value("law", "fine", fine)
+	cfg.set_value("law", "fines", fines)
 
 
 func load_from(cfg: ConfigFile) -> void:
 	standing = cfg.get_value("law", "standing", standing)
-	fine = cfg.get_value("law", "fine", 0)
+	fines = cfg.get_value("law", "fines", {})
+	# Older saves had one bounty, the Combine's.
+	if cfg.has_section_key("law", "fine"):
+		fines[Faction.Culture.COMBINE] = cfg.get_value("law", "fine")

@@ -241,6 +241,7 @@ func _run_all() -> void:
 	_test_traffic()
 	await _test_law(main, c)
 	await _test_trade(main, c)
+	await _test_galaxy(main, c)
 	_test_real_ships(main)
 	_test_economy()
 	await _test_loop(main, c)
@@ -1077,3 +1078,79 @@ func _test_trade(main: Node, c: Controls) -> void:
 	check(again.trade.haulers[0].name == h.name and again.trade.haulers[0].state == Trade.State.ROUTE, "haulers are saved")
 	main.restart()
 	await process_frame
+
+
+func _test_galaxy(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var home: int = atlas.home()
+	var settled := 0
+	for star in atlas.stars:
+		if atlas.settled(star.id):
+			settled += 1
+	check(atlas.stars.size() == 300 and settled == 60, "three hundred systems, sixty of them settled")
+	check(main.economy.system == home and Economy.PORT_SHORT.kestrel == "KESTREL", "a new pilot starts at Kestrel")
+	var sol: GalaxyMap.Star
+	var sirius: GalaxyMap.Star
+	for star in atlas.stars:
+		if star.name == "Sol":
+			sol = star
+		elif star.name == "Sirius":
+			sirius = star
+	check(absf(atlas.at(sol.id).distance_to(atlas.at(sirius.id)) - 8.6) < 0.2, "real stars sit where they are")
+	var reachable := true
+	for star in atlas.stars:
+		if atlas.settled(star.id) and star.id != home and atlas.route(home, star.id).is_empty():
+			reachable = false
+	check(reachable, "gates join every settled system")
+
+	# The map: open it from the button, pick a neighbour and set a course.
+	var map: StarMap = main.star_map
+	var next: int = atlas.gates(home)[0]
+	map.touch(0, map.button_rect().get_center())
+	check(map.shown and c.map_open, "the MAP button opens the galaxy")
+	map.selected = next
+	map.touch(0, map.course_rect().get_center())
+	check(main.economy.course == next, "SET COURSE takes it")
+	map.zoom = 6.0
+	map.focus = atlas.at(next)
+	map.selected = home
+	map.touch(1, map.project(atlas.at(next)))
+	map.lift(1)
+	check(map.selected == next, "tapping a star picks it")
+	var turned: float = map.yaw
+	map.touch(2, map.view_rect().get_center())
+	map.slide(2, map.view_rect().get_center() + Vector2(60, 0))
+	map.lift(2)
+	check(map.yaw != turned and map.selected == next, "dragging turns the hologram")
+	map.touch(0, map.close_rect().get_center())
+	check(not map.shown and not c.map_open, "CLOSE shuts it")
+
+	# Through the gate.
+	var shelf: int = main.economy.market["picket"][0] if "market" in main.economy else 0
+	_free_at(main, main.docking.system.local("gate") + Vector3(0, 0, 300), main.docking.system.local("gate"))
+	main.flight.throttle = 0.5
+	for i in 1200:
+		main._physics_process(1.0 / 60.0)
+		if main.jumping > 0.0:
+			break
+	check(main.jumping > 0.0, "flying into the ring starts the jump")
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.economy.system == next and main.economy.course == -1, "and you come out in the next system")
+	check(Economy.PORT_SHORT.kestrel != "KESTREL", "with its own station")
+	check(main.flight.position.distance_to(main.docking.system.local("gate")) < 400.0, "beside its gate")
+	check(Law.LAWGIVER == atlas.owner(next), "and its own law")
+	main.save()
+	var again := Economy.new(3)
+	again.load_save(main.save_path)
+	check(again.system == next and again.galaxy_seed == main.economy.galaxy_seed, "where you are is saved")
+
+	main.set_course(home)
+	main.start_jump()
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.economy.system == home and Economy.PORT_SHORT.kestrel == "KESTREL", "the gate leads back")
+	await main.restart()
+	check(main.economy.system == home, "a restart begins at home")

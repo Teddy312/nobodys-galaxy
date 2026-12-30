@@ -40,6 +40,26 @@ func setup(docking: Docking) -> void:
 	update(0.0)
 
 
+var _signs := []                ## [painted name of the station, its colour]
+var _banner: MeshInstance3D
+
+
+## Paints the new owner's and station's names over the old ones.
+func rename(station: String, owner: String) -> void:
+	for entry in _signs:
+		_repaint(entry[0], station, entry[1])
+	_repaint(_banner, owner, Color("#ff9a30"))
+
+
+func _repaint(sign: MeshInstance3D, words: String, color: Color) -> void:
+	var quad := sign.mesh as QuadMesh
+	var scale := quad.size.y / 7.0
+	var fresh := _painted(words, color, scale)
+	sign.mesh = fresh.mesh
+	sign.material_override = fresh.material_override
+	fresh.queue_free()
+
+
 ## Rows of little windows painted on a wall.
 func _windows(wall: Color, lit: Array, share: float, size: int = 64) -> ImageTexture:
 	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
@@ -228,6 +248,7 @@ func _build_hull() -> void:
 	glow.add_to(self, MeshKit.material())
 	_build_ring()
 	var sign := _painted(Docking.NAME, Color("#60d6ff"), 1.5)
+	_signs.append([sign, Color("#60d6ff")])
 	sign.position = Vector3(0, 64.0, -5)
 	sign.rotation.y = PI
 
@@ -383,9 +404,11 @@ func _build_hangar() -> void:
 	glow.add_to(self, MeshKit.material())
 
 	var title := _painted("MERIDIAN COMBINE", Color("#ff9a30"), 2.0)
+	_banner = title
 	title.position = Vector3(0, 58, end - 7.0)
 	title.rotation.y = PI
 	var welcome := _painted(Docking.NAME, Color("#8fdcff"), 1.4)
+	_signs.append([welcome, Color("#8fdcff")])
 	welcome.position = Vector3(0, 45, start + 1.0)
 	for i in 5:
 		for side in [-1.0, 1.0]:

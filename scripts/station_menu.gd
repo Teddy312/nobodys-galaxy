@@ -17,7 +17,7 @@ const RESTART_HIT := Rect2(236, 640, 100, 20)
 const MECHANIC := "RUE, MECHANIC"
 const CHIEF := "OKORO, DOCK CHIEF"
 const CHIEF_LINES := [
-	["PIRATES WATCH THE RUN TO PICKET", "ROCK. THE FATTER YOUR HOLD, THE", "KEENER THEY ARE. ARM OR RUN."],
+	["PIRATES WATCH THE RUN TO THE", "ROCK. THE FATTER YOUR HOLD, THE", "KEENER THEY ARE. ARM OR RUN."],
 	["THE RINGS? OLD RACE COURSE.", "PILOTS STILL FLY IT FOR PRIDE."],
 	["REQUEST DOCK BEFORE YOU COME", "IN, AND COME IN SLOW. I JUST", "PAINTED THAT DOOR."],
 	["DON'T BRING STIMS IN HERE.", "WE DO SCAN. SOMETIMES."],
@@ -27,7 +27,7 @@ const PEOPLE := {
 	"picket": {"mechanic": "BO, MECHANIC", "chief": "IVO, FOREMAN", "bar": "THE CANTEEN"},
 }
 const PICKET_LINES := [
-	["WE DIG ORE AND CRYSTALS AND WE", "EAT WHAT KESTREL SENDS. BRING", "FOOD AND YOU'LL DO WELL."],
+	["WE DIG ORE AND CRYSTALS AND WE", "EAT WHAT THE STATION SENDS.", "BRING FOOD AND YOU'LL DO WELL."],
 	["CRYSTALS CRACK IF YOU TAKE", "HITS OR BUMP THINGS. FLY NICE."],
 	["MEDICINE GOES OFF. DON'T SIGHT", "SEE WITH IT IN THE HOLD."],
 ]
@@ -37,6 +37,7 @@ var combat: Combat
 var sound: Sound
 var docking: Docking
 var economy: Economy
+var map_open := false          ## the star map is over the menu
 var page := ""                  ## "", "MARKET", "JOB BOARD" or "YOUR SHIP"
 var speaker := ""
 var lines: Array = []
@@ -88,11 +89,11 @@ func open(news: Array = []) -> void:
 	elif combat.hull < 100.0 or combat.ammo < Combat.MISSILES:
 		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES. TAP MECHANIC AND I'LL", "PATCH HER UP."])
 	elif here() == "picket":
-		_say(who["chief"], ["WELCOME TO PICKET ROCK.", "NOT MUCH, BUT THE ORE'S CHEAP."])
+		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES.picket, "NOT MUCH, BUT THE ORE'S CHEAP."])
 	elif not latest.is_empty():
 		_say(who["chief"], ["NEWS FROM THE RUN:"] + _wrap(latest[-1]))
 	else:
-		_say(who["chief"], ["WELCOME TO KESTREL STATION.", "YOU'RE ON PAD %02d. LAUNCH" % (docking.pad + 1), "WHEN YOU'RE READY."])
+		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES.kestrel, "YOU'RE ON PAD %02d. LAUNCH" % (docking.pad + 1), "WHEN YOU'RE READY."])
 	queue_redraw()
 
 
@@ -247,7 +248,7 @@ func _choose(what: String) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or _time < 0.4:
+	if not visible or map_open or _time < 0.4:
 		return
 	if event is InputEventScreenTouch and event.pressed:
 		press(make_input_local(event).position)
@@ -327,7 +328,7 @@ func _draw_market() -> void:
 		_button(buy_rect(i), "BUY", economy.used() < economy.hold() and economy.credits >= mine)
 		_button(sell_rect(i), "SELL %d" % economy.sell_price(here(), i), economy.cargo[i] > 0)
 	_write(22, 638, "HOLD %d/%d   %d AT A TAP" % [economy.used(), economy.hold(), Economy.LOT], Holo.ORANGE)
-	_write(22, 652, note if note != "" else "STIMS: ILLEGAL AT KESTREL.", Holo.CYAN)
+	_write(22, 652, note if note != "" else "STIMS: ILLEGAL AT %s." % Economy.PORT_SHORT.kestrel, Holo.CYAN)
 
 
 func _draw_jobs() -> void:

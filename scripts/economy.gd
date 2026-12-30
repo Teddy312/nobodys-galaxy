@@ -5,13 +5,14 @@ extends RefCounted
 
 const SAVE_PATH := "user://save.cfg"
 const PORTS := ["kestrel", "picket"]
-const PORT_NAMES := {"kestrel": "KESTREL STATION", "picket": "PICKET ROCK"}
-const PORT_SHORT := {"kestrel": "KESTREL", "picket": "PICKET"}
+## The names of the two places in the system you are in.
+static var PORT_NAMES := {"kestrel": "KESTREL STATION", "picket": "PICKET ROCK"}
+static var PORT_SHORT := {"kestrel": "KESTREL", "picket": "PICKET"}
 
 ## name, base price. MEDICINE spoils, CRYSTALS break, STIMS are illegal at Kestrel.
 const GOODS := [["FOOD", 18], ["ORE", 14], ["MACHINES", 55], ["MEDICINE", 50], ["CRYSTALS", 60], ["STIMS", 70]]
 ## How much each place usually holds. Much stock means cheap, little means dear.
-const NATURAL := {
+const HOME_NATURAL := {
 	"kestrel": [110, 46, 104, 94, 50, 45],
 	"picket": [50, 122, 50, 54, 99, 94],
 }
@@ -48,6 +49,8 @@ class Job:
 	var to := "picket"
 	var size := 0               ## crates, or pirates still to destroy
 	var pay := 0
+	var system := -1             ## where it is to be done; -1 before there was a galaxy
+	var place := ""              ## the name of where it goes
 	var left := 0.0             ## RUSH only: seconds until too late
 	var shelf := 0.0            ## seconds until someone else takes it off the board
 
@@ -59,8 +62,8 @@ class Job:
 			"HUNT":
 				return "HUNT %d PIRATES" % size
 			"RUSH":
-				return "RUSH %d MEDS TO %s" % [size, Economy.PORT_SHORT[to]]
-		return "HAUL %d CRATES TO %s" % [size, Economy.PORT_SHORT[to]]
+				return "RUSH %d MEDS TO %s" % [size, place]
+		return "HAUL %d CRATES TO %s" % [size, place]
 
 
 var credits := START_CREDITS
@@ -74,6 +77,11 @@ var hull := 100.0               ## the ship's state, kept so closing the app rep
 var ammo := 6
 var seen := {}                  ## port -> {"prices": Array, "at": seconds}
 var clock := 0.0
+var natural := HOME_NATURAL.duplicate(true)  ## what the places here normally hold
+var galaxy_seed := 0             ## zero until the game gives it one
+var system := -1                 ## the star system you are in
+var course := -1                 ## the system you have set a course for
+var elsewhere := {}              ## system -> its market as you left it
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
 var trade: Trade
@@ -89,9 +97,16 @@ func _init(seed_value := 0) -> void:
 		_rng.randomize()
 	else:
 		_rng.seed = seed_value
+	_stock_up()
+	trade = Trade.new(seed_value)
+	look()
+
+
+## Fresh shelves, job boards and haulers for the system you are in.
+func _stock_up() -> void:
 	for p in PORTS:
 		var shelf: Array[float] = []
-		for n in NATURAL[p]:
+		for n in natural[p]:
 			shelf.append(float(n))
 		stock[p] = shelf
 		var board: Array[Job] = []
@@ -102,8 +117,6 @@ func _init(seed_value := 0) -> void:
 		none.resize(GOODS.size())
 		none.fill(0.0)
 		short[p] = none
-	trade = Trade.new(seed_value)
-	look()
 
 
 static func other(p: String) -> String:
@@ -207,7 +220,7 @@ func tick(delta: float) -> void:
 	clock += delta
 	for p in PORTS:
 		for i in GOODS.size():
-			var usual := maxf(NATURAL[p][i] - short[p][i], 10.0)
+			var usual := maxf(natural[p][i] - short[p][i], 10.0)
 			stock[p][i] += (usual - stock[p][i]) * minf(delta / RECOVER, 1.0)
 			short[p][i] *= exp(-delta / SHORT_LASTS)
 	trade.tick(delta, self)
@@ -256,6 +269,8 @@ func _offer(p: String, slot: int) -> Job:
 	var job := Job.new()
 	job.from = p
 	job.to = other(p)
+	job.system = system
+	job.place = PORT_SHORT[job.to]
 	job.shelf = _rng.randf_range(70.0, 240.0)
 	# The first line is always plain hauling, so there is work to be had.
 	var roll := 0.0 if slot == 0 else _rng.randf()
@@ -287,6 +302,7 @@ func take(slot: int) -> String:
 		return "THREE JOBS IS YOUR LIMIT."
 	if used() + job.space() > hold():
 		return "NOT ENOUGH ROOM IN THE HOLD."
+	job.place = PORT_SHORT[job.to]
 	jobs.append(job)
 	# The space on the board stays empty until someone posts something new.
 	var gap := Job.new()
@@ -316,7 +332,7 @@ func arrive(at: String) -> Array[String]:
 	port = at
 	var news: Array[String] = []
 	for job in jobs.duplicate():
-		if job.kind != "HUNT" and job.to == at:
+		if job.kind != "HUNT" and job.to == at and job.system == system:
 			jobs.erase(job)
 			credits += job.pay
 			law.delivered(at)
@@ -381,6 +397,73 @@ func settle_fine() -> int:
 	return paid
 
 
+# --- other systems ---
+
+## Gives the game its place in the galaxy: a new pilot, or a save from before there was one.
+func settle_in(id: int) -> void:
+	system = id
+	var all: Array = jobs.duplicate()
+	for p in PORTS:
+		all.append_array(boards[p])
+	for job: Job in all:
+		if job.system < 0:
+			job.system = id
+			job.place = PORT_SHORT.get(job.to, "")
+
+
+## This system's market as plain values, for putting away.
+func _pack() -> Dictionary:
+	var lines := {}
+	for p in PORTS:
+		lines[p] = boards[p].map(func(j: Job) -> Array: return [j.kind, j.from, j.to, j.size, j.pay, j.left, j.shelf, j.system, j.place])
+	var cfg := ConfigFile.new()
+	trade.save_to(cfg)
+	var haulers := {}
+	for key in cfg.get_section_keys("trade"):
+		haulers[key] = cfg.get_value("trade", key)
+	return {"stock": stock.duplicate(true), "short": short.duplicate(true), "seen": seen.duplicate(true),
+		"boards": lines, "trade": haulers}
+
+
+static func _job(row: Array) -> Job:
+	var job := Job.new()
+	job.kind = row[0]
+	job.from = row[1]
+	job.to = row[2]
+	job.size = row[3]
+	job.pay = row[4]
+	job.left = row[5]
+	return job
+
+
+## Goes to another system: this one's market is kept, that one's found as it was left.
+## Names and owners must already be those of the new system.
+func travel(to: int, its_natural: Dictionary) -> void:
+	elsewhere[system] = _pack()
+	system = to
+	natural = its_natural
+	seen = {}
+	_stock_up()
+	trade = Trade.new(hash("%d run %d" % [galaxy_seed, to]))
+	if elsewhere.has(to):
+		var kept: Dictionary = elsewhere[to]
+		for p in PORTS:
+			stock[p].assign(kept.stock[p])
+			short[p].assign(kept.short[p])
+			for n in BOARD_SIZE:
+				var row: Array = kept.boards[p][n]
+				var job := _job(row)
+				job.shelf = row[6]
+				job.system = row[7]
+				job.place = row[8]
+				boards[p][n] = job
+		seen = kept.seen
+		var cfg := ConfigFile.new()
+		for key in kept.trade:
+			cfg.set_value("trade", key, kept.trade[key])
+		trade.load_from(cfg)
+
+
 # --- saving ---
 
 func save(path := SAVE_PATH) -> void:
@@ -396,9 +479,14 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("world", "seen", seen)
 	var list := []
 	for job in jobs:
-		list.append([job.kind, job.from, job.to, job.size, job.pay, job.left])
+		list.append([job.kind, job.from, job.to, job.size, job.pay, job.left, job.system, job.place])
 	cfg.set_value("ship", "jobs", list)
 	law.save_to(cfg)
+	cfg.set_value("galaxy", "seed", galaxy_seed)
+	cfg.set_value("galaxy", "system", system)
+	cfg.set_value("galaxy", "course", course)
+	cfg.set_value("galaxy", "elsewhere", elsewhere)
+	cfg.set_value("galaxy", "natural", natural)
 	trade.save_to(cfg)
 	cfg.set_value("world", "short", short)
 	cfg.save(path)
@@ -420,18 +508,19 @@ func load_save(path := SAVE_PATH) -> bool:
 		stock[p].assign(saved[p])
 	seen = cfg.get_value("world", "seen", seen)
 	law.load_from(cfg)
+	galaxy_seed = cfg.get_value("galaxy", "seed", galaxy_seed)
+	system = cfg.get_value("galaxy", "system", system)
+	course = cfg.get_value("galaxy", "course", -1)
+	elsewhere = cfg.get_value("galaxy", "elsewhere", {})
+	natural = cfg.get_value("galaxy", "natural", natural)
 	trade.load_from(cfg)
 	var bare: Dictionary = cfg.get_value("world", "short", {})
 	for p in bare:
 		short[p].assign(bare[p])
 	jobs.clear()
-	for row in cfg.get_value("ship", "jobs", []):
-		var job := Job.new()
-		job.kind = row[0]
-		job.from = row[1]
-		job.to = row[2]
-		job.size = row[3]
-		job.pay = row[4]
-		job.left = row[5]
+	for row: Array in cfg.get_value("ship", "jobs", []):
+		var job := _job(row)
+		job.system = row[6] if row.size() > 6 else system
+		job.place = row[7] if row.size() > 7 else PORT_SHORT[job.to]
 		jobs.append(job)
 	return true
