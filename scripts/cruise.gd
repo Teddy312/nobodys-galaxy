@@ -92,7 +92,7 @@ func pick(flight: Flight, course: String) -> String:
 	# A cry for help often lies right on the way to a station: a nose on it means it.
 	if system.marked and clear_of("distress", flight.position) > 0.0:
 		var cry := flight.forward().angle_to(centre("distress") - flight.position)
-		if cry < 0.06 and (not places().has(course) or cry < flight.forward().angle_to(centre(course) - flight.position)):
+		if cry < 0.06 and (not places().has(course) or cry < flight.forward().angle_to(centre(course) - flight.position) + 0.002):
 			return "distress"
 	var best := ""
 	# Squarely: with a sky full of stations, a near miss means your course.
@@ -301,12 +301,26 @@ func waypoint(at: Vector3, place: String) -> Vector3:
 	if StarSystem.hangar(place):
 		# Aim short of the approach, so the path swings in from dead ahead of the door.
 		goal += Vector3(0, 0, -minf(at.distance_to(goal) * 0.4, 4000.0))
-	# Deal with whatever comes first along the way.
+	# Deal with whatever comes first along the way, then with whatever lies on the way
+	# round that: going round a giant must not lead back into the moon you just left.
+	var aim := goal
+	var passed := {}
+	for turn in 3:
+		var blocker := _in_the_way(at, aim, place, passed)
+		if blocker == "":
+			break
+		passed[blocker] = true
+		aim = _round(at, aim, blocker)
+	return aim
+
+
+## The first thing between here and there that has to be gone round, or "".
+func _in_the_way(at: Vector3, goal: Vector3, place: String, passed: Dictionary) -> String:
 	var blocker := ""
 	var first := INF
 	for other in places():
 		var body: bool = system.is_body(other)
-		if body and other == place:
+		if body and other == place or passed.has(other):
 			continue
 		var c := centre(other)
 		var lock: float = lock_of(other)
@@ -319,9 +333,7 @@ func waypoint(at: Vector3, place: String) -> Vector3:
 		if c.distance_to(at) - lock < first:
 			first = c.distance_to(at) - lock
 			blocker = other
-	if blocker == "":
-		return goal
-	return _round(at, goal, blocker)
+	return blocker
 
 
 ## A point to fly at that passes just outside a place.

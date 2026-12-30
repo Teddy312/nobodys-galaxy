@@ -40,6 +40,8 @@ const LEFT_BEHIND := 3500.0
 
 var meeting: Trade.Hauler        ## the hauler the player has come to
 var atlas: Atlas
+var sky_time := 0.0              ## where the calendar has got to, for the orbits
+var today: Callable = StarSystem.calendar  ## tests give a day that stands still
 var star_map := StarMap.new()
 var place_list := PlaceList.new()
 var system_map := SystemMap.new()
@@ -170,7 +172,8 @@ func _begin(fresh: Economy) -> void:
 	system_map.atlas = atlas
 	system_map.economy = economy
 	_show_course()
-	docking.system.time = economy.clock
+	sky_time = today.call()
+	docking.system.time = sky_time
 	controls.economy = economy
 	hangar.economy = economy
 	combat.leave()
@@ -556,12 +559,21 @@ func _layout() -> void:
 		controls.top_inset = inset
 
 
+## Everything in the sky moves with the calendar. It is counted on frame by frame, so it
+## runs smoothly, and catches up after the game has been put away.
+func _turn_sky(delta: float) -> void:
+	sky_time += delta
+	var now: float = today.call()
+	if now - sky_time > 5.0:
+		sky_time = now
+	docking.system.time = sky_time
+
+
 func _physics_process(delta: float) -> void:
 	controls.tick(delta)
 	_volumes()
 	economy.tick(delta)
-	# The stations and the moon move round with the game's clock.
-	docking.system.time = economy.clock
+	_turn_sky(delta)
 	_traffic_news()
 	star_map.fuel = economy.fuel
 	star_map.stranded = economy.wild and not economy.scoopable and economy.fuel < Atlas.JUMP_MAX
@@ -584,7 +596,7 @@ func _physics_process(delta: float) -> void:
 		return
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = (0.7 + 0.15 * controls.power[2]) * Economy.ENGINE_POWER[economy.levels["ENGINE"]]
-	_shift(docking.system.keep(flight.position))
+	_shift(docking.system.keep(flight.position, cruise.target if cruise.active() else ""))
 	var drive := ""
 	if not controls.tuning_open or not cruise.cruising():
 		drive = cruise.step(delta, flight)
@@ -752,8 +764,7 @@ func _mark(h: Trade.Hauler) -> void:
 	# Never move the mark out from under the ship.
 	if docking.system.anchor == "distress":
 		_shift(docking.system.reframe("planet"))
-	docking.system.mark = docking.system.between(h.from, h.to, h.progress)
-	docking.system.marked = true
+	docking.system.set_mark(h.from, h.to, h.progress)
 
 
 func _unmark() -> void:

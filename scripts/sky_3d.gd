@@ -19,6 +19,8 @@ uniform bool moon_in_front;
 uniform vec3 sun_tint : source_color = vec3(1.0, 0.92, 0.75);
 uniform float hue = 0.0;       // turns the planet's colours round
 uniform float moon_hue = 0.0;
+uniform mat3 planet_turn = mat3(1.0);  // into each world's own ground, which spins
+uniform mat3 moon_turn = mat3(1.0);
 uniform vec3 dots[40];     // worlds too far off to show a face
 uniform int dot_count = 0;
 
@@ -69,7 +71,7 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, bool is_moon) {
 	float miss = length(c - ray * b);
 	if (miss < 1.0) {
 		vec3 n = normalize(ray * (b - sqrt(1.0 - miss * miss)) - c);
-		vec3 color = is_moon ? turned(moon_ground(n), moon_hue) : turned(planet_ground(n), hue);
+		vec3 color = is_moon ? turned(moon_ground(moon_turn * n), moon_hue) : turned(planet_ground(planet_turn * n), hue);
 		float day = smoothstep(-0.12, 0.45, dot(n, sun_dir));
 		color *= 0.16 + 1.0 * day;
 		if (!is_moon) {
@@ -165,6 +167,7 @@ func look_from(at: Vector3, system: StarSystem) -> void:
 		var ratio: float = to.length() / system.radius(best[slot]) if best[slot] != "" else 1.0e6
 		material.set_shader_parameter(slot + "_dir", to / to.length())
 		material.set_shader_parameter(slot + "_far", ratio)
+		material.set_shader_parameter(slot + "_turn", system.turn(best[slot]).inverse())
 		# Each world its own colour; the two the game is about keep the system's.
 		var tint: float = _hue if slot == "planet" else _moon_hue
 		if best[slot] != slot and best[slot] != "":
