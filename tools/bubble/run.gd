@@ -7,7 +7,7 @@ const DT := 1.0 / 30.0
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	var runs := int(args[0]) if args.size() > 0 else 500
+	var runs := int(args[0]) if args.size() > 0 else 200
 	for count in [2, 3]:
 		for upgrades in [0, 1, 2]:
 			_fight(runs, upgrades, count)

@@ -89,7 +89,9 @@ var fuel := TANK
 var last_settled := -1           ## where a pod or a rescue takes you
 var wild := false                ## in a system with no stations
 var scoopable := false           ## this sun gives fuel
-var by_gate := false             ## the course goes on through this system's gate
+var by_gate := false             ## the course goes on through a gate here
+var next_gate := ""              ## which one
+var picked := ""                 ## a place in this system chosen from the list
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
 var trade: Trade
@@ -286,17 +288,17 @@ func _offer(p: String, slot: int) -> Job:
 	if roll < 0.55:
 		job.kind = "HAUL"
 		job.size = _rng.randi_range(3, 8)
-		job.pay = 25 + job.size * _rng.randi_range(8, 12)
+		job.pay = 60 + job.size * _rng.randi_range(20, 30)
 	elif roll < 0.77:
 		job.kind = "RUSH"
 		job.size = _rng.randi_range(2, 4)
-		job.left = 135.0
-		job.pay = 60 + job.size * _rng.randi_range(18, 26)
+		job.left = 420.0
+		job.pay = 150 + job.size * _rng.randi_range(45, 65)
 	else:
 		job.kind = "HUNT"
 		job.to = p
 		job.size = _rng.randi_range(2, 4)
-		job.pay = job.size * _rng.randi_range(30, 45)
+		job.pay = job.size * _rng.randi_range(75, 112)
 	return job
 
 
@@ -383,9 +385,11 @@ func fuel_cost() -> int:
 
 ## Where the nose should go if nothing else is asked for.
 func usual_course() -> String:
+	if picked != "":
+		return picked
 	if wild:
 		return "sun" if scoopable and fuel < TANK - 1.0 else "planet"
-	return "gate" if by_gate else other(port)
+	return next_gate if by_gate else other(port)
 
 
 ## Pays what it can. The mechanic never leaves a pilot stuck.

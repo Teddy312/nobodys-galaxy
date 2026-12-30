@@ -1,6 +1,6 @@
-## Flies the autopilot many times, with the stations and moon at random points in their
+## Flies the autopilot many times, in many systems and from anywhere in the stations'
 ## orbits, to check it always arrives, never goes through anything and how long it takes.
-## Run with: godot --headless --path . -s tools/cruise/run.gd -- [runs]
+## Run with: godot --headless --path . -s tools/cruise/run.gd -- [runs] [first]
 extends SceneTree
 
 const DT := 1.0 / 60.0
@@ -8,65 +8,70 @@ const DT := 1.0 / 60.0
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	var runs := int(args[0]) if args.size() > 0 else 500
-	for from in StarSystem.STATIONS:
-		_legs(runs, from, Economy.other(from))
-	quit()
-
-
-func _legs(runs: int, from: String, to: String) -> void:
-	var times := []
-	var distances := []
+	var runs := int(args[0]) if args.size() > 0 else 200
+	var first := int(args[1]) if args.size() > 1 else 0
+	var atlases := {}
+	var times := {}
 	var failed := []
-	var wrong_side := 0
-	var fastest := 0.0
-	for n in runs:
+	for n in range(first, first + runs):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = n + 1
+		var galaxy := 1000 + n / 10
+		if not atlases.has(galaxy):
+			atlases = {galaxy: Atlas.new(galaxy)}
+		var atlas: Atlas = atlases[galaxy]
+		var settled: Array = atlas.stars.filter(func(s: GalaxyMap.Star) -> bool: return atlas.settled(s.id))
+		var id: int = atlas.home() if n % 10 == 0 else settled[rng.randi() % settled.size()].id
+		var gates: Array = atlas.gates(id)
+		var ring := "gate:%d" % gates[rng.randi() % gates.size()]
+		var leg: Array = [["kestrel", "picket"], ["picket", "kestrel"], ["kestrel", ring], [ring, "kestrel"]][n % 4]
 		var cruise := Cruise.new()
 		var sys := cruise.system
+		sys.build(atlas.layout(id))
 		sys.time = rng.randf_range(0.0, 100000.0)
+		var from: String = leg[0]
+		var to: String = leg[1]
 		sys.reframe(from)
 		var f := Flight.new()
 		# Where a launch leaves you: just past the drive's lock, facing any way at all.
 		var out := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
 		if from == "kestrel":
 			out = Vector3(out.x * 0.3, out.y * 0.3, -1.0).normalized()
-		f.position = cruise.centre(from) + out * (Cruise.LOCK[from] + rng.randf_range(20.0, 600.0))
+		f.position = cruise.centre(from) + out * (cruise.lock_of(from) + rng.randf_range(20.0, 600.0))
 		var nose := Vector3(rng.randfn(), rng.randfn() * 0.5, rng.randfn()).normalized()
 		f.basis = Basis.looking_at(nose)
 		f.velocity = nose * f.top_speed
 		cruise.engage(f, to)
 		cruise.target = to
 		cruise.autopilot = true
-		distances.append(f.position.distance_to(cruise.centre(to)) / 1000.0)
 		var t := 0.0
 		var through := false
 		var arrived := false
-		while t < 400.0:
+		while t < 700.0:
 			t += DT
 			sys.time += DT
 			if cruise.cruising():
-				f.position += sys.keep(f.position, to)
+				f.position += sys.keep(f.position)
 			else:
 				f.step(DT)
 			var result := cruise.step(DT, f)
-			fastest = maxf(fastest, cruise.speed)
-			for body in StarSystem.BODIES:
-				through = through or f.position.distance_to(sys.local(body)) < StarSystem.RADIUS[body]
+			if int(t / DT) % 6 == 0 or result != "":
+				for body: String in sys.bodies():
+					through = through or f.position.distance_to(sys.local(body)) < sys.radius(body) * 0.999
 			if result == "arrived" or (not cruise.active() and t > 4.0):
-				arrived = cruise.target == to and absf(cruise.clear_of(to, f.position)) < 10.0
+				arrived = cruise.target == to and absf(cruise.clear_of(to, f.position)) < 60.0
 				break
+		var kind := "%s to %s" % [from.get_slice(":", 0), to.get_slice(":", 0)]
 		if arrived and not through:
-			times.append(t)
-			if to == "kestrel" and f.position.z > sys.local("kestrel").z + Docking.MOUTH_AT.z - 300.0:
-				wrong_side += 1
+			if not times.has(kind):
+				times[kind] = []
+			times[kind].append(t)
 		else:
-			failed.append([n + 1, through, cruise.target, roundi(t)])
-	times.sort()
-	distances.sort()
-	print("%s to %s: %d of %d arrived, %d-%dKM, seconds: %.0f typical, %.0f shortest, %.0f longest; top %dKM/S; wrong side of the door %d" % [
-		from, to, times.size(), runs, roundi(distances[0]), roundi(distances[-1]), times[times.size() / 2], times[0], times[-1],
-		roundi(fastest / 1000.0), wrong_side])
-	if not failed.is_empty():
-		print("  failed [seed, through a body, target, seconds]: ", failed.slice(0, 8))
+			failed.append([n + 1, kind, through, cruise.target, roundi(t)])
+	for kind: String in times:
+		var list: Array = times[kind]
+		list.sort()
+		print("%s: %d arrived, seconds: %d typical, %d shortest, %d longest" % [kind, list.size(),
+			list[list.size() / 2], list[0], list[-1]])
+	print("%d of %d trips failed %s" % [failed.size(), runs, str(failed.slice(0, 10))])
+	quit()

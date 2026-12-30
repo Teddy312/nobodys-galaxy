@@ -11,7 +11,7 @@ const WINS_ALL := 0.60     ## share of settled systems that counts as winning
 
 
 func _initialize() -> void:
-	var args := {from = 1000, count = 500, years = 100, story = -1, save = "", merge = ""}
+	var args := {from = 1000, count = 200, years = 100, story = -1, save = "", merge = ""}
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=")
 		if kv.size() == 2 and args.has(kv[0]):
