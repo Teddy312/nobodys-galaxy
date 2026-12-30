@@ -27,6 +27,12 @@ FACTIONS = {
         ('3-stations-and-outposts', 'stations, outposts', [('node', 'Node station', 'Station, about 1 km tall'), ('chorus', 'Chorus station', 'Station, about 850 m tall'), ('thorn', 'Thorn listening post', 'Outpost, about 650 m'), ('quiet_eye', 'The Quiet Eye over a small moon', 'Outpost, about 400 m')]),
         ('4-hub', 'capital hub', [('unison', 'Unison', 'Hub, about 4.8 km long'), ('unison_back', 'Unison from behind', 'Two rings of identical shards, held by light')]),
     ]),
+    'verdant': ('VERDANT ACCORD', (197, 140, 255), [
+        ('1-small-and-medium', 'small, medium', [('seedling', 'Seedling fighter', 'Small, about 28 m'), ('drifter', 'Drifter courier', 'Small, about 50 m'), ('thornback', 'Thornback gunship', 'Medium, about 110 m'), ('gourd', 'Gourd freighter', 'Medium, about 200 m')]),
+        ('2-large-and-capital', 'large, capital', [('mantis', 'Mantis destroyer', 'Large, about 540 m'), ('orchard', 'Orchard hauler', 'Large, about 650 m'), ('worldtree', 'Worldtree carrier', 'Capital, about 1.8 km'), ('seedfall', 'Seedfall colony ship', 'Capital, about 2.1 km')]),
+        ('3-stations-and-outposts', 'stations, outposts', [('lily', 'Lily station', 'Station, about 1 km wide'), ('greenhouse', 'Greenhouse station', 'Station, about 1 km tall'), ('lichen', 'Outpost grown over an asteroid', 'Outpost, about 500 m'), ('dewdrop', 'Dewdrop garden over a small moon', 'Outpost, about 480 m wide')]),
+        ('4-hub', 'capital hub', [('heartwood', 'Heartwood', 'Hub, about 5 km long'), ('heartwood_back', 'Heartwood from behind', 'Two woven rings, leaves to drink the sun')]),
+    ]),
 }
 
 
