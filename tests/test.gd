@@ -78,9 +78,8 @@ func _run_all() -> void:
 	# A new game starts parked in the hangar.
 	var h: StationMenu = main.hangar
 	check(main.docked and h.visible and c.visible and not c.active, "a new game starts docked, in the cockpit")
-	var before: Vector3 = main.flight.position
 	main._physics_process(1.0)
-	check(main.flight.position == before, "nothing flies while docked")
+	check(main.flight.velocity == Vector3.ZERO and main.flight.position.is_equal_approx(_on_pad(main)), "nothing flies while docked")
 	var tap := func(name: String) -> void:
 		h.press(h.to_canvas(StationMenu.button_rect(StationMenu.BUTTONS.find(name)).get_center()))
 	main.combat.hull = 40.0
@@ -347,6 +346,12 @@ func _test_combat() -> void:
 	check(k.hull == 100.0 and k.wave == 1 and k.pirates.size() == 2, "you get a new ship and the same wave again")
 
 
+## Where the pilot sits on the claimed pad, wherever the drum has carried it.
+func _on_pad(main: Node) -> Vector3:
+	var d: Docking = main.docking
+	return d.mouth() + d.turn() * (d.shape().pad_at(d.pad) + d.shape().pad_up(d.pad) * Docking.PARK_HEIGHT)
+
+
 ## Flies at the entrance for up to the given time; returns true if the ship ends up docked.
 func approach(main: Node, from: Vector3, throttle: float, seconds: float) -> bool:
 	main.flight.position = from
@@ -374,8 +379,7 @@ func _test_docking(main: Node, c: Controls) -> void:
 	var wave: int = main.combat.wave
 	c.set_armed(true)
 	check(approach(main, front, 0.33, 30.0), "a slow approach ends parked on a pad")
-	var rest: Vector3 = main.docking.mouth() + Docking.pad_at(main.docking.pad) + Vector3(0, Docking.PARK_HEIGHT, 0)
-	check(main.flight.position.is_equal_approx(rest) and main.docking.traffic.taken(main.docking.pad), "on a pad kept for you")
+	check(main.flight.position.is_equal_approx(_on_pad(main)) and main.docking.traffic.taken(main.docking.pad), "on a pad kept for you")
 	check(not c.armed and main.combat.pirates.is_empty() and main.combat.wave == wave - 1, "docking ends the fight and disarms")
 	main.launch()
 	check(main.docking.phase == Docking.Phase.LIFTING, "and you can launch again")
@@ -398,20 +402,27 @@ func _test_station_shape() -> void:
 	var d := Docking.new()
 	var f := Flight.new()
 	d.traffic.ships.clear()
-	f.position = d.mouth() + Vector3(180, 20, 2)
-	check(d.step(0.0, f) == "bumped" and f.position.z <= d.mouth().z - 2.9, "the face of the station is solid")
-	f.position = d.mouth() + Docking.HULL_AT + Vector3(Docking.HULL_RADIUS - 5.0, 0, 0)
-	check(d.step(0.0, f) == "bumped" and not Docking.in_hull(f.position - d.mouth(), 2.9), "so is the round hull")
-	f.position = d.mouth() + Vector3(0, Docking.RING_RADIUS + 10.0, Docking.RING_Z)
-	check(d.step(0.0, f) == "bumped", "and the ring")
-	f.position = d.mouth() + Vector3(10, 0, 1000)
-	check(d.step(0.0, f) == "bumped", "and the shaft")
+	var shape := d.shape()
+	f.position = d.mouth() + Vector3(shape.door.x + 8.0, 0, -2.0)
+	check(d.step(0.0, f) == "bumped", "the face of the station is solid")
+	# Head on into its side: no way through.
+	var middle := shape.bounds.get_center().z
+	f.position = d.mouth() + Vector3(shape.bounds.end.x + 30.0, 0, middle)
+	var hit := false
+	for i in 2000:
+		f.position.x -= 1.0
+		if d.step(0.0, f) == "bumped":
+			hit = true
+			break
+		if f.position.x < d.mouth().x:
+			break
+	check(hit, "so is its side")
 	d.inside = true
-	f.position = d.mouth() + Vector3(Docking.HALL_HALF - 2.0, 0, 300)
-	check(d.step(0.0, f) == "bumped" and Docking.within_hangar(f.position - d.mouth()), "so are the hangar walls")
-	f.position = d.mouth() + Vector3(0, Docking.FLOOR - 1.0, 300)
+	f.position = d.mouth() + Vector3(Port.HALL_HALF - 2.0, 0, 300)
+	check(d.step(0.0, f) == "bumped" and shape.within(f.position - d.mouth()), "so are the hangar walls")
+	f.position = d.mouth() + Vector3(0, Port.FLOOR - 1.0, 300)
 	d.step(0.0, f)
-	check(f.position.y - d.mouth().y >= Docking.FLOOR + 2.9, "and the deck")
+	check(f.position.y - d.mouth().y >= Port.FLOOR + 2.9, "and the deck")
 	d.inside = false
 	f.position = d.mouth() + Vector3(0, 0, -Docking.HAIL_RANGE - 10.0)
 	check(not d.hail(f), "too far away to ask for docking")
@@ -432,7 +443,7 @@ func _test_traffic() -> void:
 				shared = shared or used.has(ship.pad)
 				used[ship.pad] = true
 			var p: Vector3 = ship.position
-			if ship.state != Traffic.State.AWAY and p.z > 0.0 and not Docking.within_hangar(p):
+			if ship.state != Traffic.State.AWAY and p.z > 0.0 and not Port.usual(false).within(p):
 				through = true
 		lowest = mini(lowest, t.moving())
 		highest = maxi(highest, t.moving())
@@ -735,7 +746,7 @@ func _test_cruise(main: Node, c: Controls) -> void:
 
 	# Even from behind the station it goes round, not through.
 	_home(main)
-	_free_at(main, main.docking.mouth() + Vector3(0, 50, 4000), main.docking.picket())
+	_free_at(main, main.docking.mouth() + Vector3(0, 50, 9000), main.docking.picket())
 	main.cruise.engage(main.flight, "kestrel")
 	main.cruise.target = "kestrel"
 	main.cruise.autopilot = true
@@ -885,7 +896,7 @@ func _test_real_ships(main: Node) -> void:
 	flyer.path = PackedVector3Array([Vector3(0, 0, -900), Vector3(0, 0, -901)])
 	flyer.leg = 1
 	flyer.speed = 0.0
-	flyer.position = Vector3(0, 0, -900)
+	d.traffic.put(flyer, Vector3(0, 0, -900))
 	f.position = d.mouth() + flyer.position + Vector3(2, 0, 0)
 	check(d.step(0.0, f) == "bumped", "you cannot fly through another ship")
 
@@ -912,8 +923,8 @@ func _bystander(main: Node, kind: int) -> Traffic.Ship:
 		other.wait = 10000.0
 	ship.state = Traffic.State.LEAVING
 	ship.fleeing = false
-	ship.position = Vector3(0, 0, -600)
-	ship.path = PackedVector3Array([ship.position, Vector3(0, 0, -20000)])
+	t.put(ship, Vector3(0, 0, -600))
+	ship.path = PackedVector3Array([ship.at, Vector3(0, 0, -20000)])
 	ship.leg = 1
 	ship.speed = 0.0
 	return ship
@@ -924,6 +935,7 @@ func _test_law(main: Node, c: Controls) -> void:
 	await process_frame
 	main.docking.traffic = Traffic.new(3)
 	_home(main)
+	main.docking.traffic.use(main.docking.shape())
 	var e: Economy = main.economy
 	var law: Law = e.law
 	check(not law.wanted() and law.standing[Law.LAWGIVER] == 0.0, "a new pilot owes nobody")

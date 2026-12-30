@@ -18,6 +18,8 @@ var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
 var _picket_sign := Label3D.new()
+var _outpost_view: Node3D
+var _outpost_design: Port
 var _named := ""                  ## the two names now painted up
 var _owner := ""
 var gate := Node3D.new()         ## the ring you fly through to another system
@@ -116,35 +118,17 @@ func _build_picket() -> void:
 		_instance(mesh, material, _picket).position = at + pos
 	block.call(Vector3(44, 14, 56), Vector3(0, -9, 0), dark)
 	block.call(Vector3(30, 1, 40), Vector3(0, -1.5, 0), metal)
-	# Huts, a gantry and a drill tower, tall enough to see over the console from the pad.
-	block.call(Vector3(30, 40, 20), Vector3(-44, 14, -80), metal)
-	block.call(Vector3(40, 28, 22), Vector3(30, 8, -95), dark)
-	for x in [-26.0, 26.0]:
-		block.call(Vector3(4, 58, 4), Vector3(x, 22, -55), metal)
-	block.call(Vector3(58, 6, 4), Vector3(0, 48, -55), dark)
-	block.call(Vector3(6, 84, 6), Vector3(52, 30, -70), metal)
-	for y in [4.0, 16.0, 28.0]:
-		for x in [-52.0, -44.0, -36.0]:
-			block.call(Vector3(4, 4, 1), Vector3(x, y, -69.5), _flat(Color("#ffd27a")))
-	for x in [18.0, 30.0, 42.0]:
-		block.call(Vector3(6, 3, 1), Vector3(x, 14, -83.5), _flat(Color("#ffd27a")))
-	for x in [-26.0, -13.0, 0.0, 13.0, 26.0]:
-		block.call(Vector3(2, 2, 1), Vector3(x, 44, -52.5), _flat(Color("#ffb340")))
 	var sign := _picket_sign
 	sign.text = "PICKET ROCK"
 	sign.font_size = 64
-	sign.pixel_size = 0.1
+	sign.pixel_size = 0.06
 	sign.modulate = Color("#aae1ff")
 	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	sign.position = at + Vector3(0, 48, -52)
+	sign.position = at + Vector3(0, 24, -48)
 	_picket.add_child(sign)
-	block.call(Vector3(4, 4, 4), Vector3(52, 74, -70), _flat(Color("#ffb340")))
-	Glow.add(_picket, Color(1.0, 0.65, 0.2, 0.9), 70.0, at + Vector3(52, 74, -70))
 	for x in [-14.0, 14.0]:
 		for z in [-18.0, 0.0, 18.0]:
 			block.call(Vector3(1.4, 1.4, 1.4), Vector3(x, -0.5, z), _flat(Color("#58d6ff")))
-	for spot in [Vector3(-30, 6, -40.5), Vector3(14, 1, -51.5), Vector3(26, 1, -51.5)]:
-		block.call(Vector3(5, 3, 1), spot, _flat(Color("#ffd27a")))
 	Glow.add(_picket, Color(0.3, 0.8, 1.0, 0.5), 34.0, at + Vector3(0, -2, 0))
 
 
@@ -243,13 +227,11 @@ func _build_rocks() -> void:
 func _build_station() -> void:
 	add_child(station)
 	station.setup(docking)
-	# Big round stand-ins: cheap for shots and pirates to test against.
-	for part in [[Docking.HULL_AT, Docking.HULL_RADIUS], [Docking.POD_AT, Docking.POD]]:
-		var ball := Node3D.new()
-		add_child(ball)
-		ball.position = docking.mouth() + part[0]
-		ball.scale = Vector3.ONE * part[1]
-		bulk.append(ball)
+	# A big round stand-in: cheap for shots and pirates to test against.
+	var hull := Node3D.new()
+	add_child(hull)
+	bulk.append(hull)
+	_stand_in()
 	for ship in docking.traffic.ships:
 		var ball := Node3D.new()
 		add_child(ball)
@@ -257,13 +239,18 @@ func _build_station() -> void:
 		ships.append(ball)
 
 
+## Sizes the stand-in to the body of the station that is here.
+func _stand_in() -> void:
+	var box := docking.shape().bounds
+	var half := box.size / 2.0
+	bulk[0].position = docking.mouth() + Vector3(0, 0, box.get_center().z)
+	bulk[0].scale = Vector3.ONE * minf(half.x, minf(half.y, half.z)) * 0.8
+
+
 ## Rocks that would sit in the station or its way in are taken out of the game.
 func _near_station(at: Vector3, size: float) -> bool:
 	var local := at - docking.mouth()
-	if local.distance_to(Docking.HULL_AT) < Docking.HULL_RADIUS + 130.0 + size:
-		return true
-	# Nor among the shaft, the ring and the vanes behind.
-	if local.z > Docking.HALL_END and local.z < 1600.0 + size and Vector2(local.x, local.y).length() < Docking.RING_RADIUS + 90.0 + size:
+	if docking.shape().bounds.grow(130.0 + size).has_point(local):
 		return true
 	for name: String in docking.system.gates():
 		if at.distance_to(docking.system.local(name)) < 220.0 + size:
@@ -284,10 +271,23 @@ func _name_stations() -> void:
 	_picket_sign.text = Economy.PORT_NAMES[docking.rock]
 
 
+## Sets up the outpost that stands by the deck, when another one comes near.
+func _outpost() -> void:
+	var design := docking.design(docking.rock)
+	if design == _outpost_design:
+		return
+	_outpost_design = design
+	if _outpost_view != null:
+		_outpost_view.queue_free()
+	_outpost_view = design.node()
+	_picket.add_child(_outpost_view)
+
+
 ## Puts the stations where they now are.
 func place() -> void:
 	var system := docking.system
 	_picket.position = docking.picket()
+	_outpost()
 	_name_stations()
 	# Only one gate is ever near enough to see: the nearest.
 	var nearest := INF
@@ -306,9 +306,7 @@ func place() -> void:
 	if off.length() > 250.0 and absf(off.normalized().y) < 0.99:
 		gate.basis = Basis.looking_at(off.normalized())
 	station.position = docking.mouth()
-	var parts := [Docking.HULL_AT, Docking.POD_AT]
-	for i in bulk.size():
-		bulk[i].position = docking.mouth() + parts[i]
+	_stand_in()
 	for i in mini(ships.size(), docking.traffic.ships.size()):
 		ships[i].position = docking.mouth() + docking.traffic.ships[i].position
 
@@ -343,7 +341,7 @@ func advance(flight: Flight, delta: float) -> bool:
 	if absf(sunward.normalized().y) < 0.99:
 		_sun.basis = Basis.looking_at(-sunward.normalized())
 	# No space dust indoors.
-	_dust_view.visible = not Docking.within_hangar(flight.position - docking.mouth())
+	_dust_view.visible = not docking.shape().within(flight.position - docking.mouth())
 	_update_dust(flight, delta)
 
 	var hit := false

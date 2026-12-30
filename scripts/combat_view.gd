@@ -70,33 +70,19 @@ func _wave(at: Vector3, size: float, life: float) -> void:
 	_flashes.append([mi, 4.0, size, life, life])
 
 
-## A small, mean, low-poly raider, nose towards -Z, about 16 wide.
+## A raider in a Clans fighter, or a patrol in the local power's, nose towards -Z.
 func _build_ship(patrol := false) -> Node3D:
 	var ship := Node3D.new()
-	var model := Node3D.new()
-	model.scale = Vector3.ONE * 1.4
+	var faction: int = Law.LAWGIVER if patrol else int(Faction.Culture.CLANS)
+	var baked := Designs.ship(faction, Designs.SMALL, 22.0)
+	var model := MeshInstance3D.new()
+	model.mesh = baked.mesh
 	ship.add_child(model)
-	var hull := _lit(Color("#6fb0ff") if patrol else Color("#d06a44"))
-	var dark := _lit(Color("#7c8296"))
-	var body := PrismMesh.new()
-	body.size = Vector3(5, 14, 3)
-	_part(body, hull, model).rotation.x = -PI / 2.0
-	var wing := BoxMesh.new()
-	wing.size = Vector3(16, 0.8, 4)
-	_part(wing, dark, model, Vector3(0, 0, 3))
-	var gun := BoxMesh.new()
-	gun.size = Vector3(1, 1, 8)
-	for x in [-7.5, 7.5]:
-		_part(gun, hull, model, Vector3(x, 0, 1))
-	var fin := BoxMesh.new()
-	fin.size = Vector3(0.6, 5, 3)
-	_part(fin, hull, model, Vector3(0, 2.5, 5))
-	var glow := BoxMesh.new()
-	glow.size = Vector3(2.4, 1.6, 1.0)
-	var flame := _flat(Color("#ffb340"))
 	for x in [-2.0, 2.0]:
-		var exhaust := _part(glow, flame, model, Vector3(x, 0, 7.4))
+		var exhaust := Node3D.new()
 		exhaust.name = "Flame%d" % int(x)
+		exhaust.position = Vector3(x, 0, baked.stern)
+		model.add_child(exhaust)
 		Glow.add(exhaust, Color(1.0, 0.55, 0.15, 0.9), 7.0, Vector3(0, 0, 1.0))
 	add_child(ship)
 	return ship
@@ -147,14 +133,15 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 	if combat.convoy != null and _convoy == null:
 		_convoy_of = combat.convoy
 		_convoy = MeshInstance3D.new()
-		_convoy.mesh = StationView.ship_mesh(3)
-		_convoy.material_override = MeshKit.material()
-		Glow.add(_convoy, Color(1.0, 0.7, 0.3, 0.7), 12.0, Vector3(0, 0, 10.5))
+		# A hauler under way, in its owners' colours, bigger than the ones that dock.
+		var baked := Designs.ship(maxi(_convoy_of.faction, Faction.Culture.MANDATE), Designs.MEDIUM, 64.0)
+		_convoy.mesh = baked.mesh
+		Glow.add(_convoy, Color(1.0, 0.7, 0.3, 0.7), 16.0, Vector3(0, 0, baked.stern))
 		add_child(_convoy)
 	if _convoy != null:
 		var at: Combat.Pirate = combat.convoy
 		var up := Vector3.UP if absf(at.forward.y) < 0.99 else Vector3.RIGHT
-		_convoy.transform = Transform3D(Basis.looking_at(at.forward, up).scaled_local(Vector3.ONE * StationView.SHIP_SCALE), at.position)
+		_convoy.transform = Transform3D(Basis.looking_at(at.forward, up), at.position)
 
 	# Badly hurt ships leave a trail of fire.
 	_smoke -= delta

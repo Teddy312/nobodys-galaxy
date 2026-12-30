@@ -89,7 +89,7 @@ static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy,
 static func docking(on: CanvasItem, size: Vector2, flight: Flight, station: Docking) -> void:
 	clear(on, size)
 	var off := flight.position - station.mouth()
-	if Docking.within_hangar(off):
+	if station.shape().within(off):
 		label(on, 3, "DOCK", "", size, Holo.GREEN)
 		Pixel.centred(on, Vector2(size.x / 2.0, 34), "AUTO", 2, Holo.GREEN)
 		Pixel.centred(on, Vector2(size.x / 2.0, 54), "PILOT", 2, Holo.GREEN)
@@ -98,20 +98,22 @@ static func docking(on: CanvasItem, size: Vector2, flight: Flight, station: Dock
 	var slow := flight.velocity.length() <= Docking.DOCK_SPEED
 	label(on, 3, "DOCK", "%dM" % roundi(off.length()), size, Holo.GREEN, Holo.CREAM)
 	var c := Vector2(size.x / 2.0, 42)
-	var door := Rect2(c - Vector2(20, 10), Vector2(40, 20))
-	on.draw_rect(door, Holo.GREEN if lined else Holo.BLUE, false, 1)
+	var frame := Rect2(c - Vector2(20, 10), Vector2(40, 20))
+	on.draw_rect(frame, Holo.GREEN if lined else Holo.BLUE, false, 1)
 	# Facing into the station means facing +Z, so its left is on our right.
-	var dot := c + Vector2(-off.x / Docking.MOUTH.x * 20.0, -off.y / Docking.MOUTH.y * 10.0)
+	var door := station.shape().door
+	var dot := c + Vector2(-off.x / door.x * 20.0, -off.y / door.y * 10.0)
 	dot = dot.clamp(Vector2(4, 16), Vector2(size.x - 4, 64)).round()
 	on.draw_rect(Rect2(dot - Vector2(2, 2), Vector2(4, 4)), Holo.GREEN if lined else Holo.ORANGE)
-	if off.z > 0.0 and not Docking.within_hangar(off):
+	if off.z > 0.0 and not station.shape().within(off):
 		Pixel.centred(on, Vector2(c.x, 66), "WRONG SIDE", 1, Holo.ORANGE)
 	label(on, size.y - 9, "SPD", "OK" if slow else "FAST", size, Holo.ORANGE, Holo.GREEN if slow else Holo.RED)
 
 
 static func lined_up(flight: Flight, station: Docking) -> bool:
 	var off := flight.position - station.mouth()
-	return absf(off.x) < Docking.MOUTH.x and absf(off.y) < Docking.MOUTH.y and flight.forward().z > 0.6
+	var door := station.shape().door
+	return absf(off.x) < door.x and absf(off.y) < door.y and flight.forward().z > 0.6
 
 
 ## The chosen pirate: a plan view with the part being aimed at lit up. Tap to change part.
