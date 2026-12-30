@@ -109,7 +109,7 @@ func _run_all() -> void:
 	var art := func(p: Vector2) -> Vector2: return c.to_canvas(p)
 	var drift: Vector2 = art.call(Cockpit.DRIFT_HIT.get_center())
 	var arm: Vector2 = art.call(Cockpit.ARM_HIT.get_center())
-	var mid: Vector2 = art.call(Vector2(180, 500))
+	var mid: Vector2 = art.call(Cockpit.on_screen(Cockpit.LEFT) * Vector2(46, 44))
 	var start: Vector2 = art.call(Vector2(110, 720))
 
 	c.press(0, start)
@@ -126,11 +126,11 @@ func _run_all() -> void:
 	c.drag(0, art.call(Vector2(100, 250)) + Vector2(150, 0))
 	check(main.flight.stick.x > 0.5, "the left thumb can also steer on the window")
 	c.release(0)
-	c.press(2, art.call(Vector2(60, 570)))
+	c.press(2, art.call(Vector2(57, 700)))
 	check(main.flight.throttle > 0.8, "throttle goes up")
-	c.drag(2, art.call(Vector2(60, 540)))
+	c.drag(2, art.call(Vector2(57, 680)))
 	check(main.flight.throttle == 1.0, "throttle goes to full")
-	c.drag(2, art.call(Vector2(40, 700)))
+	c.drag(2, art.call(Vector2(40, 778)))
 	check(main.flight.throttle == 0.0, "throttle goes to zero")
 	c.release(2)
 	c.press(0, art.call(c.tune_rect().get_center()))
@@ -184,7 +184,7 @@ func _run_all() -> void:
 	c.press(2, art.call(Cockpit.MISSILE_AT))
 	check(c.missile_held and not c.firing and not main.flight.drifting, "missiles have their own button")
 	c.release(2)
-	c.press(2, art.call(Cockpit.on_screen(Cockpit.CENTRE) * Vector2(10, 60)))
+	c.press(2, art.call(Cockpit.on_screen(Cockpit.LEFT) * Vector2(10, 60)))
 	c.release(2)
 	check(c.power == [3, 1, 2] or c.power == [3, 2, 1], "tapping a power column moves a pip into it")
 	c.press(1, arm)
@@ -218,7 +218,7 @@ func _run_all() -> void:
 	c.press(4, seen)
 	c.release(4)
 	check(main.combat.target == second, "tapping a pirate targets it")
-	var screen: Vector2 = art.call(Cockpit.on_screen(Cockpit.LEFT) * Vector2(30, 40))
+	var screen: Vector2 = art.call(Cockpit.on_screen(Cockpit.RIGHT) * Vector2(30, 40))
 	c.press(4, screen)
 	c.release(4)
 	check(Combat.PARTS[main.combat.part] == "GUNS", "tapping the target screen changes the part")
@@ -746,12 +746,12 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	_cruise_for(main, 30.0)
 	var forty: float = main.cruise.speed
 	check(ten > 9000.0 and forty > ten + 25000.0, "there is no top speed (%d then %d M/S)" % [roundi(ten), roundi(forty)])
-	c.press(2, c.to_canvas(Vector2(60, 610)))
+	c.press(2, c.to_canvas(Vector2(57, 732)))
 	_cruise_for(main, 1.0)
 	var held: float = main.cruise.speed
 	_cruise_for(main, 3.0)
 	check(absf(main.cruise.speed - held) < 1.0 and main.cruise.doing == "HOLDING", "throttle in the middle holds the speed")
-	c.drag(2, c.to_canvas(Vector2(40, 700)))
+	c.drag(2, c.to_canvas(Vector2(40, 778)))
 	_cruise_for(main, 5.0)
 	check(main.cruise.speed < held - 5000.0, "throttle down brakes")
 	c.release(2)
@@ -1203,6 +1203,7 @@ func _test_jumps(main: Node, c: Controls) -> void:
 	check(not main.cruise.places().has("kestrel") and main.cruise.places().has("sun"), "the drive knows only what is there")
 	for i in 120:
 		main._physics_process(1.0 / 60.0)
+	e.fuel = 10.0
 	var before := e.fuel
 	e.scoopable = true
 	main.flight.position = system.local("sun") + Vector3(0, 0, 170000)

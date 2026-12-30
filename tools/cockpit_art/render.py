@@ -1,6 +1,9 @@
+# The cockpit, modelled from Jessie's sketch (hexagonal front window, side windows,
+# screen, round radar, screen). Needs `pip install bpy pillow numpy` (Python 3.13).
+#   python render.py /tmp/render.png 2 40
+#   python export.py /tmp/render.png ../../art/cockpit.png
 import bpy, sys, math, random, json
 from mathutils import Matrix, Vector
-DROP=0
 OUT=sys.argv[1]; SS=int(sys.argv[2]); SAMPLES=int(sys.argv[3])  # e.g. render.py /tmp/render.png 2 48
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc=bpy.context.scene
@@ -132,115 +135,129 @@ def light(p,col,power,size=.06,look=None):
 MARK={}
 def mark(name,M,x,y,w,hh,z): MARK[name]=[tuple(M@V(p)) for p in ((x,y,z),(x+w,y,z),(x+w,y+hh,z),(x,y+hh,z))]
 
-# ---------------- the cockpit (x right, y forward, z up, pilot's eyes at the origin) ----------------
-R=[None,random.Random(21),random.Random(34)]
-for side,mir in ((1,False),(2,True)):
-    r=R[side]; X=(lambda p:(-p[0],p[1],p[2])) if mir else (lambda p:p)
-    # wall under the canopy rail
-    M=frame((.37,1.62,-.16),(.24,-1.27,0),(0,0,-1),mir)
-    block(M,-.1,0,1.45,.6,-.05,0,'dark'); greeble(M,0,.035,1.3,.42,0,r,.13,.75)
-    block(M,-.05,-.03,1.4,.055,-.03,.03,'steel',.012)           # rail
-    for i in range(16): cyl(M,.02+i*.085,-.003,.007,.03,.036,'dark',6)
-    for i in range(5): block(M,.10+i*.25,.034,.13,.012,.02,.034,'strip',.003)
-    tube([X(p) for p in ((.40,1.5,-.40),(.45,1.2,-.36),(.47,1.0,-.42),(.53,.6,-.38))],.013,'rubber',ribs=4)
-    tube([X(p) for p in ((.40,1.5,-.44),(.45,1.2,-.42),(.49,.9,-.46),(.53,.6,-.44))],.008,'orange')
-    # side console: top, inner face with a light strip
-    C=frame((.232,1.06,-.60),(-.085,-1,-.03),(1,-.085,.05),mir)
-    C=frame((.232,1.06,-.60),(-.085,-1,-.03),(1,-.085,.05),mir)
-    block(C,-.02,-.02,.95,.42,-.06,0,'hull',.01) 
-    I=frame((.232,1.06,-.63),(-.085,-1,-.03),(0,0,-1),mir)
-    block(I,-.02,0,.95,.6,-.04,0,'dark'); greeble(I,0,.05,.9,.3,0,r,.12,.6)
-    for i in range(7): block(I,.02+i*.13,.012,.10,.016,0,.010,'strip',.004)
-    # canopy strut, its clamps, lights and hose
-    pts=[V(p) for p in ((.345,1.62,-.20),(.385,1.36,.22),(.385,1.10,.52),(.345,.84,.74))]
-    for i in range(3):
-        a,b=pts[i],pts[i+1]; mid=(a+b)/2; along=(b-a); L=along.length
-        S=raw(a,along,V((1,0,0)),False); 
-        if S.col[2].to_3d().dot(-mid)<0: S=raw(a,along,V((-1,0,0)),False); sgn=-1
-        else: sgn=1
-        if mir: S=Matrix.Scale(-1,4,V((1,0,0)))@S
-        block(S,-.02,-.043,L+.04,.086,-.06,0,'hull',.016)
-        block(S,-.02,-.030,L+.04,.060,0,.014,'plate',.008)
-        greeble(S,.03,-.026,L-.06,.052,.012,r,.075,.35,('hull','plate','dark'))
-        for k in range(int(L/.075)): block(S,.03+k*.075,-.0415 if (sgn>0) else .0335,.045,.008,.0,.010,'ledb' if i!=1 else 'amber',.002)
-        block(S,-.03,-.055,.05,.11,-.07,.026,'steel',.010); bolts(S,-.03,-.055,.05,.11,.026,.005)
-        block(S,L*.52,-.049,.028,.098,-.065,.022,'dark',.006)
-    tube([X(p) for p in ((.42,1.60,-.16),(.455,1.34,.22),(.45,1.08,.52),(.40,.82,.76))],.014,'rubber',ribs=3)
-    tube([X(p) for p in ((.30,1.6,-.12),(.335,1.35,.24),(.34,1.12,.49))],.005,'orange')
-    # brace across the side pane
-    a=V((.40,1.30,.27)); b=V((.62,1.05,.02)); S=frame(a,b-a,V((0,.6,1)),mir)
-    block(S,0,-.022,(b-a).length,.044,-.03,.0,'plate',.01); block(S,0,-.022,(b-a).length,.044,0,-.05,'plate',.01)
-# crossbar with warning lights
-B=frame((-.42,1.16,.455),(1,0,0),(0,.35,1)); 
-B=frame((.42,1.16,.455),(-1,0,0),(0,.35,1))
-block(B,0,-.03,.84,.06,-.05,0,'hull',.014); block(B,.05,-.02,.74,.04,0,.010,'plate',.006)
-for i in range(13): block(B,.225+i*.031,-.005,.02,.010,.010,.017,'ledr' if i%6 else 'amber',.002)
-for x in (.09,.71): vent(B,x-.03,-.018,.09,.036,.010,False)
-block(B,.385,-.044,.07,.088,-.03,.02,'steel',.012); bolts(B,.385,-.044,.07,.088,.02)
-# overhead panel
-O=frame((.45,1.04,.70),(-1,0,0),(0,-.75,.42))
-block(O,-.05,0,1.0,.4,-.04,0,'dark'); greeble(O,.0,.012,.9,.26,0,random.Random(8),.12,.85)
-# main dash block and hood
-r=random.Random(5)
-D=frame((.42,1.36,-.235),(-1,0,0),(0,-.55,-.12)); block(D,0,0,.84,.22,-.05,0,'hull',.02)
-greeble(D,.02,.02,.80,.18,0,r,.13,.35)
-F=frame((.42,1.12,-.29),(-1,0,0),(0,-.08,-1)); block(F,0,0,.84,.62,-.12,0,'dark',.02); greeble(F,.0,.02,.84,.52,0,r,.10,.75)
-H=frame((.17,1.20,-.232),(-1,0,0),(0,-.5,-.14)); block(H,0,0,.34,.13,-.05,.020,'plate',.018)
-for i in range(8): block(H,.045+i*.032,.085,.022,.022,.020,.028,'strip' if i<6 else 'off',.003)
-bolts(H,0,0,.34,.13,.020,.006,.018,nx=5,ny=2)
-# monitors
-def monitor(name,c_,yaw,tilt,w,hh,mat,r,bez=.030):
-    rot=Matrix.Rotation(yaw,4,'Z'); u=rot@V((1,0,0)); up=rot@(Matrix.Rotation(tilt,4,'X')@V((0,0,1)))
-    M=frame(V(c_)-u*(w/2)-up*(hh/2),u,up)
-    if M.col[2].to_3d().dot(V(c_))>0:   # face the pilot
-        M=frame(V(c_)+u*(w/2)-up*(hh/2),-u,up)
-    block(M,-bez-.012,-bez-.012,w+2*bez+.024,hh+2*bez+.024,-.10,-.022,'dark',.02)
-    for x,y,a,b in ((-bez,-bez,w+2*bez,bez),(-bez,hh,w+2*bez,bez),(-bez,0,bez,hh),(w,0,bez,hh)): block(M,x,y,a,b,-.05,.012,'plate',.008)
-    nx=5; ny=5
-    for i in range(nx):
-        for y in (-bez/2,hh+bez/2): cyl(M,-bez/2+(w+bez)*i/(nx-1),y,.0055,.012,.018,'steel',6)
-    for j in range(1,ny-1):
-        for x in (-bez/2,w+bez/2): cyl(M,x,-bez/2+(hh+bez)*j/(ny-1),.0055,.012,.018,'steel',6)
-    block(M,0,0,w,hh,-.03,-.006,mat,.001); mark(name,M,0,0,w,hh,-.006); return M
-mc=monitor('centre',(0,1.00,-.50),0,math.radians(-16),.235,.33,'scrC',r)
-ml=monitor('left',(-.292,.97,-.475),math.radians(20),math.radians(-14),.205,.235,'scrL',r)
-mr_=monitor('right',(.292,.97,-.475),math.radians(-20),math.radians(-14),.205,.235,'scrR',r)
-for M,w in ((ml,.205),(mr_,.205)):       # key strips under the side screens
-    block(M,-.02,-.105,w+.04,.066,-.05,.004,'hull',.008); buttons(M,-.008,-.098,w+.016,.052,.004,r,.0195)
-# sloping desk with keypads under the centre screen
-K=frame((.17,.955,-.725),(-1,0,0),(0,-.72,-.38)); block(K,0,0,.34,.24,-.08,0,'hull',.014)
-block(K,.03,.015,.28,.062,0,.010,'plate',.006); mark('fuel',K,.045,.022,.25,.048,.010)
-block(K,.045,.022,.25,.048,.010,.0104,'off',.0001)
-for x in (.03,.175): buttons(K,x,.09,.135,.07,0,r,.0225)
-bolts(K,0,0,.34,.24,0,.006,.012,nx=3,ny=3)
-# floor, ribbed and dark
-FL=frame((.8,1.2,-1.12),(-1,0,0),(0,-1,0)); block(FL,0,0,1.6,1.3,-.05,0,'dark')
-for i in range(26): block(FL,.3,.02+i*.045,1.0,.022,0,.012,'hull',.004)
-for x in (.60,.985): block(FL,x,0,.014,1.2,.012,.02,'strip',.003)
-# pedestal
-P=frame((.12,.80,-.90),(-1,0,0),(0,-1,-.25)); block(P,0,0,.24,.5,-.3,0,'dark',.02); greeble(P,.01,.01,.22,.3,0,r,.08,.5)
-# right console: ARM and DRIFT
-C=frame((.232,1.06,-.60),(-.085,-1,-.03),(1,-.085,.05),False)
-def key(M,name,x,y,w,hh,mat):
-    block(M,x-.018,y-.018,w+.036,hh+.036,0,.016,'plate',.010); bolts(M,x-.018,y-.018,w+.036,hh+.036,.016,.005,.009)
-    block(M,x-.004,y-.004,w+.008,hh+.008,.016,.017,'rubber',.0005); block(M,x,y,w,hh,.010,.034,mat,.010); mark(name,M,x,y,w,hh,.034)
-key(C,'arm',.160,.012,.094,.120,'keyR'); key(C,'drift',.300,.012,.104,.120,'keyO')
-greeble(C,.0,.02,.115,.33,0,random.Random(3),.07,.9); greeble(C,.13,.215,.35,.16,0,random.Random(4),.09,.9)
-greeble(C,.475,.0,.45,.36,0,random.Random(41),.085,.5)
-# left console: throttle
-C=frame((.232,1.06,-.60),(-.085,-1,-.03),(1,-.085,.05),True)
-block(C,.13,.03,.32,.135,0,.014,'plate',.010); bolts(C,.13,.03,.32,.135,.014,.005,.010,nx=5,ny=2)
-block(C,.15,.075,.28,.030,.014,.0145,'rubber',.0003); mark('slot',C,.15,.04,.28,.02,.015)
-for i in range(9): block(C,.155+i*.031,.043,.018,.016,.014,.019,'amber' if i>2 else 'off',.002)
-for i in range(9): block(C,.155+i*.031,.122,.018,.016,.014,.019,'ledb' if i>2 else 'off',.002)
-greeble(C,.0,.02,.115,.33,0,random.Random(13),.07,.9); greeble(C,.13,.18,.35,.19,0,random.Random(14),.09,.9)
-greeble(C,.475,.0,.45,.36,0,random.Random(41),.085,.5)
-# a potted plant and a taped photo make it somebody's ship
-N=raw((-.215,1.115,-.243),(1,0,0),(0,1,0)); cyl(N,0,0,.020,0,.034,'orange',10,.15,.027); cyl(N,0,0,.022,.034,.036,'rubber',10)
-rr=random.Random(6)
-for i in range(11):
-    a=i*2.4; tip=V((-.215+math.cos(a)*rr.uniform(.015,.05),1.115+math.sin(a)*.03,-.243+rr.uniform(.06,.115))); base=V((-.215,1.115,-.21))
-    tube([base,(base+tip)/2+V((0,0,.012)),tip],.0045,'green',6)
+
+# ---------------- Jessie's sketch, laid out in picture pixels (360x780) ----------------
+CY=330.0; F=390/math.tan(math.radians(46))
+def P(px,py,d): return V(((px-180)*d/F, d, (CY-py)*d/F))
+def S(px,d): return px*d/F
+rng=random.Random(12)
+WIN=[(120,72),(240,72),(340,196),(286,500),(74,500),(20,196)]
+def poly(pts,d,thick,mat):
+    """A flat plate with this outline, facing the pilot."""
+    n=len(pts); vs=[P(x,y,d) for x,y in pts]+[P(x,y,d+thick) for x,y in pts]
+    fs=[tuple(range(n)),tuple(range(2*n-1,n-1,-1))]+[(i,(i+1)%n,(i+1)%n+n,i+n) for i in range(n)]
+    add(mat,vs,fs)
+def inside(p,pts):
+    x,y=p; c=False
+    for i in range(len(pts)):
+        (ax,ay),(bx,by)=pts[i],pts[(i+1)%len(pts)]
+        if (ay>y)!=(by>y) and x<ax+(y-ay)*(bx-ax)/(by-ay): c=not c
+    return c
+def panel(px,py,w,h,d): return frame(P(px,py+h,d),(1,0,0),(0,0,1)),S(w,d),S(h,d)
+def fill(pts,d,cell=34,busy=.8,seed=1,mat='dark'):
+    """Back an area with plate and crowd it with hatches, vents and keys."""
+    poly(pts,d,.05,mat); r=random.Random(seed)
+    def cut(x,y,w,h):
+        cs=[(x,y),(x+w,y),(x+w,y+h),(x,y+h),(x+w/2,y+h/2)]
+        ins=sum(inside(c,pts) for c in cs)
+        if ins==5 and max(w,h)<=cell*(1+r.random()*.7):
+            M,ww,hh=panel(x,y,w,h,d-.002); greeble(M,0,0,ww,hh,0,r,9,busy); return
+        if max(w,h)<9 or (ins==0 and max(w,h)<cell): return
+        if w>h: k=w*r.uniform(.4,.6); cut(x,y,k,h); cut(x+k,y,w-k,h)
+        else: k=h*r.uniform(.4,.6); cut(x,y,w,k); cut(x,y+k,w,h-k)
+    xs=[p[0] for p in pts]; ys=[p[1] for p in pts]
+    cut(min(xs),min(ys),max(xs)-min(xs),max(ys)-min(ys))
+def beam(a,b,w,thick=.05,mat='hull',lamps=None,face='plate'):
+    """A strut from a to b, each (px,py,depth), w pixels wide."""
+    A=P(*a); B=P(*b); along=B-A; L=along.length; mid=(A+B)/2; W=S(w,(a[2]+b[2])/2)
+    across=along.cross(mid).normalized()
+    M=frame(A-across*(W/2),along,across)
+    if M.col[1].to_3d().dot(across)<0: M=frame(A+across*(W/2),along,-across)
+    block(M,-W*.3,0,L+W*.6,W,-thick,.0,mat,W*.2)
+    block(M,-W*.15,W*.17,L+W*.3,W*.66,0,.012,face,.008)
+    for i in range(int(L/.07)): cyl(M,.035+i*.07,W*.09,.0042,0,.006,'steel',6); cyl(M,.035+i*.07,W*.91,.0042,0,.006,'steel',6)
+    if lamps:
+        for i in range(int(L/.085)): block(M,.04+i*.085,W*.40,.042,W*.20,.012,.018,lamps,.002)
+    return M,L,W
+def pipe(pts,r,mat,ribs=None): tube([P(*p) for p in pts],S(r,pts[0][2]),mat,10,ribs)
+
+# roof and the two top corners
+fill([(-20,-20),(380,-20),(380,170),(340,196),(240,72),(120,72),(20,196),(-20,170)],1.10,36,.85,3)
+# overhead console, a little nearer than the roof
+M,w,h=panel(112,6,136,48,1.02); block(M,-.01,-.01,w+.02,h+.02,-.06,0,'hull',.014); greeble(M,0,0,w,h,0,random.Random(9),.07,.9)
+light((0,.7,.55),(.55,.72,1),4,.35,(0,1.1,.55))
+light((-.5,.8,.6),(1,.75,.5),1.5,.2,(0,1.1,.5))
+# side windows get one mullion each
+beam((-12,330,1.12),(52,318,1.16),9,.03); beam((372,330,1.12),(308,318,1.16),9,.03)
+# front window frame, as in the sketch
+for a,b,w_,l in (((120,72,1.04),(240,72,1.04),15,'amber'),((240,72,1.04),(340,196,.98),15,'strip'),((120,72,1.04),(20,196,.98),15,'strip'),
+                 ((340,196,.98),(286,500,1.38),19,'ledb'),((20,196,.98),(74,500,1.38),19,'ledb'),((74,500,1.34),(286,500,1.34),13,None)):
+    beam(a,b,w_,.06,lamps=l)
+beam((-20,172,.99),(20,196,.99),13); beam((380,172,.99),(340,196,.99),13)
+for x,y in ((120,72),(240,72),(340,196),(20,196)):
+    M,w,h=panel(x-10,y-10,20,20,.95); block(M,0,0,w,h,-.05,0,'steel',.012); bolts(M,0,0,w,h,0,.005,.008)
+for x,y in ((74,500),(286,500)):
+    M,w,h=panel(x-10,y-9,20,20,1.28); block(M,0,0,w,h,-.05,0,'steel',.012); bolts(M,0,0,w,h,0,.006,.009)
+for s,X in ((1,lambda x:x),(-1,lambda x:360-x)):
+    pipe([(X(108),60,1.0),(X(62),104,.97),(X(14),172,.94),(X(-12),215,.93)],4.5,'rubber',3)
+    pipe([(X(100),52,1.02),(X(50),100,1.0),(X(2),165,.98),(X(-14),190,.96)],2.2,'orange')
+    pipe([(X(10),212,1.0),(X(30),330,1.12),(X(52),430,1.22),(X(64),505,1.3)],2.6,'rubber',4)
+
+# deck between window sill and the curved glare shield
+fill([(74,502),(286,502),(380,600),(380,800),(-20,800),(-20,600)],1.36,30,.6,17,'hull')
+ARC=[(-14,590),(22,566),(70,540),(124,524),(180,519),(236,524),(290,540),(338,566),(374,590)]
+poly(ARC+[(374,800),(-14,800)],1.06,.1,'dark')
+for (ax,ay),(bx,by) in zip(ARC,ARC[1:]):
+    beam((ax,ay,1.02),(bx,by,1.02),13,.07,'hull')
+    beam((ax,ay+9,1.01),(bx,by+9,1.01),3,.02,'strip',face='strip')
+# the side edges running from the sill out of the picture
+beam((74,500,1.30),(-22,596,1.0),12,.06,lamps='amber'); beam((286,500,1.30),(382,596,1.0),12,.06,lamps='amber')
+
+# dashboard face
+fill([(-20,588),(22,573),(122,538),(238,538),(338,573),(380,588),(380,800),(-20,800)],1.03,30,.8,23)
+# annunciator row under the hood, above the radar
+M,w,h=panel(136,531,88,14,.985); block(M,-.008,-.006,w+.016,h+.012,-.04,0,'plate',.006)
+for i in range(8): block(M,.004+i*w/8,.006,w/8-.007,h-.012,0,.007,['ledb','strip','off','ledg','off','amber','ledr','off'][i],.002)
+# two screens, as sketched
+def screen(x,y,w,h,mat):
+    M,ww,hh=panel(x,y,w,h,.97); b=S(7,.97)
+    block(M,-b-.008,-b-.008,ww+2*b+.016,hh+2*b+.016,-.07,-.018,'dark',.014)
+    for a_,c_,e,g in ((-b,-b,ww+2*b,b),(-b,hh,ww+2*b,b),(-b,0,b,hh),(ww,0,b,hh)): block(M,a_,c_,e,g,-.04,.012,'plate',.007)
+    bolts(M,-b,-b,ww+2*b,hh+2*b,.012,.0055,b/2,nx=4,ny=4)
+    block(M,0,0,ww,hh,-.03,-.004,mat,.001)
+screen(18,578,92,88,'scrL'); screen(250,578,92,88,'scrL')
+# round radar
+M,w,h=panel(126,564,108,108,.95); c=w/2
+cyl(M,c,c,c,-.08,-.01,'dark',40,.08); cyl(M,c,c,c*.86,-.03,-.002,'scrR',40,.02)
+def ring(rad,thick,z,mat):
+    tube([M@V((c+math.cos(a*math.tau/32)*rad,c+math.sin(a*math.tau/32)*rad,z)) for a in range(34)],thick,mat,10)
+ring(c*.93,c*.075,0,'steel'); ring(c*1.02,c*.035,-.012,'plate')
+for i in range(12):
+    a=i*math.tau/12+.26; cyl(M,c+math.cos(a)*c*.93,c+math.sin(a)*c*.93,.0048,.004,.015,'dark',6)
+
+# lower console: throttle, keys, ARM and DRIFT
+def key(x,y,w,h,mat):
+    M,ww,hh=panel(x,y,w,h,.93); e=S(5,.93)
+    block(M,-e,-e,ww+2*e,hh+2*e,-.04,.012,'plate',.009); bolts(M,-e,-e,ww+2*e,hh+2*e,.012,.0045,e/2)
+    block(M,0,0,ww,hh,.006,.03,mat,.009)
+key(262,691,78,30,'keyR'); key(262,734,78,34,'keyO')
+M,w,h=panel(30,686,54,88,.93); block(M,0,0,w,h,-.05,.006,'plate',.012); bolts(M,0,0,w,h,.006,.005,.009,nx=3,ny=4)
+block(M,w*.40,h*.08,w*.20,h*.84,.006,.0065,'rubber',.0003)
+for i in range(8): block(M,w*.14,h*.1+i*h*.104,w*.16,h*.055,.006,.012,'amber' if i<5 else 'off',.002); block(M,w*.70,h*.1+i*h*.104,w*.16,h*.055,.006,.012,'ledb' if i<5 else 'off',.002)
+M,w,h=panel(124,683,112,19,.95); block(M,0,0,w,h,-.04,.008,'plate',.006); block(M,.008,.006,w-.016,h-.012,.008,.0085,'off',.0001)
+M,w,h=panel(112,710,136,62,.95); block(M,0,0,w,h,-.05,0,'hull',.012)
+for i in range(3): buttons(M,.008+i*w/3,.008,w/3-.012,h-.016,0,rng,.02)
+# thick conduits either side of the radar, and low along the console
+for X in (lambda x:x,lambda x:360-x):
+    pipe([(X(119),545,1.0),(X(117),600,.96),(X(119),650,.95),(X(106),690,.93),(X(100),740,.91),(X(104),800,.89)],4.0,'rubber',3)
+    pipe([(X(127),560,1.0),(X(124),640,.99),(X(112),700,.96),(X(108),800,.93)],1.8,'orange')
+    pipe([(X(-16),640,.96),(X(12),680,.92),(X(18),720,.9),(X(8),800,.86)],6.0,'rubber',4)
+# somebody's ship
+N=raw(P(146,520,1.0),(1,0,0),(0,1,0)); cyl(N,0,0,S(7,1),0,S(12,1),'orange',10,.15,S(9,1))
+rr=random.Random(6); base=P(146,510,1.0)
+for i in range(9):
+    a=i*2.4; tip=base+V((math.cos(a)*S(rr.uniform(4,13),1),math.sin(a)*.02,S(rr.uniform(8,22),1)))
+    tube([base,(base+tip)/2+V((0,0,.008)),tip],S(1.4,1),'green',6)
 for name,(vs,fs) in GEO.items():
     me=bpy.data.meshes.new(name); me.from_pydata(vs,[],fs); me.materials.append(MAT[name]); me.update()
     import bmesh
@@ -257,13 +274,8 @@ light((0,1.75,.1),(.35,.55,1),9,.8,(0,.8,-.1))
 wd=bpy.data.worlds.new('w'); sc.world=wd; wd.use_nodes=True; wd.node_tree.nodes['Background'].inputs[0].default_value=(.10,.14,.26,1); wd.node_tree.nodes['Background'].inputs[1].default_value=.3
 
 cam=bpy.data.cameras.new('c'); cam.sensor_fit='VERTICAL'; cam.angle=math.radians(92); cam.clip_start=.01; co=bpy.data.objects.new('c',cam); sc.collection.objects.link(co); sc.camera=co
-co.rotation_euler=(math.radians(90-8),0,0)
-# Lens shift: DROP rows the whole picture sits lower than the eye would centre it.
-cam.shift_y=DROP/780
+co.rotation_euler=(math.radians(90),0,0); cam.shift_y=(CY-390)/780
 sc.render.engine='CYCLES'; sc.cycles.samples=SAMPLES; sc.cycles.use_denoising=True; sc.cycles.max_bounces=5; sc.cycles.device='CPU'
 sc.render.film_transparent=True; sc.render.resolution_x=360*SS; sc.render.resolution_y=780*SS; sc.view_settings.view_transform='Standard'; sc.view_settings.exposure=.35
 sc.render.image_settings.file_format='PNG'; sc.render.image_settings.color_mode='RGBA'; sc.render.filepath=OUT
-from bpy_extras.object_utils import world_to_camera_view as w2c
-bpy.context.view_layer.update()
-json.dump({k:[[p.x*360,(1-p.y)*780] for p in (w2c(sc,co,V(q)) for q in v)] for k,v in MARK.items()},open(OUT.replace('.png','.json'),'w'))
 bpy.ops.render.render(write_still=True)

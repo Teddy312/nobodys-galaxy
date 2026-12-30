@@ -95,10 +95,13 @@ void sky() {
 		float wide = asin(min(1.0 / sun_far, 0.99));
 		float edge = cos(wide);
 		float disc = smoothstep(cos(wide * 1.06), edge, sun);
-		// Close up the face is mottled, so it does not read as a flat white wall.
-		float face = 1.0 - smoothstep(3.0, 14.0, sun_far) * (0.55 - 0.7 * paint(grain, ray, 7.0));
-		color = mix(color, sun_tint * face, disc);
-		color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * 0.5;
+		// Close up it is a deep, mottled ball with a darker rim, not a flat white wall.
+		float near = 1.0 - smoothstep(3.0, 14.0, sun_far);
+		float rim = clamp((sun - edge) / (1.0 - edge), 0.0, 1.0);
+		float grains = paint(grain, ray, 5.0) * 0.6 + paint(grain, ray, 19.0) * 0.4;
+		vec3 ball = mix(sun_tint * vec3(0.85, 0.42, 0.12), sun_tint * vec3(1.05, 0.85, 0.45), smoothstep(0.38, 0.68, grains)) * (0.6 + 0.4 * sqrt(rim));
+		color = mix(color, mix(sun_tint, ball, near), disc);
+		color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * mix(0.5, 0.22, 1.0 - smoothstep(3.0, 14.0, sun_far));
 		if (moon_in_front) {
 			color = body(ray, color, planet_dir, planet_far, false);
 			color = body(ray, color, moon_dir, moon_far, true);

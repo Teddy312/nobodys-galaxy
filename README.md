@@ -12,12 +12,12 @@ paid, upgrade.
 - Left edge: throttle.
 - Hold DRIFT: keep sliding the same way while the nose turns. Tap it to lock
   drift on, so the right thumb is free to fire; tap again to let go.
-- Middle monitor: swipe between ship, map, comms, trade and fleet.
+- Left screen: swipe between ship, map, comms, trade and fleet.
 - ARM: switch the dashboard to combat controls, and back. Pirates arrive a few
   seconds after the first time you arm.
 - FIRE (hold) and MSL. Aim assist bends shots onto a pirate near the gunsight.
-- Tap a pirate to target it. Tap the left monitor to aim at hull, guns or engines.
-- Middle monitor when armed: tap a column to move power to weapons, shields or engines.
+- Tap a pirate to target it. Tap the right screen to aim at hull, guns or engines.
+- Left screen when armed: tap a column to move power to weapons, shields or engines.
 - TUNE: change how the ship handles, and the sound and music volume, while
   flying. Settings are saved.
 
@@ -92,7 +92,12 @@ capital system.
   one, then fly (or cruise) to your system's gate and through the ring. A course
   several jumps long is taken one gate at a time.
 - Every system has its own station, outpost, sun, planets, owner and prices.
-- Unsettled stars cannot be reached yet.
+- Stars without gates are reached with **JUMP**: up to 17 light years at a time,
+  burning fuel from a 50 light year tank. You arrive beside the sun. The map shows
+  the reach of one jump as a ring, and plots a way through gates and jumps.
+- Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
+  Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
+- About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 500 galaxies.
 
 ## Trading, jobs and upgrades
 

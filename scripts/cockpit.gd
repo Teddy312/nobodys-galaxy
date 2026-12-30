@@ -4,34 +4,36 @@ class_name Cockpit
 extends RefCounted
 
 const ART := Vector2(360, 780)
-const VIEW_ROWS := 612.0   ## the windows end above this row
-const AIM := Vector2(180, 306)
+const VIEW_ROWS := 600.0   ## the windows end above this row
+const SILL := 500.0        ## the bottom of the front window
+const AIM := Vector2(180, 330)
 
-## The three monitors: left edge, width, height, and the middle row at each side
-## (the outer two are turned towards the pilot, so their picture runs on a slant).
-const LEFT := {"x": 33.0, "w": 77.0, "h": 88.0, "left": 519.5, "right": 507.5}
-const CENTRE := {"x": 139.0, "w": 82.0, "h": 120.0, "left": 517.0, "right": 517.0}
-const RIGHT := {"x": 250.0, "w": 77.0, "h": 88.0, "left": 507.5, "right": 519.5}
+## The instruments: left edge, width, height, and the middle row at each side.
+## The pages and the power columns are on the left, the radar is the round one in
+## the middle, and the course, the dock and the target are on the right.
+const LEFT := {"x": 18.0, "w": 92.0, "h": 88.0, "left": 622.0, "right": 622.0}
+const RADAR := {"x": 136.0, "w": 88.0, "h": 88.0, "left": 618.0, "right": 618.0}
+const RIGHT := {"x": 250.0, "w": 92.0, "h": 88.0, "left": 622.0, "right": 622.0}
 
-const ARM_CAP := [Vector2(269, 561), Vector2(317, 561), Vector2(328, 586), Vector2(275, 586)]
-const DRIFT_CAP := [Vector2(278, 600), Vector2(334, 600), Vector2(352, 640), Vector2(287, 639)]
-const ARM_HIT := Rect2(258, 548, 90, 42)
-const DRIFT_HIT := Rect2(262, 592, 98, 58)
-const FIRE_AT := Vector2(318, 697)
+const ARM_CAP := [Vector2(262, 691), Vector2(340, 691), Vector2(340, 721), Vector2(262, 721)]
+const DRIFT_CAP := [Vector2(262, 734), Vector2(340, 734), Vector2(340, 768), Vector2(262, 768)]
+const ARM_HIT := Rect2(250, 678, 104, 50)
+const DRIFT_HIT := Rect2(250, 730, 104, 50)
+const FIRE_AT := Vector2(318, 530)
 const FIRE_RADIUS := 35.0
-const MISSILE_AT := Vector2(256, 690)
+const MISSILE_AT := Vector2(258, 546)
 const MISSILE_RADIUS := 21.0
 
 ## Asks the station to let you in; shown when one is near.
-const DOCK_HIT := Rect2(206, 354, 80, 22)
+const DOCK_HIT := Rect2(206, 378, 80, 22)
 ## Starts and stops super cruise. The autopilot button uses the docking button's place.
-const CRUISE_HIT := Rect2(74, 354, 80, 22)
-const JUMP_HIT := Rect2(206, 354, 80, 22)
+const CRUISE_HIT := Rect2(74, 378, 80, 22)
+const JUMP_HIT := Rect2(206, 378, 80, 22)
 
-const THROTTLE_LOW := Vector2(49, 655)
-const THROTTLE_HIGH := Vector2(76, 567)
-const THROTTLE_HIT := Rect2(0, 548, 98, 132)
-const THROTTLE_READOUT := Rect2(134, 607, 93, 19)
+const THROTTLE_LOW := Vector2(57, 766)
+const THROTTLE_HIGH := Vector2(57, 698)
+const THROTTLE_HIT := Rect2(16, 676, 88, 104)
+const THROTTLE_READOUT := Rect2(124, 683, 112, 19)
 
 ## A left thumb anywhere left of this, off every control, steers.
 const STEER_EDGE := 228.0
