@@ -249,15 +249,11 @@ func shift(by: Vector3) -> void:
 
 ## Everything that stops pirates and shots.
 func obstacles() -> Array[Node3D]:
+	# The station's ships are not here: shots hit them in Combat, as ships that can be hurt.
 	var out: Array[Node3D] = bulk.duplicate()
 	for rock in rocks:
 		if rock.visible:
 			out.append(rock)
-	var flying := docking.traffic.ships
-	for i in mini(ships.size(), flying.size()):
-		# Only the ones outside: nobody fights in the hangar.
-		if flying[i].state != Traffic.State.AWAY and flying[i].position.z < 0.0:
-			out.append(ships[i])
 	return out
 
 

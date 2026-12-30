@@ -15,6 +15,12 @@ const CLEAR := 650.0                          ## this far out from the entrance 
 ## How far out ships light their drives when leaving, and drop out when arriving.
 const JUMP_NEAR := 2200.0
 const JUMP_FAR := 3200.0
+const FLEE := [70.0, 78.0, 52.0, 44.0]      ## top speed of each kind under attack
+const LABELS := ["SHUTTLE", "ESCORT", "FREIGHTER", "HAULER"]
+## Kestrel is the Combine's, so most of its callers are too.
+const CALLERS := [1, 1, 2, 1, 0, 1, 4, 1, 2, 1, 3]
+const NAMES := ["DAWN", "LEDGER", "MARGIN", "PATIENCE", "SPARROW", "TALLY", "AMBER", "VESTA", "HOPE",
+	"ODDS", "LANTERN", "BRIAR", "CINDER", "ROOK", "PROFIT", "MERCY", "HALCYON", "WREN", "SABLE", "ORCHID"]
 
 
 class Ship:
@@ -27,6 +33,9 @@ class Ship:
 	var path := PackedVector3Array()
 	var leg := 0
 	var speed := 0.0
+	var faction := 1
+	var name := ""
+	var fleeing := false
 
 
 var ships: Array[Ship] = []
@@ -39,6 +48,8 @@ func _init(seed := 11) -> void:
 	for i in SHIPS:
 		var ship := Ship.new()
 		ship.kind = i % KINDS
+		ship.faction = CALLERS[i % CALLERS.size()]
+		ship.name = "%s %d" % [NAMES[i % NAMES.size()], 2 + (i * 7) % 90]
 		ships.append(ship)
 		if i % 4 == 3:
 			ship.state = State.AWAY
@@ -107,6 +118,31 @@ func docked_count() -> int:
 		if ship.state == State.PARKED:
 			count += 1
 	return count
+
+
+## Under attack: drop everything and run for open space.
+func flee(ship: Ship) -> void:
+	if ship.fleeing or ship.state == State.AWAY:
+		return
+	if ship.pad >= 0:
+		_taken.erase(ship.pad)
+		ship.pad = -1
+	ship.fleeing = true
+	ship.state = State.LEAVING
+	ship.path = PackedVector3Array([ship.position, _jump_point(-1.0 if ship.position.x < 0.0 else 1.0)])
+	ship.leg = 1
+
+
+## Shot down. Another ship takes its place in the traffic later.
+func destroy(ship: Ship) -> void:
+	if ship.pad >= 0:
+		_taken.erase(ship.pad)
+		ship.pad = -1
+	ship.state = State.AWAY
+	ship.fleeing = false
+	ship.speed = 0.0
+	ship.wait = _rng.randf_range(60.0, 140.0)
+	ship.name = "%s %d" % [NAMES[_rng.randi() % NAMES.size()], _rng.randi_range(2, 91)]
 
 
 func step(delta: float) -> void:
@@ -193,6 +229,9 @@ func _move(ship: Ship, delta: float) -> void:
 	if ship.position.z < -CLEAR:
 		wanted = RUN
 		brake = 80.0
+	if ship.fleeing:
+		wanted = FLEE[ship.kind]
+		brake = 30.0
 	ship.speed = move_toward(ship.speed, wanted, delta * brake)
 	var step := ship.speed * delta
 	if off.length() > 0.5:
@@ -218,4 +257,5 @@ func _move(ship: Ship, delta: float) -> void:
 		ship.basis = basis
 	else:
 		ship.state = State.AWAY
+		ship.fleeing = false
 		ship.wait = _rng.randf_range(1.0, 8.0)

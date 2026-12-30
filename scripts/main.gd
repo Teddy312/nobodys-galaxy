@@ -25,6 +25,15 @@ var rng := RandomNumberGenerator.new()
 var _ambush_due := false       ## this trip has not been looked over by pirates yet
 var _ambush_at := AMBUSH_NEAR  ## how far along they are waiting
 var _towing := false
+## Pirates keep their distance from the two places.
+const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0}
+const PATROL_REACH := 3500.0     ## Kestrel's patrol does not go further than this to fetch you
+const PATROL_AFTER := 6.0        ## seconds from the crime to the patrol's arrival
+const PATROL_AGAIN := 30.0       ## and before another one, if you shoot them down
+const ANSWER_TIME := 10.0        ## how long they wait for you to pay
+
+var patrol_due := -1.0
+var answer_left := 0.0
 
 var _view := SubViewport.new()
 var _screen := TextureRect.new()
@@ -61,6 +70,8 @@ func _ready() -> void:
 	controls.combat = combat
 	controls.docking = docking
 	controls.cruise = cruise
+	controls.settle = settle
+	controls.answer_left = func() -> float: return answer_left
 	space.cruise = cruise
 	cruise.system = docking.system
 	layer.add_child(controls)
@@ -85,7 +96,10 @@ func _begin(fresh: Economy) -> void:
 	docking.system.time = economy.clock
 	controls.economy = economy
 	hangar.economy = economy
+	combat.leave()
+	combat.forgive()
 	combat.repair()
+	patrol_due = -1.0
 	combat.hull = economy.hull
 	combat.ammo = economy.ammo
 	_upgrades()
@@ -154,6 +168,9 @@ func _station_takes_over() -> void:
 	controls.tuning_open = false
 	controls.set_armed(false)
 	combat.leave()
+	patrol_due = -1.0
+	controls.card_time = 0.0
+	controls.hunting = false
 	controls.damage.clear()
 	controls.flash = 0.0
 
@@ -245,12 +262,14 @@ func _physics_process(delta: float) -> void:
 	if docking.inside:
 		cruise.stop()
 		# No fighting indoors, and pirates do not follow you in.
-		if combat.fighting() or combat.countdown >= 0.0 or controls.armed:
+		if combat.fighting() or combat.countdown >= 0.0 or controls.armed or not combat.civilians.is_empty():
 			controls.set_armed(false)
 			combat.leave()
 		combat.fade_message(delta)
 	elif not controls.tuning_open:
 		# The fight waits while the tuning panel is open.
+		combat.watch(space.docking.traffic, docking.mouth(), delta)
+		_police(delta)
 		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())
 		combat_view.advance(combat, delta, flight.position)
 		_feel()
@@ -298,13 +317,23 @@ func _trouble() -> void:
 			docking.park(flight, "kestrel")
 			economy.port = "kestrel"
 			economy.look()
-			_parked(["WE PICKED UP YOUR POD.", "INSURANCE GAVE YOU A NEW HULL.", "THE CARGO IS GONE."])
+			var news := ["WE PICKED UP YOUR POD.", "INSURANCE GAVE YOU A NEW HULL.", "THE CARGO IS GONE."]
+			if economy.law.wanted():
+				news[2] = "CARGO GONE, BOUNTY PAID: %d" % economy.settle_fine()
+			_parked(news)
 		return
+	var home := flight.position.distance_to(docking.mouth())
+	var away := flight.position.distance_to(docking.picket())
+	# Close to a station, pirates stay away. Armed, they find you once you are clear of it.
+	if home < PATROLLED.kestrel or away < PATROLLED.picket:
+		if combat.ambush == 0:
+			combat.countdown = -1.0
+	elif controls.armed and controls.hunting:
+		controls.hunting = false
+		combat.provoke()
 	# Disarmed and clear: nobody else comes looking.
 	if not controls.armed and not combat.fighting() and combat.ambush == 0:
 		combat.countdown = -1.0
-	var home := flight.position.distance_to(docking.mouth())
-	var away := flight.position.distance_to(docking.picket())
 	var gone := home if economy.port == "kestrel" else away
 	if _ambush_due and minf(home, away) > AMBUSH_CLEAR and gone / (home + away) > _ambush_at:
 		_ambush_due = false
@@ -317,6 +346,90 @@ func _trouble() -> void:
 					cruise.drop(flight)
 					if was:
 						_dropped("PULLED OUT! ARM OR RUN")
+
+
+## Kestrel's law: sends the patrol out, and runs the clock on its offer.
+func _police(delta: float) -> void:
+	var near := flight.position.distance_to(docking.mouth()) < PATROL_REACH
+	if combat.hold_fire:
+		answer_left -= delta
+		if answer_left <= 0.0 or not combat.patrolled():
+			combat.hold_fire = false
+			if combat.patrolled():
+				combat.say("PATROL OPENS FIRE")
+	if not economy.law.wanted() or combat.patrolled() or not near or combat.lost > 0.0 or cruise.cruising():
+		return
+	if patrol_due < 0.0:
+		patrol_due = PATROL_AFTER
+	patrol_due -= delta
+	if patrol_due > 0.0:
+		return
+	patrol_due = -1.0
+	_send_patrol()
+
+
+func _send_patrol() -> void:
+	# They come out from the station's side of you.
+	var back := (docking.mouth() + Vector3(0, 0, -200) - flight.position).normalized()
+	if back == Vector3.ZERO:
+		back = Vector3.BACK
+	var side := back.cross(Vector3.UP).normalized()
+	var spot := flight.position + back * 420.0
+	combat.call_patrol([spot + side * 70.0, spot - side * 70.0, spot + back * 60.0], flight.position)
+	combat.hold_fire = true
+	answer_left = ANSWER_TIME
+	combat.say("PATROL: PAY OR WE FIRE")
+
+
+## The player pays what they owe.
+func settle() -> void:
+	var paid := economy.settle_fine()
+	combat.stand_down()
+	combat.forgive()
+	patrol_due = -1.0
+	controls.card_time = 0.0
+	combat.say("PAID %d CR. MOVE ALONG" % paid)
+	sound.play("cleared")
+	save()
+
+
+## A shot of yours landed on somebody who is not a pirate.
+func _offence(p: Combat.Pirate) -> void:
+	if p.civil != null:
+		docking.traffic.flee(p.civil)
+		if p.charged:
+			return
+		if p.hits < Law.WARNING and p.alive():
+			combat.say("%s: CEASE FIRE!" % p.name)
+			return
+		p.charged = true
+		economy.law.assault(p.faction)
+		combat.say("ASSAULT. BOUNTY %d CR" % economy.law.fine)
+	else:
+		# Firing on the patrol ends the talking.
+		combat.hold_fire = false
+		if p.charged or (p.hits < Law.WARNING and p.alive()):
+			return
+		p.charged = true
+		economy.law.patrol_assault()
+	if docking.cleared_for == "kestrel":
+		docking.cleared = false
+	sound.play("warning")
+	save()
+
+
+func _shot_down(p: Combat.Pirate) -> void:
+	if p.civil != null:
+		docking.traffic.destroy(p.civil)
+		economy.law.destroyed(p.faction)
+		combat.say("%s DESTROYED. BOUNTY %d" % [p.name, economy.law.fine])
+	elif p.patrol:
+		economy.law.patrol_destroyed()
+		patrol_due = PATROL_AGAIN
+	else:
+		economy.law.pirate_down()
+		combat.say("SALVAGE +%d CR" % economy.killed())
+	save()
 
 
 static func ambush_chance(value: int) -> float:
@@ -369,7 +482,9 @@ func _feel() -> void:
 				sound.play("boom", maxf(near, 0.4))
 				controls.damage.shake(7.0 * near * near)
 				Input.vibrate_handheld(80)
-				combat.say("SALVAGE +%d CR" % economy.killed())
+				_shot_down(event[2])
+			"struck":
+				_offence(event[2])
 			"wave":
 				sound.play("warning")
 			"hit":

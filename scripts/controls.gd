@@ -27,6 +27,10 @@ var firing := false
 var missile_held := false
 var drift_locked := false    ## a tap on DRIFT keeps it on, leaving the thumb free to fire
 var top_inset := 0.0        ## canvas units hidden by a camera notch
+var settle: Callable        ## pays the bounty
+var card_time := 0.0        ## seconds the bounty card stays up after a refusal
+var answer_left: Callable   ## seconds the patrol still waits
+var hunting := false        ## armed near a station: pirates find you once you are clear
 
 var _stick_finger := -1
 var _stick_origin := Vector2.ZERO
@@ -116,6 +120,7 @@ func _input(event: InputEvent) -> void:
 
 func tick(delta: float) -> void:
 	_drift_time += delta
+	card_time = maxf(card_time - delta, 0.0)
 	for finger in _taps:
 		_taps[finger][1] += delta
 
@@ -129,6 +134,9 @@ func press(finger: int, at: Vector2) -> void:
 		return
 	if tuning_open:
 		_press_tuning(art)
+		return
+	if card_shown() and pay_rect().grow(4).has_point(art):
+		settle.call()
 		return
 	if cruise_shown() and Cockpit.CRUISE_HIT.has_point(art):
 		_press_cruise()
@@ -150,6 +158,11 @@ func press(finger: int, at: Vector2) -> void:
 		set_armed(not armed)
 		return
 	if not cruise.active() and docking.can_hail(flight) and Cockpit.DOCK_HIT.has_point(art):
+		if docking.in_reach(flight) == "kestrel" and economy.law.wanted():
+			card_time = 8.0
+			combat.say("REFUSED: YOU HAVE A BOUNTY")
+			sound.play("deny")
+			return
 		docking.hail(flight)
 		combat.say("CLEARED TO DOCK" if docking.cleared_for == "kestrel" else "PICKET: COME ON DOWN")
 		sound.play("cleared")
@@ -202,7 +215,7 @@ func cruise_shown() -> bool:
 ## Why the drive will not engage here, or "".
 func cruise_blocked() -> String:
 	if combat.fighting() or combat.countdown >= 0.0:
-		return "PIRATES TOO CLOSE"
+		return "PATROL TOO CLOSE" if combat.patrolled() else "PIRATES TOO CLOSE"
 	var lock := cruise.locked_by(flight.position, flight.forward())
 	if lock != "":
 		if StarSystem.BODIES.has(lock):
@@ -251,23 +264,56 @@ func set_armed(value: bool) -> void:
 		if finger >= 0:
 			release(finger)
 	armed = value
-	if armed:
+	hunting = armed
+	if armed and _clear_of_stations():
+		hunting = false
 		combat.provoke()
 	sound.play("arm" if armed else "disarm")
 	Input.vibrate_handheld(30)
 
 
-## A quick tap on a pirate picks it as the target.
+func _clear_of_stations() -> bool:
+	return flight.position.distance_to(docking.mouth()) >= Main.PATROLLED.kestrel \
+		and flight.position.distance_to(docking.picket()) >= Main.PATROLLED.picket
+
+
+func card_shown() -> bool:
+	return active and economy != null and economy.law.wanted() and (combat.patrolled() or card_time > 0.0)
+
+
+func pay_rect() -> Rect2:
+	return Rect2(80, top_row() + 112, 200, 34)
+
+
+func _draw_card() -> void:
+	if not card_shown():
+		return
+	var short := economy.law.fine > economy.credits
+	var r := pay_rect()
+	Pixel.plate(self, r, Color("#b8551a"), Color("#ffb340"), Color("#5a2408"))
+	var top := "SURRENDER: ALL CR AND CARGO" if short else "PAY BOUNTY: %d CR" % economy.law.fine
+	Pixel.centred(self, r.get_center() + Vector2(0, -6), top, 1, Holo.CREAM)
+	var under := "OR RUN, OR FIGHT"
+	if combat.hold_fire:
+		under = "THEY FIRE IN %dS" % ceili(answer_left.call())
+	Pixel.centred(self, r.get_center() + Vector2(0, 7), under, 1, Holo.CREAM)
+
+
+## A quick tap on a ship picks it as the target.
 func _tap(at: Vector2) -> void:
 	var best: Combat.Pirate = null
 	var best_distance := 45.0 * art_scale()
-	for p in combat.pirates:
+	for p in combat.everyone():
 		var seen: Variant = _project(p.position)
 		if seen != null and at.distance_to(seen) < best_distance:
 			best = p
 			best_distance = at.distance_to(seen)
 	if best != null:
-		combat.target = best
+		# Tapping a bystander again lets them go.
+		if best.civil != null and combat.target == best:
+			combat.target = combat.pirates[0] if not combat.pirates.is_empty() else null
+		else:
+			combat.target = best
 		sound.play("target")
 
 
@@ -372,6 +418,7 @@ func _draw() -> void:
 	damage.draw_console(self)
 	_draw_controls()
 	_draw_hud()
+	_draw_card()
 	damage.draw_alarm(self, combat, top_row())
 	if active:
 		_button(tune_rect(), "BACK" if tuning_open else "TUNE", Holo.BLUE)
@@ -391,7 +438,7 @@ func _draw_monitors() -> void:
 		if screen == Cockpit.RIGHT:
 			Screens.radar(self, glass, flight, space, combat)
 		elif screen == Cockpit.LEFT:
-			if armed:
+			if armed or (combat.target != null and combat.target.civil != null and not docking.cleared):
 				Screens.target(self, glass, flight, combat)
 			elif docking.cleared or docking.phase != Docking.Phase.FREE:
 				Screens.docking(self, glass, flight, docking)
@@ -574,7 +621,10 @@ func _bar(at: Vector2, text: String, amount: float, color: Color) -> void:
 ## Boxes round the pirates, and a diamond where to shoot the chosen one.
 func _draw_pirates() -> void:
 	var s := art_scale()
-	for p in combat.pirates:
+	var marked: Array[Combat.Pirate] = combat.pirates.duplicate()
+	if combat.target != null and combat.target.civil != null:
+		marked.append(combat.target)
+	for p in marked:
 		var at: Variant = _project(p.position)
 		if at == null:
 			continue
@@ -582,22 +632,29 @@ func _draw_pirates() -> void:
 		var distance := flight.position.distance_to(p.position)
 		var half := clampf(2600.0 / distance, 9.0, 40.0) * s
 		var color := Holo.RED if chosen else Color(Holo.RED, 0.55)
+		if p.civil != null:
+			color = Holo.CYAN
+		elif p.patrol and combat.hold_fire:
+			color = Holo.ORANGE
 		for x in [-1.0, 1.0]:
 			for y in [-1.0, 1.0]:
 				var corner: Vector2 = at + Vector2(x, y) * half
 				draw_line(corner, corner - Vector2(x * half * 0.45, 0), color, s * (2.0 if chosen else 1.0))
 				draw_line(corner, corner - Vector2(0, y * half * 0.45), color, s * (2.0 if chosen else 1.0))
+		if chosen and (p.patrol or p.civil != null):
+			var who := p.name if p.civil == null else "%s %s" % [Law.SHORT[p.faction], p.name]
+			Pixel.centred(self, at + Vector2(0, -half - 7 * s), who, int(maxf(s, 1.0)), color)
 		if chosen:
 			var width := half * 2.0
 			draw_rect(Rect2(at + Vector2(-half, half + 3 * s), Vector2(width * p.health("HULL"), 3 * s)), Holo.GREEN)
-			draw_rect(Rect2(at + Vector2(-half, half + 7 * s), Vector2(width * p.shield / 40.0, 2 * s)), Holo.CYAN)
+			draw_rect(Rect2(at + Vector2(-half, half + 7 * s), Vector2(width * p.shield / p.full_shield, 2 * s)), Holo.CYAN)
 			if armed and distance < 450.0:
 				var lead: Variant = _project(Combat.lead(flight.position, p.position, p.velocity, Combat.SHOT_SPEED))
 				if lead != null:
 					var d := 6.0 * s
 					draw_polyline(PackedVector2Array([lead + Vector2(0, -d), lead + Vector2(d, 0), lead + Vector2(0, d),
 						lead + Vector2(-d, 0), lead + Vector2(0, -d)]), Holo.ORANGE, 2 * s)
-	if combat.target != null:
+	if combat.target != null and combat.target.civil == null:
 		_pointer(combat.target.position, Holo.RED)
 
 

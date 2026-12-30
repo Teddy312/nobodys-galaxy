@@ -69,12 +69,12 @@ func _wave(at: Vector3, size: float, life: float) -> void:
 
 
 ## A small, mean, low-poly raider, nose towards -Z, about 16 wide.
-func _build_ship() -> Node3D:
+func _build_ship(patrol := false) -> Node3D:
 	var ship := Node3D.new()
 	var model := Node3D.new()
 	model.scale = Vector3.ONE * 1.4
 	ship.add_child(model)
-	var hull := _lit(Color("#d06a44"))
+	var hull := _lit(Color("#6fb0ff") if patrol else Color("#d06a44"))
 	var dark := _lit(Color("#7c8296"))
 	var body := PrismMesh.new()
 	body.size = Vector3(5, 14, 3)
@@ -132,7 +132,7 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 			_ships.erase(p)
 	for p in combat.pirates:
 		if not _ships.has(p):
-			_ships[p] = _build_ship()
+			_ships[p] = _build_ship(p.patrol)
 		var ship: Node3D = _ships[p]
 		var up := Vector3.UP if absf(p.forward.y) < 0.99 else Vector3.RIGHT
 		ship.transform = Transform3D(Basis.looking_at(p.forward, up), p.position)
