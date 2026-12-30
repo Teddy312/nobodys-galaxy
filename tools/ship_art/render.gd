@@ -1,9 +1,10 @@
-## Pictures of the starter fighter from several sides.
+## Pictures of a ship from several sides, or two ships together for size.
 ##
-##   xvfb-run -a godot --rendering-driver opengl3 --path . -s tools/ship_art/render.gd -- --out=DIR
+##   xvfb-run -a godot --rendering-driver opengl3 --path . -s tools/ship_art/render.gd -- --out=DIR [--ship=heavy|compare]
 extends SceneTree
 
-const Ship := preload("res://tools/ship_art/starter_fighter.gd")
+const Starter := preload("res://tools/ship_art/starter_fighter.gd")
+const Heavy := preload("res://tools/ship_art/heavy_fighter.gd")
 const SIZE := Vector2i(1600, 1100)
 ## name, direction to the camera, width of view in units, up
 const VIEWS := [
@@ -17,9 +18,13 @@ const VIEWS := [
 
 func _initialize() -> void:
 	var out := "."
+	var which := "starter"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.trim_prefix("--out=")
+		elif a.begins_with("--ship="):
+			which = a.trim_prefix("--ship=")
+	var big := 1.0 if which == "starter" else 5.0
 	var view := SubViewport.new()
 	view.size = SIZE
 	view.msaa_3d = Viewport.MSAA_4X
@@ -34,7 +39,7 @@ func _initialize() -> void:
 	var camera := Camera3D.new()
 	camera.fov = 24.0
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
-	camera.far = 2000.0
+	camera.far = 2000.0 * big
 	view.add_child(camera)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
@@ -42,12 +47,27 @@ func _initialize() -> void:
 	view.add_child(stars)
 	for i in 700:
 		var dir := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
-		Glow.add(stars, Color(0.8, 0.85, 1.0, rng.randf_range(0.3, 0.9)), rng.randf_range(0.6, 2.4), dir * 500.0)
-	view.add_child(Ship.new().build())
-	for v: Array in VIEWS:
+		Glow.add(stars, Color(0.8, 0.85, 1.0, rng.randf_range(0.3, 0.9)), rng.randf_range(0.6, 2.4) * big, dir * 500.0 * big)
+	var views := VIEWS
+	if which == "compare":
+		var small := Starter.new().build()
+		small.position = Vector3(-55, 0, -30)
+		view.add_child(small)
+		view.add_child(Heavy.new().build())
+		views = [["6-size-top", Vector3(0, 1, 0), 34.0, Vector3.LEFT],
+			["7-size-quarter", Vector3(-0.75, 0.45, -0.68), 34.0, Vector3.UP]]
+	else:
+		view.add_child((Heavy if which == "heavy" else Starter).new().build())
+	for v: Array in views:
 		var dir: Vector3 = v[1].normalized()
 		var target := Vector3(0, 0.8, -1.4)
-		var far: float = v[2] / 2.0 / tan(deg_to_rad(camera.fov / 2.0))
+		var width: float = v[2] * big
+		if which == "heavy":
+			target = Vector3(0, -3, 0)
+			width *= 1.0 if v[0] != "5-front" else 0.55
+		elif which == "compare":
+			target = Vector3(-12, -3, 0)
+		var far: float = width / 2.0 / tan(deg_to_rad(camera.fov / 2.0))
 		camera.look_at_from_position(target + dir * far, target, v[3])
 		for i in 4:
 			await process_frame
