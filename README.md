@@ -153,9 +153,12 @@ capital system.
 - Tap the **NAV** monitor for a list of everything in the system, and tap a place
   to set your course. A long trip takes about three and a half minutes on
   autopilot. `tools/cruise/run.gd` flies 200 of them.
-- Stars without gates are reached with **JUMP**: up to 17 light years at a time,
-  burning fuel from a 50 light year tank. You arrive beside the sun. The map shows
-  the reach of one jump as a ring, and plots a way through gates and jumps.
+- Stars without gates are reached by jump drive: up to 17 light years at a time,
+  burning fuel from a 50 light year tank. Set a course, line the nose up with the
+  star marked in the window, tap **JUMP** and hold the line for ten seconds while
+  the drive charges. Turning away, coming under fire or a second tap stops it,
+  and costs nothing. You arrive beside the sun. The map shows the reach of one
+  jump as a ring, and plots a way through gates and jumps.
 - Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
   Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
 - About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 200 galaxies.

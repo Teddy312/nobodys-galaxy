@@ -2517,6 +2517,21 @@ func _tap_node(view: SystemMap, name: String) -> void:
 	view.lift(3)
 
 
+## Takes the next leg of the course: through a ring, or by lining up and running the drive.
+func _jump(main: Node, by_gate: bool) -> void:
+	if not by_gate:
+		var at := Vector3(0, 0, -30000)
+		_free_at(main, at, at + main.controls.jump_aim * 100.0)
+		main.flight.throttle = 0.0
+	main.start_jump(by_gate)
+	if not by_gate:
+		for i in int(Main.CHARGE_TIME * 60) + 2:
+			main.flight.velocity = Vector3.ZERO
+			main._physics_process(1.0 / 60.0)
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+
+
 func _test_jumps(main: Node, c: Controls) -> void:
 	await main.restart()
 	await process_frame
@@ -2543,18 +2558,37 @@ func _test_jumps(main: Node, c: Controls) -> void:
 		var by_gate: bool = e.by_gate
 		if not by_gate:
 			e.fuel = Economy.TANK
-		main.start_jump(by_gate)
-		for i in int(Main.JUMP_TIME * 60) + 2:
-			main._physics_process(1.0 / 60.0)
+		_jump(main, by_gate)
 	main.set_course(to)
 	check(not e.by_gate and c.jump_ly > 0.0, "beyond the gates the course needs a jump")
-	_free_at(main, Vector3(0, 0, -30000), Vector3.ZERO)
-	e.fuel = 1.0
-	_tap_art(c, Cockpit.JUMP_HIT)
-	check(main.jumping <= 0.0, "no jump without the fuel")
+	var from_here := Vector3(0, 0, -30000)
+	_free_at(main, from_here, from_here + c.jump_aim.rotated(c.jump_aim.cross(Vector3.RIGHT).normalized(), 1.0) * 100.0)
+	main.flight.throttle = 0.0
 	e.fuel = Economy.TANK
 	_tap_art(c, Cockpit.JUMP_HIT)
-	check(main.jumping > 0.0 and e.fuel < Economy.TANK, "JUMP burns fuel and goes")
+	check(main.charging <= 0.0 and c.jump_blocked() == "LINE UP WITH THE STAR", "the drive wants the nose on the star")
+	_free_at(main, from_here, from_here + c.jump_aim * 100.0)
+	e.fuel = 1.0
+	_tap_art(c, Cockpit.JUMP_HIT)
+	check(main.charging <= 0.0 and main.jumping <= 0.0, "no jump without the fuel")
+	e.fuel = Economy.TANK
+	main._physics_process(1.0 / 60.0)
+	_tap_art(c, Cockpit.JUMP_HIT)
+	check(main.charging == Main.CHARGE_TIME and main.jumping <= 0.0 and e.fuel == Economy.TANK, "lined up, JUMP starts the drive")
+	for i in 300:
+		main._physics_process(1.0 / 60.0)
+	check(main.charging > 0.0 and main.jumping <= 0.0, "it takes its ten seconds")
+	_tap_art(c, Cockpit.JUMP_HIT)
+	check(main.charging <= 0.0 and e.fuel == Economy.TANK, "a second tap stops it and costs nothing")
+	_tap_art(c, Cockpit.JUMP_HIT)
+	main.flight.basis = Basis(main.flight.basis.y.normalized(), 0.6) * main.flight.basis
+	main._physics_process(1.0 / 60.0)
+	check(main.charging <= 0.0 and main.jumping <= 0.0, "turning off the star stops it")
+	_free_at(main, from_here, from_here + c.jump_aim * 100.0)
+	_tap_art(c, Cockpit.JUMP_HIT)
+	for i in int(Main.CHARGE_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.jumping > 0.0 and e.fuel < Economy.TANK, "the drive fires, burns fuel and goes")
 	for i in int(Main.JUMP_TIME * 60) + 2:
 		main._physics_process(1.0 / 60.0)
 	var system: StarSystem = main.docking.system
@@ -2848,9 +2882,7 @@ func _test_milky_way(main: Node, c: Controls) -> void:
 	var legs := 0
 	while e.system != far and legs < 60:
 		e.fuel = Economy.TANK
-		main.start_jump(e.by_gate)
-		for i in int(Main.JUMP_TIME * 60) + 2:
-			main._physics_process(1.0 / 60.0)
+		_jump(main, e.by_gate)
 		main.combat.leave()
 		legs += 1
 	check(e.system == far and e.wild, "and flying it gets there")
@@ -2915,9 +2947,7 @@ func _test_star_map(main: Node) -> void:
 	var hops := 0
 	while hops < 40 and atlas.distance(e.system, goal) > before - 200.0:
 		e.fuel = Economy.TANK
-		main.start_jump(e.by_gate)
-		for i in int(Main.JUMP_TIME * 60) + 2:
-			main._physics_process(1.0 / 60.0)
+		_jump(main, e.by_gate)
 		main.combat.leave()
 		hops += 1
 	check(atlas.distance(e.system, goal) <= before - 200.0 and e.course == goal, "jumping on carries it further (%d jumps)" % hops)
