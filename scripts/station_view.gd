@@ -10,6 +10,7 @@ const JUMP_FLASH := 0.6    ## seconds of light when a ship's drive takes it away
 var field := MeshInstance3D.new()      ## the glow across the entrance
 var guides := Node3D.new()             ## frames to fly through on the way in
 var interior: Node3D                   ## the hangar, only drawn when it can be seen
+var shell: Node3D                      ## the hangar's walls, which show from outside too
 var ship_nodes: Array[Node3D] = []
 
 var _docking: Docking
@@ -65,6 +66,8 @@ func _build(design: Port) -> void:
 	_wheel = _outside.get_node_or_null("Model/Wheel")
 	interior = Node3D.new()
 	add_child(interior)
+	shell = Node3D.new()
+	add_child(shell)
 	if design.hub():
 		_build_drum()
 	else:
@@ -142,8 +145,12 @@ func _holed(kit: MeshKit, z: float, low: Vector2, high: Vector2, hole: Vector2, 
 
 
 func _build_hangar() -> void:
+	# Small stations are slimmer than their hangar, so its walls stick out of the
+	# hull and are drawn from everywhere. What is in it is not.
 	var walls := MeshKit.new(34.0)
 	var deck := MeshKit.new(16.0)
+	var ceiling := MeshKit.new(20.0)
+	var town := MeshKit.new(34.0)
 	var trim := MeshKit.new(20.0)
 	var glow := MeshKit.new()
 	var wall := Color("#aab4cc")
@@ -156,10 +163,10 @@ func _build_hangar() -> void:
 
 	# The way in.
 	for x in [-door.x, door.x]:
-		trim.quad(Vector3(x, -door.y, 0), Vector3(x, door.y, 0), Vector3(x, door.y, start), Vector3(x, -door.y, start),
+		ceiling.quad(Vector3(x, -door.y, 0), Vector3(x, door.y, 0), Vector3(x, door.y, start), Vector3(x, -door.y, start),
 			Color("#8a96b0"), Vector3(-signf(x), 0, 0))
 	for y in [-door.y, door.y]:
-		trim.quad(Vector3(-door.x, y, 0), Vector3(door.x, y, 0), Vector3(door.x, y, start), Vector3(-door.x, y, start),
+		ceiling.quad(Vector3(-door.x, y, 0), Vector3(door.x, y, 0), Vector3(door.x, y, start), Vector3(-door.x, y, start),
 			Color("#8a96b0"), Vector3(0, -signf(y), 0))
 	for i in 8:
 		var z := 6.0 + i * 11.0
@@ -174,8 +181,13 @@ func _build_hangar() -> void:
 			wall, Vector3(-signf(x), 0, 0))
 	deck.quad(Vector3(-half, floor, start), Vector3(half, floor, start), Vector3(half, floor, end), Vector3(-half, floor, end),
 		Color("#a89c92"), Vector3.UP)
-	trim.quad(Vector3(-half, top, start), Vector3(half, top, start), Vector3(half, top, end), Vector3(-half, top, end),
+	ceiling.quad(Vector3(-half, top, start), Vector3(half, top, start), Vector3(half, top, end), Vector3(-half, top, end),
 		Color("#707c9c"), Vector3.DOWN)
+
+	# Where the box shows outside, its roof and belly are windowed like its sides.
+	for y in [floor - 0.6, top + 0.6]:
+		walls.quad(Vector3(-half, y, start), Vector3(half, y, start), Vector3(half, y, end), Vector3(-half, y, end),
+			wall, Vector3.UP if y > 0.0 else Vector3.DOWN)
 
 	# Decks of galleries round the walls, where the people of the station look out.
 	var length := end - start
@@ -204,7 +216,7 @@ func _build_hangar() -> void:
 				var tall := _rng.randf_range(34, 118)
 				var deep := _rng.randf_range(6, 14)
 				var into := deep / 2.0 if z == start else -deep / 2.0
-				walls.box(Vector3(x, floor + tall / 2.0, z + into), Vector3(18, tall, deep), Color("#c0c6dc"))
+				town.box(Vector3(x, floor + tall / 2.0, z + into), Vector3(18, tall, deep), Color("#c0c6dc"))
 				glow.box(Vector3(x, floor + tall + 0.6, z + into), Vector3(18.4, 1.0, deep + 0.4),
 					Color("#ffb340") if i % 2 else Color("#58d6ff"))
 	# Pools of light on the deck.
@@ -226,9 +238,13 @@ func _build_hangar() -> void:
 			trim.box(Vector3(x, top - 22.0, z), Vector3(1, 20, 1), Color("#5c6478"))
 			trim.box(Vector3(x, top - 34.0, z), Vector3(9, 5.8, 13), paints[_rng.randi() % paints.size()])
 
-	walls.add_to(interior, MeshKit.material(_windows(Color("#3d4566"), [Color("#ffd58a"), Color("#fff0c8"), Color("#9fe8ff"), Color("#ffa060")], 0.55)))
-	deck.add_to(interior, MeshKit.material(_plates(Color("#9aa0b0"))))
-	trim.add_to(interior, MeshKit.material(_plates(Color("#e0e4ee"))))
+	var lit := MeshKit.material(_windows(Color("#3d4566"), [Color("#ffd58a"), Color("#fff0c8"), Color("#9fe8ff"), Color("#ffa060")], 0.55))
+	var metal := MeshKit.material(_plates(Color("#e0e4ee")))
+	walls.add_to(shell, lit)
+	deck.add_to(shell, MeshKit.material(_plates(Color("#9aa0b0"))))
+	ceiling.add_to(shell, metal)
+	town.add_to(interior, lit)
+	trim.add_to(interior, metal)
 	glow.add_to(interior, MeshKit.material())
 
 	var title := _painted(_owner, Color("#ff9a30"), 2.0, interior)
@@ -317,6 +333,7 @@ func _build_drum() -> void:
 		z += 30.0
 	walls.add_to(interior, MeshKit.material())
 	glow.add_to(interior, MeshKit.material())
+	_build_hub_wall()
 	var title := _painted(_owner, Color("#ff9a30"), 4.0, interior)
 	_banner = title
 	title.position = Vector3(0, 90, Port.HUB_END - 8.0)
@@ -325,6 +342,37 @@ func _build_drum() -> void:
 	_signs.append([welcome, Color("#8fdcff")])
 	welcome.position = Vector3(0, -90, Port.HUB_END - 8.0)
 	welcome.rotation.y = PI
+
+
+## The drum's front wall has a round opening far bigger than the way in. This still
+## wall fills the rest of it.
+func _build_hub_wall() -> void:
+	var door := _design.door
+	var z := _design.tunnel + 0.5
+	var rim := Port.Drum.HOLE + 4.0
+	var corner := door.angle()
+	var turns := [corner, PI - corner, PI + corner, TAU - corner]
+	for i in 48:
+		turns.append(TAU * i / 48.0)
+	turns.sort()
+	var plates := MeshKit.new(90.0)
+	var frame := MeshKit.new()
+	for i in turns.size():
+		var a := Vector2.from_angle(turns[i])
+		var b := Vector2.from_angle(turns[(i + 1) % turns.size()])
+		# Where each ray leaves the doorway.
+		var in_a := a * minf(door.x / maxf(absf(a.x), 0.0001), door.y / maxf(absf(a.y), 0.0001))
+		var in_b := b * minf(door.x / maxf(absf(b.x), 0.0001), door.y / maxf(absf(b.y), 0.0001))
+		var mid := fposmod(turns[i] + 0.001 + PI / 2.0 + PI / Port.Drum.FACES, TAU)
+		var shade := Color("#8d94a3") if int(mid / TAU * Port.Drum.FACES) % 2 == 0 else Color("#a3a9b6")
+		plates.quad(Vector3(in_a.x, in_a.y, z), Vector3(a.x * rim, a.y * rim, z), Vector3(b.x * rim, b.y * rim, z),
+			Vector3(in_b.x, in_b.y, z), shade, Vector3.BACK)
+	# A lit frame round the way out.
+	for s in [-1.0, 1.0]:
+		frame.box(Vector3(0, s * (door.y + 5.0), z + 2.0), Vector3(door.x * 2.0 + 20.0, 10, 4), Color("#6f9ce0"))
+		frame.box(Vector3(s * (door.x + 5.0), 0, z + 2.0), Vector3(10, door.y * 2.0, 4), Color("#6f9ce0"))
+	plates.add_to(interior, MeshKit.material(Port.Drum._panel_texture()))
+	frame.add_to(interior, MeshKit.material())
 
 
 func _build_entrance() -> void:
