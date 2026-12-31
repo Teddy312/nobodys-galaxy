@@ -57,13 +57,16 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 		blips.append([space.docking.mouth(), Holo.LIGHT, 6.0])
 		blips.append([space.docking.picket(), Color("#ffb340"), 6.0])
 	for p in combat.pirates:
-		blips.append([p.position, Holo.RED, 5.0 if p == combat.target else 3.0])
+		blips.append([p.position, Holo.RED, (5.0 if p == combat.target else 3.0) + 2.0 * p.size])
 	for p in combat.allies:
-		blips.append([p.position, Holo.GREEN, 3.0])
+		blips.append([p.position, Holo.GREEN, 3.0 + 2.0 * p.size])
 	for p in combat.neutrals:
-		blips.append([p.position, Holo.ORANGE, 3.0])
+		blips.append([p.position, Holo.ORANGE, 3.0 + 2.0 * p.size])
 	for h: Dictionary in combat.hulls:
 		blips.append([h.position, Holo.ORANGE if h.side == 1 else Holo.BLUE, 3.0 + 2.0 * h.size])
+	for w: Dictionary in combat.wrecks:
+		if w.loads > 0:
+			blips.append([w.position, Color("#9aa0b4"), 3.0])
 	if combat.target != null and combat.target.civil != null:
 		blips.append([combat.target.position, Holo.CREAM, 5.0])
 	for blip in blips:
@@ -130,7 +133,10 @@ static func target(on: CanvasItem, size: Vector2, flight: Flight, combat: Combat
 		return
 	label(on, 3, "TARGET", "%dM" % roundi(flight.position.distance_to(p.position)), size, Holo.RED, Holo.CREAM)
 	var c := Vector2(size.x / 2.0, 36)
-	var aimed: String = Combat.PARTS[combat.part]
+	var aimed := combat.part_name()
+	if p.size > 0:
+		_big_target(on, size, p, aimed)
+		return
 	var tint := func(part: String) -> Color:
 		if p.parts[part] <= 0.0:
 			return Color("#3a3f52")
@@ -154,6 +160,35 @@ static func target(on: CanvasItem, size: Vector2, flight: Flight, combat: Combat
 	elif p.civil != null:
 		who = "%s %s" % [Law.SHORT[p.faction], Traffic.LABELS[p.civil.kind]]
 	Pixel.centred(on, Vector2(c.x, size.y - 6), who, 1, Holo.BLUE if p.faction >= 0 else Holo.RED)
+
+
+## A big ship from above: the hull, every turret, the engines and the hangar.
+static func _big_target(on: CanvasItem, size: Vector2, p: Combat.Pirate, aimed: String) -> void:
+	var c := Vector2(size.x / 2.0, 36)
+	var shade := func(part: String, left: float) -> Color:
+		if left <= 0.0:
+			return Color("#3a3f52")
+		var base := Holo.GREEN.lerp(Holo.RED, 1.0 - left)
+		return base if part == aimed else base.darkened(0.55)
+	var wide := 6.0 + 3.0 * p.size
+	on.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -24), c + Vector2(wide, -8), c + Vector2(wide, 18),
+		c + Vector2(-wide, 18), c + Vector2(-wide, -8)]), shade.call("HULL", p.health("HULL")).darkened(0.3))
+	var turret := 0
+	for m: Battle.Mount in p.mounts:
+		var left := m.hp / m.full
+		if m.kind == Battle.TURRET:
+			var at := c + Vector2(-wide - 4 if turret % 2 == 0 else wide + 1, -12 + (turret / 2) * 7)
+			on.draw_rect(Rect2(at, Vector2(3, 4)), shade.call("GUNS", left))
+			turret += 1
+		elif m.kind == Battle.ENGINE:
+			for x in [-wide + 1.0, wide - 6.0]:
+				on.draw_rect(Rect2(c + Vector2(x, 19), Vector2(5, 6)), shade.call("ENGINES", left))
+		else:
+			on.draw_rect(Rect2(c + Vector2(-3, -2), Vector2(6, 9)), shade.call("HANGAR", left))
+	if p.shield > 0.0:
+		on.draw_arc(c, 29, 0, TAU, 32, Color(Holo.CYAN, 0.25 + 0.5 * p.shield / p.full_shield), 1)
+	Pixel.centred(on, Vector2(c.x, 68), "> %s <" % ("TURRETS" if aimed == "GUNS" else aimed), 1, Holo.ORANGE)
+	Pixel.centred(on, Vector2(c.x, size.y - 6), "%s %s" % [Law.SHORT[p.faction], ["", "FRIGATE", "CAPITAL"][p.size]], 1, Holo.BLUE)
 
 
 ## A top down drawing of the player's ship.

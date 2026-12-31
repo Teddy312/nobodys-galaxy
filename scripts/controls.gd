@@ -378,9 +378,19 @@ func _tap(at: Vector2) -> void:
 	var best_distance := 45.0 * art_scale()
 	for p in combat.everyone():
 		var seen: Variant = _project(p.position)
-		if seen != null and at.distance_to(seen) < best_distance:
+		if seen == null:
+			continue
+		var apart := at.distance_to(seen)
+		# A big ship is tapped anywhere along its length.
+		if p.size > 0:
+			var half: Vector3 = p.forward * Battle.LENGTH[p.size] * 0.45
+			var bow: Variant = _project(p.position + half)
+			var stern: Variant = _project(p.position - half)
+			if bow != null and stern != null:
+				apart = at.distance_to(Geometry2D.get_closest_point_to_segment(at, bow, stern))
+		if apart < best_distance:
 			best = p
-			best_distance = at.distance_to(seen)
+			best_distance = apart
 	var place := place_under(at, best_distance if best != null else INF)
 	if place != "":
 		if pick_place.is_valid():
@@ -872,12 +882,24 @@ func _draw_pirates() -> void:
 		var seen: Variant = _project(p.position)
 		if seen != null:
 			var tint := Holo.GREEN if combat.joined != 0 else (Holo.ORANGE if p.side == 1 else Holo.CYAN)
-			draw_rect(Rect2(seen - Vector2(2, 2) * s, Vector2(4, 4) * s), Color(tint, 0.8))
+			var dot: float = 2.0 + 2.0 * p.size
+			draw_rect(Rect2(seen - Vector2(dot, dot) * s, Vector2(dot, dot) * 2.0 * s), Color(tint, 0.8), p.size == 0)
+	# Wrecks with something left to strip.
+	for w: Dictionary in combat.wrecks:
+		var seen: Variant = _project(w.position)
+		if w.loads > 0 and seen != null and flight.position.distance_to(w.position) < 2000.0:
+			var d := 5.0 * s
+			draw_polyline(PackedVector2Array([seen + Vector2(0, -d), seen + Vector2(d, 0), seen + Vector2(0, d),
+				seen + Vector2(-d, 0), seen + Vector2(0, -d)]), Color("#b8bccb"), s)
 	for p in marked:
 		var at: Variant = _project(p.position)
 		if at == null:
 			continue
 		var chosen := p == combat.target
+		# Unchosen ships past gun range only get a dot, or a big battle fills the glass.
+		if not chosen and p.side != 0 and p.size == 0 and flight.position.distance_to(p.position) > 500.0:
+			draw_rect(Rect2(at - Vector2(2, 2) * s, Vector2(4, 4) * s), Color(Holo.RED, 0.8))
+			continue
 		var distance := flight.position.distance_to(p.position)
 		var half := clampf(2600.0 / distance, 9.0, 40.0) * s
 		var color := Holo.RED if chosen else Color(Holo.RED, 0.55)
@@ -897,8 +919,15 @@ func _draw_pirates() -> void:
 			var width := half * 2.0
 			draw_rect(Rect2(at + Vector2(-half, half + 3 * s), Vector2(width * p.health("HULL"), 3 * s)), Holo.GREEN)
 			draw_rect(Rect2(at + Vector2(-half, half + 7 * s), Vector2(width * p.shield / p.full_shield, 2 * s)), Holo.CYAN)
-			if armed and distance < 450.0:
-				var lead: Variant = _project(Combat.lead(flight.position, p.position, p.velocity, Combat.SHOT_SPEED))
+			var spot := combat.aim_point(p, flight.position)
+			# Every turret, engine or hangar of the kind aimed for.
+			var kind := Combat.BIG_PARTS.find(combat.part_name()) - 1
+			for m: Battle.Mount in p.mounts:
+				var seen: Variant = _project(Battle.mount_at(p, m))
+				if m.kind == kind and m.hp > 0.0 and seen != null:
+					draw_rect(Rect2(seen - Vector2(3, 3) * s, Vector2(6, 6) * s), Holo.ORANGE, false, s)
+			if armed and spot.distance_to(flight.position) < 450.0:
+				var lead: Variant = _project(Combat.lead(flight.position, spot, p.velocity, Combat.SHOT_SPEED))
 				if lead != null:
 					var d := 6.0 * s
 					draw_polyline(PackedVector2Array([lead + Vector2(0, -d), lead + Vector2(d, 0), lead + Vector2(0, d),

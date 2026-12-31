@@ -78,3 +78,65 @@ static func _bake(node: Node3D, length: float) -> Dictionary:
 		mesh.surface_set_material(mesh.get_surface_count() - 1, mi.material_override)
 	node.free()
 	return {"mesh": mesh, "stern": length / 2.0}
+
+static var _mounts := {}
+
+
+## Where a big ship's turrets, its engines and its hangar sit, found on the hull as
+## drawn: `turrets` places along the deck and the keel, then the stern, then the
+## belly. Nose towards -Z, from the middle of the ship.
+static func mounts(faction: int, size: int, length: float, turrets: int) -> Array:
+	var key := "%d/%d" % [faction, size]
+	if not _mounts.has(key):
+		var baked := ship(faction, LARGE if size == 1 else CAPITAL, length)
+		var points := PackedVector3Array()
+		for i in baked.mesh.get_surface_count():
+			points.append_array(baked.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX])
+		var out: Array = []
+		for i in turrets:
+			var top := i % 2 == 0
+			var z := lerpf(-0.32, 0.3, float(i / 2) / maxf(turrets / 2 - 1, 1.0)) * length
+			var y := 0.0
+			for v in points:
+				if absf(v.z - z) < length * 0.08 and absf(v.x) < length * 0.08:
+					y = maxf(y, v.y) if top else minf(y, v.y)
+			out.append(Vector3(0, y, z))
+		out.append(Vector3(0, 0, length * 0.46))
+		var belly := 0.0
+		for v in points:
+			if absf(v.z) < length * 0.1 and absf(v.x) > length * 0.03:
+				belly = maxf(belly, v.x)
+		out.append(Vector3(belly, 0, 0))
+		_mounts[key] = out
+	return _mounts[key]
+
+
+static var _halves := {}
+
+
+## The two ends of a big ship that has broken apart.
+static func halves(faction: int, size: int, length: float) -> Array:
+	var key := "%d/%d" % [faction, size]
+	if not _halves.has(key):
+		var whole: ArrayMesh = ship(faction, LARGE if size == 1 else CAPITAL, length).mesh
+		var out := [ArrayMesh.new(), ArrayMesh.new()]
+		for i in whole.get_surface_count():
+			var arrays := whole.surface_get_arrays(i)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var index: Variant = arrays[Mesh.ARRAY_INDEX]
+			var list: PackedInt32Array = index if index != null and not index.is_empty() else PackedInt32Array(range(verts.size()))
+			var picked := [PackedInt32Array(), PackedInt32Array()]
+			for t in range(0, list.size() - 2, 3):
+				var z := (verts[list[t]].z + verts[list[t + 1]].z + verts[list[t + 2]].z) / 3.0
+				# A ragged break.
+				var cut := sin(verts[list[t]].x * 0.4) * length * 0.04
+				picked[0 if z < cut else 1].append_array(PackedInt32Array([list[t], list[t + 1], list[t + 2]]))
+			for half in 2:
+				if picked[half].is_empty():
+					continue
+				var part := arrays.duplicate()
+				part[Mesh.ARRAY_INDEX] = picked[half]
+				out[half].add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part)
+				out[half].surface_set_material(out[half].get_surface_count() - 1, whole.surface_get_material(i))
+		_halves[key] = out
+	return _halves[key]

@@ -336,17 +336,64 @@ func navy(power: int) -> Array:
 	return Warship.count(all)
 
 
-## Fighters shot down in a skirmish were real ships: the attacker's come out of the
-## fleet, the defender's out of its home navy.
-func casualties(id: int, defender: int, att_down: int, def_down: int) -> void:
+## Ships destroyed in a battle were real ships: the attacker's come out of the fleet,
+## the defender's out of its home navy. Each is [corvettes, frigates, capital ships].
+func casualties(id: int, defender: int, att_down: Array, def_down: Array) -> void:
+	var fleet := _fleet(id)
+	var def := sim.factions[defender]
+	for kind in 3:
+		if fleet != null:
+			var att := sim.factions[fleet.faction]
+			var sunk := sim.strike(att, fleet.hulls, att_down[kind], kind)
+			fleet.ships = maxf(fleet.ships - sunk, 0.0)
+			att.away = maxf(att.away - sunk, 0.0)
+		def.ships = maxf(def.ships - sim.strike(def, def.navy, def_down[kind], kind), 0.0)
+
+
+## What each side of a front could still send: the attacker from what it kept at
+## home, the defender from what was not on guard there. [attacker's, defender's].
+func reserves(id: int, defender: int) -> Array:
+	var fleet := _fleet(id)
+	if fleet == null:
+		return [[0, 0, 0], [0, 0, 0]]
+	var att := sim.factions[fleet.faction]
+	var def := sim.factions[defender]
+	var spare_att: Array = Warship.count(att.navy).map(func(n: int) -> int: return n * 2 / (5 * maxi(1, att.wars.size())))
+	var guard := _guard(def)
+	var all := Warship.count(def.navy)
+	var spare_def: Array = [0, 0, 0]
+	for kind in 3:
+		spare_def[kind] = maxi(all[kind] - guard[kind], 0) / 2
+	return [spare_att, spare_def]
+
+
+## The attacker's reserve has set out: those ships are part of the fleet now.
+func reinforce(id: int, force: Array) -> void:
+	var fleet := _fleet(id)
+	if fleet == null:
+		return
+	var att := sim.factions[fleet.faction]
+	for kind in 3:
+		var wanted: int = force[kind]
+		for i in range(att.navy.size() - 1, -1, -1):
+			if wanted <= 0:
+				break
+			var s: Warship = att.navy[i]
+			if s.kind == kind:
+				att.navy.remove_at(i)
+				fleet.hulls.append(s)
+				fleet.ships += Warship.STRENGTH[kind]
+				att.away += Warship.STRENGTH[kind]
+				att.ships = maxf(att.ships - Warship.STRENGTH[kind], 0.0)
+				wanted -= 1
+
+
+## The fight the pilot came upon is over, and that settles it.
+func settle(id: int, attacker_won: bool) -> void:
 	var fleet := _fleet(id)
 	if fleet != null:
-		var att := sim.factions[fleet.faction]
-		var sunk := sim.strike(att, fleet.hulls, att_down)
-		fleet.ships = maxf(fleet.ships - sunk, 0.0)
-		att.away = maxf(att.away - sunk, 0.0)
-	var def := sim.factions[defender]
-	def.ships = maxf(def.ships - sim.strike(def, def.navy, def_down), 0.0)
+		sim.settle(fleet, attacker_won)
+
 
 
 ## The pilot is in the middle of it: the main fleets wait at least a turn more.

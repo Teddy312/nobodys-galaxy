@@ -528,7 +528,6 @@ func war_join(side: int) -> void:
 	if war_sides().is_empty():
 		return
 	combat.join(side)
-	history.engage(fighting_for.id)
 	combat.say("YOU FLY FOR %s. ARM UP" % side_name(fighting_for.att if side == 1 else fighting_for.def), 4.0)
 	sound.play("warning")
 	save()
@@ -563,69 +562,105 @@ func _war(delta: float) -> void:
 	if _war_wait <= 0.0:
 		_war_wait = 1.0
 		_update_war()
+	_account()
+	_solid()
+	_salvage()
 	if combat.battle:
 		var far := flight.position.distance_to(docking.system.local("front")) if docking.system.sites.has("front") else INF
 		if cruise.cruising() or far > LEFT_BEHIND:
-			_count_fallen()
 			combat.close_battle()
 			_update_war()
-			return
-		var out := combat.hull_bounce(flight.position)
-		if out != Vector3.ZERO:
-			var normal := (out - flight.position).normalized()
-			flight.position = out
-			flight.bounce(normal)
-			if controls.flash <= 0.0:
-				sound.play("bump")
-				controls.damage.shake(5.0)
-				economy.jolt()
-				controls.flash = 1.0
-		if combat.won:
-			_war_won()
 		return
 	if front.is_empty() or not docking.system.sites.has("front") or cruise.cruising() or combat.lost > 0.0:
 		return
 	var at := docking.system.local("front")
 	var to := at - flight.position
-	if to.length() > MEET:
+	# Not one that has just been fought out.
+	if to.length() > MEET or history._fleet(front.id) == null:
 		return
 	fighting_for = front.duplicate()
 	# Across your path, so that both fleets are in view as you come in.
 	var across := to.cross(Vector3.UP).normalized() if to.length() > 1.0 else flight.basis.x
 	if across == Vector3.ZERO:
 		across = Vector3.RIGHT
+	history.engage(front.id)
 	combat.open_battle(at, across, [history.sim.factions[front.att].culture, history.sim.factions[front.def].culture],
-		[front.att_ships, front.def_ships])
+		[front.att_ships, front.def_ships], history.reserves(front.id, front.def))
 	sound.play("warning")
 	# A contract settles which side you are on.
 	for job in economy.jobs:
 		if job.kind == "WAR" and job.serial == front.id:
 			war_join(1 if job.size == front.att else 2)
 			return
-	if not fighting_for.aided:
-		combat.say("%s ON %s. PICK A SIDE" % [side_name(front.att), side_name(front.def)], 6.0)
+	combat.say("%s ON %s. PICK A SIDE" % [side_name(front.att), side_name(front.def)], 6.0)
 
 
-func _war_won() -> void:
-	combat.won = false
-	var mine: int = fighting_for.att if combat.joined == 1 else fighting_for.def
-	var theirs: int = fighting_for.def if combat.joined == 1 else fighting_for.att
-	var news := economy.war_won(fighting_for.id, history.sim.factions[mine].culture, history.sim.factions[theirs].culture)
-	_count_fallen()
-	history.aid(fighting_for.id, mine)
-	fighting_for["aided"] = true
-	combat.say("%s WINS THE DAY. %s" % [side_name(mine), news[0]], 6.0)
-	sound.play("cleared")
-	Input.vibrate_handheld(200)
+## Carries what happens in a battle into the galaxy: every ship lost, the reserve
+## that sets out, and in the end who won.
+func _account() -> void:
+	var fight := combat.fight
+	if fight == null or fighting_for.is_empty():
+		return
+	if not fight.losses.is_empty():
+		var down := [[0, 0, 0], [0, 0, 0]]
+		for row: Array in fight.losses:
+			down[row[0] - 1][row[1]] += 1
+		fight.losses.clear()
+		history.casualties(fighting_for.id, fighting_for.def, down[0], down[1])
+	if fight.arrived[0] != [0, 0, 0] and not fighting_for.has("reinforced"):
+		fighting_for["reinforced"] = true
+		history.reinforce(fighting_for.id, fight.arrived[0])
+	if fight.decided == 0 or fighting_for.has("settled"):
+		return
+	fighting_for["settled"] = true
+	var winner: int = fighting_for.att if fight.decided == 1 else fighting_for.def
+	if combat.won:
+		combat.won = false
+		var loser: int = fighting_for.def if fight.decided == 1 else fighting_for.att
+		var news := economy.war_won(fighting_for.id, history.sim.factions[winner].culture, history.sim.factions[loser].culture)
+		combat.say("%s WINS THE DAY. %s" % [side_name(winner), news[0]], 6.0)
+		sound.play("cleared")
+		Input.vibrate_handheld(200)
+	elif combat.joined == 0 and combat.battle:
+		combat.say("%s WINS THE DAY" % side_name(winner), 5.0)
+	history.settle(fighting_for.id, fight.decided == 1)
 	save()
 
 
-## Fighters lost in the skirmish are ships lost to the navies, once.
-func _count_fallen() -> void:
-	if not combat.battle or combat.joined == 0 or fighting_for.get("counted", false):
+## Big ships and their wrecks are solid.
+func _solid() -> void:
+	var out := combat.hull_bounce(flight.position)
+	if out == Vector3.ZERO:
 		return
-	fighting_for["counted"] = true
-	history.casualties(fighting_for.id, fighting_for.def, combat.fallen(1), combat.fallen(2))
+	var normal := (out - flight.position).normalized()
+	flight.position = out
+	flight.bounce(normal)
+	if controls.flash <= 0.0:
+		sound.play("bump")
+		controls.damage.shake(5.0)
+		economy.jolt()
+		controls.flash = 1.0
+
+
+## Fly in close to a wreck to strip it. They drift off, and are gone once you leave.
+func _salvage() -> void:
+	var kept: Array = []
+	var step := get_physics_process_delta_time()
+	for w: Dictionary in combat.wrecks:
+		w.position += w.velocity * step
+		w.velocity *= exp(-0.05 * step)
+		var far := flight.position.distance_to(w.position)
+		if far > LEFT_BEHIND or cruise.cruising():
+			continue
+		if w.loads > 0 and combat.lost <= 0.0 and far < Battle.LENGTH[w.size] * 0.35 + 40.0:
+			var found := economy.salvage(w.size)
+			if found != "":
+				w.loads -= 1
+				combat.say(found)
+				sound.play("cleared")
+				save()
+		kept.append(w)
+	combat.wrecks = kept
 
 
 ## The cargo pods you have been asked to bring back from this system.
