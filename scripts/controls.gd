@@ -912,7 +912,7 @@ func _draw_pirates() -> void:
 				var corner: Vector2 = at + Vector2(x, y) * half
 				draw_line(corner, corner - Vector2(x * half * 0.45, 0), color, s * (2.0 if chosen else 1.0))
 				draw_line(corner, corner - Vector2(0, y * half * 0.45), color, s * (2.0 if chosen else 1.0))
-		if chosen and (p.patrol or p.civil != null):
+		if chosen and (p.patrol or p.civil != null or p.band >= 0):
 			var who := p.name if p.civil == null else "%s %s" % [Law.SHORT[p.faction], p.name]
 			Pixel.centred(self, at + Vector2(0, -half - 7 * s), who, int(maxf(s, 1.0)), color)
 		if chosen:

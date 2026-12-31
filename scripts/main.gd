@@ -699,7 +699,7 @@ func _find_lost_jobs() -> void:
 
 ## A job was accepted: point the GPS where it starts.
 func set_job_gps(job: Economy.Job) -> void:
-	set_gps(job.system, economy.heading(job))
+	set_gps(job.where(), economy.heading(job))
 
 
 ## SET GPS on one of your own ships or stations. A ship is kept up with as it moves.
@@ -824,7 +824,7 @@ func _finished_jobs() -> void:
 	while not economy.finished.is_empty():
 		var job: Economy.Job = economy.finished.pop_front()
 		var there := economy.heading(job)
-		set_gps(job.system, there)
+		set_gps(job.where(), there)
 		var what := "SCAN COMPLETE" if job.kind == "SCAN" else "POD ABOARD" if job.kind == "FETCH" else "HUNT DONE"
 		combat.say("%s. RETURN TO %s" % [what, StarSystem.NAMES.get(there, "THE STATION")], 5.0)
 		sound.play("cleared")
@@ -1347,8 +1347,11 @@ func _trouble() -> void:
 		if combat.ambush == 0:
 			combat.countdown = -1.0
 	elif controls.armed and controls.hunting:
+		# Looking for a fight: whoever is really out here.
 		controls.hunting = false
-		combat.provoke()
+		var out := economy.market.pirates.strongest(economy.system)
+		if out != null:
+			combat.lie_in_wait(out.ships.size(), out)
 	# Disarmed and clear: nobody else comes looking.
 	if not controls.armed and not combat.fighting() and combat.ambush == 0:
 		combat.countdown = -1.0
@@ -1356,8 +1359,9 @@ func _trouble() -> void:
 	if _ambush_due and minf(home, away) > AMBUSH_CLEAR and gone / (home + away) > _ambush_at:
 		_ambush_due = false
 		var value := economy.cargo_value()
-		if rng.randf() < ambush_chance(value):
-			if combat.lie_in_wait(ambush_size(value)):
+		var out := economy.market.pirates.strongest(economy.system)
+		if out != null and rng.randf() < ambush_chance(value):
+			if combat.lie_in_wait(mini(ambush_size(value), out.ships.size()), out):
 				sound.play("warning")
 				if cruise.active():
 					var was := cruise.cruising()
@@ -1414,7 +1418,9 @@ func _meet() -> void:
 		meeting = h
 		t.meet(h)
 		var heading := docking.system.offset_between(h.to, h.from)
-		combat.meet(h, at, heading, true)
+		# A power's war party, or else the pirates who work this system.
+		var out: Pirates.Band = null if t.raiders != "" else economy.market.pirates.strongest(economy.system)
+		combat.meet(h, at, heading, true, out)
 		sound.play("warning")
 		return
 	# Gone, one way or another.
@@ -1563,7 +1569,7 @@ func _shot_down(p: Combat.Pirate) -> void:
 			power.ships = maxf(power.ships - history.sim.strike(power, power.navy, 1), 0.0)
 	else:
 		economy.law.pirate_down()
-		combat.say("SALVAGE +%d CR" % economy.killed())
+		combat.say("SALVAGE +%d CR" % economy.killed(p.band, p.number))
 	save()
 
 

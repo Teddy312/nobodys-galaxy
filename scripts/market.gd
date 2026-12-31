@@ -121,6 +121,7 @@ var unmet := PackedFloat64Array()
 var delivered := PackedFloat64Array()
 var clock := 0.0
 var ships := {}                  ## id -> Ship
+var pirates: Pirates
 var reports: Array[Ship] = []    ## ships that got in and reported you
 var listening := false           ## you are flying and no other call is open
 var calls: Array[Ship] = []      ## raided ships calling you, for Trade to take up
@@ -180,6 +181,7 @@ func _init(its_atlas: Atlas = null) -> void:
 	_size_works()
 	_order = systems.keys()
 	_launch_fleets()
+	pirates = Pirates.new(self)
 
 
 func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Array, seed_value: int) -> Sys:
@@ -197,10 +199,7 @@ func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Arr
 		var place := Place.new()
 		place.id = p.id
 		place.want.resize(Industry.COUNT)
-		_fit(out, place, p, works.get(p.id, []), home, rng)
-		for good in Industry.COUNT:
-			# A colony's shelves start bare: all of it has to be hauled out there.
-			place.stock.append(0.0 if young else place.want[good])
+		_fit(out, place, p, works.get(p.id, []), home, rng, young)
 		out.places.append(place)
 		out.den = out.den or p.den
 		if p.den:
@@ -210,7 +209,7 @@ func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Arr
 
 
 ## What a port is for: its works, what it uses and how full its shelves are kept.
-func _fit(sys: Sys, place: Place, p: Dictionary, works: Array, home: bool, rng: RandomNumberGenerator) -> void:
+func _fit(sys: Sys, place: Place, p: Dictionary, works: Array, home: bool, rng: RandomNumberGenerator, young: bool) -> void:
 	place.works = works.duplicate()
 	place.make.resize(Industry.COUNT)
 	place.use.resize(Industry.COUNT)
@@ -227,11 +226,21 @@ func _fit(sys: Sys, place: Place, p: Dictionary, works: Array, home: bool, rng: 
 		for n: int in place.works:
 			if Industry.WORKS[n].makes == good:
 				level = Industry.MADE_HERE
+		var kind := level
 		# No two places are quite the same, except the two a new pilot learns on.
 		if not home:
 			level *= rng.randf_range(0.85, 1.15) * (1.3 if p.hub else 1.0)
 		sys.want[good] += roundf(level) - place.want[good]
 		place.want[good] = roundf(level)
+		# A port that is already there keeps what it has on its shelves.
+		if place.stock.size() > good:
+			continue
+		# Nobody's shelves are quite full of what has to be brought in, and a colony's
+		# start bare: all of it has to be hauled out there.
+		var short := 0.0
+		if (place.use[good] > 0.0 or kind == Industry.PUT_IN) and kind != Industry.MADE_HERE and not young:
+			short = roundf(place.want[good] * rng.randf_range(0.05, 0.35))
+		place.stock.append(0.0 if young else place.want[good] - short)
 
 
 ## Builds the works big enough, all told, for what is asked of them.
@@ -627,15 +636,13 @@ func colonise(system: int) -> void:
 			at = Place.new()
 			at.id = p.id
 			at.want.resize(Industry.COUNT)
-			for good in Industry.COUNT:
-				at.stock.append(0.0)
 		had.erase(at)
 		for what: Dictionary in at.sites.filter(func(w: Dictionary) -> bool: return w.kind == "colony"):
 			for good: int in what.asked:
 				at.want[good] -= what.asked[good]
 				sys.want[good] -= what.asked[good]
 			at.sites.erase(what)
-		_fit(sys, at, p, works.get(p.id, []), false, rng)
+		_fit(sys, at, p, works.get(p.id, []), false, rng, true)
 		for n: int in at.works:
 			at.make[Industry.WORKS[n].makes] += _typical[Industry.WORKS[n].makes]
 		places.append(at)
@@ -1177,6 +1184,7 @@ func _wake(ship: Ship, at: float) -> void:
 ## Sees to every ship whose time has come.
 func _fly(seconds: float) -> void:
 	clock += seconds
+	pirates.tick(clock, player_at)
 	var last := int(clock / BUCKET)
 	while true:
 		var due: Array = _queue.get(_bucket, [])
@@ -1283,7 +1291,8 @@ func _raid(ship: Ship) -> bool:
 	if not guard.is_empty() and _rng.randf() < 0.5:
 		lose(guard[0])
 		return false
-	if listening and calls.is_empty() and not ship.mine and visible(player_at).has(ship) and _rng.randf() < MAYDAY_CHANCE:
+	if listening and calls.is_empty() and not ship.mine and (raided.has(player_at) or pirates.strongest(player_at) != null) \
+			and visible(player_at).has(ship) and _rng.randf() < MAYDAY_CHANCE:
 		stop(ship)
 		calls.append(ship)
 	else:
@@ -1950,7 +1959,7 @@ func pack() -> Dictionary:
 		return [b.yard, b.port, b.home, b.base, b.job, b.mine, b.captain, b.culture, clock - b.asked,
 			-1.0 if b.done < 0.0 else b.done - clock])
 	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked, "builds": slips,
-		"sites": sites, "founded": founded.duplicate(true)}
+		"sites": sites, "founded": founded.duplicate(true), "pirates": pirates.pack(clock)}
 
 
 func unpack(data: Dictionary) -> void:
@@ -2001,6 +2010,7 @@ func unpack(data: Dictionary) -> void:
 	builds.clear()
 	clock = 0.0
 	_bucket = 0
+	pirates.unpack(data.get("pirates", []), clock)
 	for sys: Sys in systems.values():
 		sys.coming.clear()
 	for row: Array in data.ships:

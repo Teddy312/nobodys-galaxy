@@ -58,6 +58,8 @@ class Pirate:
 	var hits := 0.0          ## damage taken from the player
 	var charged := false     ## the player has been fined for attacking this one
 	var raid := false        ## one of the pirates attacking a hauler
+	var band := -1           ## the pirate band it belongs to
+	var number := 0          ## and which of its ships it is
 	var prey: Pirate         ## the hauler it is after
 	var trader: Trade.Hauler ## set for a hauler met on its run
 	var side := 0            ## in a war skirmish: 1 attacks, 2 defends
@@ -136,6 +138,7 @@ var wave := 0
 var countdown := -1.0         ## seconds until pirates arrive; below zero means none on the way
 var lost := 0.0               ## seconds left after losing the ship
 var ambush := 0               ## pirates lying in wait for cargo; they can be outrun
+var band: Pirates.Band        ## whose they are
 var gun_power := 1.0          ## from upgrades
 var shield_power := 1.0
 var message := ""
@@ -166,10 +169,11 @@ func provoke() -> void:
 
 
 ## Pirates who spotted your cargo. Fight them or run.
-func lie_in_wait(count: int) -> bool:
+func lie_in_wait(count: int, whose: Pirates.Band = null) -> bool:
 	if countdown >= 0.0 or fighting() or lost > 0.0 or battle:
 		return false
 	ambush = count
+	band = whose
 	countdown = ARRIVE_AFTER
 	say("CONTACTS! ARM OR RUN", ARRIVE_AFTER)
 	return true
@@ -386,7 +390,7 @@ func _war_step(delta: float, flight: Flight) -> void:
 
 
 ## A hauler on its run, with pirates on it if it is being attacked.
-func meet(h: Trade.Hauler, at: Vector3, heading: Vector3, attacked: bool) -> void:
+func meet(h: Trade.Hauler, at: Vector3, heading: Vector3, attacked: bool, whose: Pirates.Band = null) -> void:
 	var p := Pirate.new()
 	var ship := Traffic.Ship.new()
 	ship.kind = 3
@@ -411,13 +415,15 @@ func meet(h: Trade.Hauler, at: Vector3, heading: Vector3, attacked: bool) -> voi
 	countdown = -1.0
 	ambush = 0
 	var side := p.forward.cross(Vector3.UP).normalized()
-	for i in RAIDERS:
+	for i in (RAIDERS if whose == null else mini(RAIDERS, whose.ships.size())):
 		var raider := Pirate.new()
 		raider.raid = true
 		raider.prey = p
 		raider.position = at + side * [-180.0, 180.0, 40.0][i] + Vector3(0, [40.0, 40.0, -150.0][i], 0)
 		raider.forward = (at - raider.position).normalized()
 		raider.cooldown = 1.0 + i * 0.7
+		if whose != null:
+			_crew(raider, whose, i)
 		pirates.append(raider)
 	target = pirates[0]
 	part = 0
@@ -516,11 +522,20 @@ func spawn_wave(flight: Flight) -> void:
 		p.position = flight.position + (flight.basis * (Vector3.FORWARD + spread)).normalized() * _rng.randf_range(380.0, 460.0)
 		p.forward = (flight.position - p.position).normalized()
 		p.cooldown = 2.0 + i * 0.7
+		if ambush > 0 and band != null and i < band.ships.size():
+			_crew(p, band, i)
 		pirates.append(p)
 	target = pirates[0]
 	part = 0
 	say("%d PIRATES!" % count)
 	events.append(["wave", flight.position])
+
+
+## This one is a ship of a band that really is out there.
+func _crew(p: Pirate, whose: Pirates.Band, i: int) -> void:
+	p.band = whose.id
+	p.number = whose.ships[i]
+	p.name = whose.ship(p.number)
 
 
 ## Where to shoot so a shot of this speed meets something that keeps moving.

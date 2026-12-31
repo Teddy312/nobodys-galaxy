@@ -124,26 +124,31 @@ func _fights(count: int, size: int, upgrades: int) -> Dictionary:
 	return result
 
 
-func _shop(e: Economy, style: String, rng: RandomNumberGenerator) -> void:
+## Returns where the trip goes: where the best haul on the board wants to be, or the usual run.
+func _shop(e: Economy, style: String, rng: RandomNumberGenerator) -> String:
+	var bound := Economy.other(e.port)
 	if style != "trader":
 		var slots := range(Economy.BOARD_SIZE)
 		slots.sort_custom(func(a: int, b: int) -> bool: return e.boards[e.port][a].pay > e.boards[e.port][b].pay)
 		for slot in slots:
 			var job: Economy.Job = e.boards[e.port][slot]
-			if job.kind == "HAUL" or job.kind == "RUSH":
-				e.take(slot)
+			# Runs inside the system only: the autopilot does not do gates.
+			if job.courier() and job.system == e.system and (e.jobs.is_empty() or job.to == bound):
+				if e.take(slot) == "":
+					bound = job.to
 	if style == "courier":
-		return
-	var away := Economy.other(e.port)
+		return bound
+	var away := bound
 	if style == "careless":
 		e.buy(rng.randi() % Industry.COUNT, e.hold())
-		return
+		return bound
 	# Best profit per space first, going by the other place's usual prices.
 	var order := range(Industry.COUNT).filter(func(g: int) -> bool: return g != Economy.STIMS)
 	order.sort_custom(func(a: int, b: int) -> bool: return e.sell_price(away, a) - e.price(e.port, a) > e.sell_price(away, b) - e.price(e.port, b))
 	for good in order:
 		while e.sell_price(away, good) > e.price(e.port, good) * 1.12 and e.buy(good, 1) == 1:
 			pass
+	return bound
 
 
 func _players(count: int, style: String, odds: Dictionary) -> void:
@@ -154,9 +159,13 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 	var fights := 0
 	var broke := 0
 	for n in count:
+		var atlas: Atlas = galaxies[n % galaxies.size()]
+		Economy.PORTS = atlas.ports(atlas.home()).map(func(p: Dictionary) -> String: return p.id)
+		Economy.PORT_SHORT = {}
+		for p: Dictionary in atlas.ports(atlas.home()):
+			Economy.PORT_SHORT[p.id] = p.name
 		var e := Economy.new(n + 1)
 		# The shelves of a whole galaxy, as in the game, starting at home.
-		var atlas: Atlas = galaxies[n % galaxies.size()]
 		e.settle_in(atlas.home())
 		var market := Market.new(atlas)
 		# Only the neighbourhood: nothing further off reaches these shelves in two hours.
@@ -167,6 +176,8 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 					near[other] = true
 		market.keep_only(near)
 		e.join(market)
+		e.open_ports()
+		e.post_boards({})
 		var rng := RandomNumberGenerator.new()
 		rng.seed = n + 99
 		var t := 0.0
@@ -185,14 +196,15 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 			if Economy.UPGRADES.all(func(p: String) -> bool: return e.cost(p) == 0):
 				got_all = t
 				break
-			_shop(e, style, rng)
+			var bound := _shop(e, style, rng)
 			if e.used() == 0 and e.credits < 20:
 				broke += 1
 			var value := e.cargo_value()
-			var away := Economy.other(e.port)
+			var away := bound
 			var time := LEG + MENU
-			if rng.randf() < Main.ambush_chance(value):
-				var size := Main.ambush_size(value)
+			var band := e.market.pirates.strongest(e.system)
+			if band != null and rng.randf() < Main.ambush_chance(value):
+				var size := mini(Main.ambush_size(value), band.ships.size())
 				var level: int = mini(e.levels["GUNS"], e.levels["SHIELDS"])
 				var o: Dictionary = odds[[2 if level > 0 else 0, size]]
 				# Half the time a player runs for it; running costs time and a few hits.
@@ -209,7 +221,7 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 					else:
 						e.pay(e.repair_cost(o.hull, roundi(o.missiles)))
 						for i in size:
-							e.killed()
+							e.killed(band.id, band.ships[0])
 			for i in int(time / 5.0):   # five seconds at a time is close enough
 				e.tick(5.0)
 			t += time
