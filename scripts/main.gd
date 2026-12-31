@@ -208,11 +208,13 @@ func _begin(fresh: Economy) -> void:
 	elif economy.last_settled < 0:
 		economy.last_settled = atlas.home()
 	_name_places(economy.system)
-	var usual := atlas.natural(economy.system)
-	for p: String in usual:
-		if not economy.natural.has(p):
-			economy.natural[p] = usual[p]
+	var market := Market.new(atlas)
+	market.history = history
+	economy.join(market)
 	economy.open_ports()
+	# The freighters did not stop while the game was closed.
+	if not economy.history.is_empty():
+		market.away(Time.get_unix_time_from_system() - float(economy.history.at))
 	_find_lost_jobs()
 	_dress_system()
 	star_map.atlas = atlas
@@ -680,7 +682,7 @@ func _come_out() -> void:
 	_name_places(jump_to)
 	if economy.goal_system == from:
 		_forget_goal()
-	economy.travel(jump_to, atlas.natural(jump_to))
+	economy.travel(jump_to)
 	economy.port = "kestrel"
 	if economy.course == economy.system:
 		economy.course = -1
@@ -744,7 +746,7 @@ func _back_to_settled() -> void:
 	if economy.system != economy.last_settled:
 		var to := economy.last_settled
 		_name_places(to)
-		economy.travel(to, atlas.natural(to))
+		economy.travel(to)
 		_dress_system()
 	economy.fuel = Economy.TANK
 	cruise.stop()

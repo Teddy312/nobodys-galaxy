@@ -251,6 +251,7 @@ func _run_all() -> void:
 	await _test_system_map(main, c)
 	_test_real_ships(main)
 	_test_economy()
+	_test_market()
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
@@ -723,6 +724,57 @@ func _test_economy() -> void:
 
 
 ## Buy, fly to the outpost, be ambushed, dock, sell, come home.
+func _test_market() -> void:
+	# Nothing comes from nowhere: with no works, a shelf only empties.
+	var idle := Market.new()
+	for p: Market.Place in idle.systems[-1].places:
+		p.make.fill(0.0)
+	var before: float = idle.shelf(-1, "kestrel")[Industry.FOOD] + idle.shelf(-1, "picket")[Industry.FOOD]
+	for i in 30:
+		idle.step(60.0)
+	var after: float = idle.shelf(-1, "kestrel")[Industry.FOOD] + idle.shelf(-1, "picket")[Industry.FOOD]
+	check(after < before - 20.0 and after >= 0.0, "shelves do not refill by themselves (%.0f food, then %.0f)" % [before, after])
+	# Factories need what goes into them.
+	var market := Market.new()
+	var rock := market.place(-1, "picket")
+	rock.make.fill(0.0)
+	rock.make[Industry.METAL] = 5.0
+	rock.stock[Industry.ORE] = 0.0
+	rock.stock[Industry.METAL] = 0.0
+	rock.use.fill(0.0)
+	market.place(-1, "kestrel").make.fill(0.0)
+	market.place(-1, "kestrel").stock[Industry.ORE] = 0.0
+	market.step(60.0)
+	check(rock.stock[Industry.METAL] < 0.01, "a smelter with no ore makes no metal")
+	rock.stock[Industry.ORE] = 30.0
+	market.step(60.0)
+	check(rock.stock[Industry.METAL] > 2.0 and rock.stock[Industry.ORE] < 25.0, "given ore, it turns it into metal")
+
+	var atlas := Atlas.new(11)
+	var whole := Market.new(atlas)
+	var count := 0
+	for i in 6 * 60:
+		whole.step(60.0)
+	var short := PackedStringArray()
+	for good in Industry.COUNT:
+		var asked := whole.used[good] + whole.unmet[good]
+		if asked > 0.0 and whole.unmet[good] / asked > 0.25:
+			short.append("%s %d%%" % [Economy.GOODS[good][0], roundi(100.0 * whole.unmet[good] / asked)])
+		check(whole.made[good] > 0.0, "%s is made somewhere" % Economy.GOODS[good][0])
+	check(short.is_empty(), "after six hours the galaxy still gets what it needs (%s)" % ", ".join(short))
+	for sys: Market.Sys in whole.systems.values():
+		for p in sys.places:
+			for good in Industry.COUNT:
+				if p.stock[good] < -0.01 or p.stock[good] > 600.0:
+					count += 1
+	check(count == 0, "no shelf runs below empty or piles up without end")
+	var kept := whole.pack()
+	var again := Market.new(Atlas.new(11))
+	again.unpack(kept)
+	var home: int = atlas.home()
+	check(absf(again.shelf(home, "kestrel")[0] - whole.shelf(home, "kestrel")[0]) < 0.01, "shelves are saved")
+
+
 func _test_loop(main: Node, c: Controls) -> void:
 	main.restart()
 	await process_frame
@@ -955,6 +1007,7 @@ func _test_job_list(main: Node, c: Controls) -> void:
 	# The same job, but waiting in the next system.
 	var next: int = atlas.gates(home)[0]
 	fetch.system = next
+	fetch.target = "planet"       ## a world every system has
 	list.press(list.button_rect().get_center())
 	list.press(list.gps_rect(1).get_center())
 	list.press(list.close_rect().get_center())
@@ -1381,11 +1434,16 @@ func _test_trade(main: Node, c: Controls) -> void:
 	check(moved >= 8, "haulers carry goods back and forth (%d runs in 20 minutes)" % moved)
 	var fair := Economy.new(5)
 	var robbed := Economy.new(5)
-	robbed.go_short("picket", 0, 16)
-	for i in 60:
-		fair.tick(1.0)
-		robbed.tick(1.0)
-	check(robbed.price("picket", 0) > fair.price("picket", 0), "a lost load makes its destination dearer")
+	for one: Economy in [fair, robbed]:
+		var h: Trade.Hauler = one.trade.haulers[0]
+		h.from = "kestrel"
+		h.to = "picket"
+		h.good = 0
+		h.load = 16
+		one.stock["picket"][0] = 20.0
+	fair.trade._deliver(fair.trade.haulers[0], fair)
+	robbed.trade.lose(robbed.trade.haulers[0], robbed)
+	check(robbed.price("picket", 0) > fair.price("picket", 0), "a lost load leaves its destination dearer")
 
 	main.restart()
 	await process_frame
@@ -1445,12 +1503,14 @@ func _test_trade(main: Node, c: Controls) -> void:
 	h = _jumped(main)
 	h.wait = 0.01
 	t._rng.seed = 1
-	var short: float = main.economy.short[h.to][h.good]
+	var due: String = h.to
+	var good: int = h.good
+	var shelf: float = main.economy.stock[due][good]
 	var name := h.name
 	for i in 5:
 		main._physics_process(1.0 / 60.0)
 	check(h.state != Trade.State.ATTACKED and not system.marked, "ignore the call and it is decided without you")
-	check(h.name == name or main.economy.short["picket"][0] > short, "either it got away, or the goods never arrive")
+	check(h.name == name or main.economy.stock[due][good] <= shelf + 1.0, "either it got away, or the goods never arrive")
 
 	h = _jumped(main)
 	main.economy.save("user://test_trade.cfg")
@@ -1535,7 +1595,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	check(not map.shown and not c.map_open, "CLOSE shuts it")
 
 	# Through the gate.
-	var shelf: int = main.economy.market["picket"][0] if "market" in main.economy else 0
+	main.economy.stock["kestrel"][Industry.FOOD] = 7.0
 	var ring := "gate:%d" % next
 	check(main.docking.system.gates().size() == atlas.gates(home).size(), "one gate for each system linked to")
 	main.set_course(-1)
@@ -1550,6 +1610,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	for i in int(Main.JUMP_TIME * 60) + 2:
 		main._physics_process(1.0 / 60.0)
 	check(main.economy.system == next, "and you come out where that gate leads")
+	check(main.economy.market.shelf(home, "kestrel")[Industry.FOOD] < 30.0, "the shelves you left stay as you left them")
 	check(Economy.PORT_SHORT.kestrel != "KESTREL", "with its own station")
 	check(main.flight.position.distance_to(main.docking.system.local("gate:%d" % home)) < 400.0, "beside the gate back")
 	check(Law.LAWGIVER == atlas.owner(next), "and its own law")
