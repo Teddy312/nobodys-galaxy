@@ -22,6 +22,7 @@ const LOSS := 0.004           ## share of runs that never arrive: pirates and ba
 const WAR_LOSS := 0.02        ## and where there is war or a den
 const REPLACE_PRICE := 5.0    ## what a power pays for a new civilian ship
 const RAID_LOSS := 0.25       ## and where a war party is hunting
+const COUNT_FOR := 600.0         ## seconds of trading before the powers' shares are worked out
 const MAYDAY_CHANCE := 0.5       ## a raid on a trader where you are reaches you this often
 const STRIKE_FIRST := 0.25       ## pirates catch a ship this far along its run, or later,
 const STRIKE_LAST := 0.75        ## but no later than this
@@ -107,6 +108,7 @@ class Sys:
 	var want := PackedFloat32Array()      ## summed over the places
 	var coming: Dictionary = {}           ## port id -> crates on their way, per good
 	var den := false
+	var den_port := ""
 	var fed := -1.0      ## share of what its shipyard asked for that it got, or -1 for none yet
 
 
@@ -140,6 +142,9 @@ var _bucket := 0
 var _new_ships: Array = []       ## [time, home, base, job]: replacements not yet ordered
 var founded := {}                ## system -> [port]: stations the powers have put up since
 var notices: Array[String] = []  ## for the player, about their building and their stations
+var takings := {}                ## power -> worth of what it has sold or taken dues on, of late
+var stolen := 0                  ## crates raiders have made off with, for balancing
+var _counted_since := 0.0
 var closed := false              ## true while making up for time the game was closed
 var builds: Array[Build] = []    ## in the order they were asked for
 var _yards_at: Array = []        ## [system, port] of every yard, as of this turn
@@ -213,6 +218,8 @@ func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Arr
 			out.want[good] += place.want[good]
 		out.places.append(place)
 		out.den = out.den or p.den
+		if p.den:
+			out.den_port = p.id
 	systems[id] = out
 	return out
 
@@ -855,6 +862,7 @@ static func _works_for(good: int) -> int:
 ## looks at what its people are short of and builds for the worst of it.
 func plan() -> void:
 	raided = history.raided()
+	_share_takings()
 	for system: int in history.sim.damaged:
 		wreck(system)
 	history.sim.damaged.clear()
@@ -1124,7 +1132,7 @@ func _arrive(ship: Ship) -> void:
 		_plan(ship)
 		return
 	var end := ship.started + ship.duration
-	if ship.due < end - 0.5:
+	if ship.due < end - 0.5 and not ship.pirate:
 		# Part of the way along: this is where pirates would catch it.
 		if _raid(ship):
 			return
@@ -1137,9 +1145,16 @@ func _arrive(ship: Ship) -> void:
 	if ship.load > 0 and there != null:
 		if ship.mine and not (there.owned and not there.sites.is_empty()):
 			_pay(ship, ship.good, ship.load, there.stock[ship.good])
+		_take_in(ship, system, ship.load * value(ship.good, there.stock[ship.good]))
 		there.stock[ship.good] += ship.load
 		delivered[ship.good] += ship.load
 		_expect(system, port, ship.good, -ship.load)
+	if ship.pirate:
+		# The load is sold, and whoever ran it melts away.
+		ship.gone = true
+		_unindex(ship)
+		ships.erase(ship.id)
+		return
 	if ship.grudge:
 		ship.grudge = false
 		reports.append(ship)
@@ -1188,8 +1203,86 @@ func _raid(ship: Ship) -> bool:
 		stop(ship)
 		calls.append(ship)
 	else:
+		take_cargo(ship)
 		lose(ship)
 	return true
+
+
+## Raiders do not burn a cargo they can sell. A power raiding the system sends it home
+## to its capital; pirates run it to the nearest den, or to whoever will not ask.
+func take_cargo(ship: Ship) -> Ship:
+	if ship.load <= 0 or ship.pirate:
+		return null
+	var system := ship.dest if raided.has(ship.dest) else ship.sys
+	var power: int = raided.get(system, -1)
+	var fence: Array = []
+	if power >= 0 and history != null:
+		var home: int = history.sim.factions[power].capital
+		if systems.has(home) and not systems[home].places.is_empty():
+			fence = [home, systems[home].places[0].id]
+	else:
+		var near: Array = _within(ship.sys)
+		for row: Array in near:
+			var sys: Sys = systems.get(row[0])
+			if sys != null and sys.den_port != "":
+				fence = [row[0], sys.den_port]
+				break
+		if fence.is_empty():
+			for row: Array in near:
+				var sys: Sys = systems.get(row[0])
+				if row[0] != ship.dest and sys != null and not sys.places.is_empty():
+					fence = [row[0], sys.places[-1].id]
+					break
+	if fence.is_empty():
+		return null
+	var prize := Ship.new()
+	_numbers += 1
+	prize.id = _numbers
+	prize.pirate = true
+	prize.name = "STOLEN %s" % ship.name
+	prize.faction = power if power >= 0 else Faction.Culture.CLANS
+	prize.job = Job.FREIGHTER
+	prize.home = fence[0]
+	prize.base = fence[1]
+	prize.good = ship.good
+	ships[prize.id] = prize
+	_set_off(prize, ship.sys, ship.source, fence[0], fence[1])
+	prize.load = ship.load
+	_expect(prize.dest, prize.port, prize.good, prize.load)
+	stolen += prize.load
+	return prize
+
+
+## A load sold is a living for somebody: half to whoever carried it, half in dues to
+## whoever holds the port. A cargo taken by a power is all theirs.
+func _take_in(ship: Ship, system: int, worth: float) -> void:
+	if history == null:
+		return
+	if ship.pirate:
+		var taker := _power_of(ship.faction)
+		if taker != null and raided.values().has(ship.faction):
+			takings[ship.faction] = takings.get(ship.faction, 0.0) + worth
+		return
+	var carrier := _power_of(ship.faction)
+	if carrier != null and not ship.mine:
+		takings[carrier.id] = takings.get(carrier.id, 0.0) + worth * 0.5
+	var holder := _faction(system)
+	if holder != null:
+		takings[holder.id] = takings.get(holder.id, 0.0) + worth * 0.5
+
+
+## Tells each power its share of all that was traded since last told: they live on it.
+func _share_takings() -> void:
+	if clock - _counted_since < COUNT_FOR:
+		return
+	var all := 0.0
+	for worth: float in takings.values():
+		all += worth
+	if all > 0.0:
+		for f in history.sim.factions:
+			f.trade = takings.get(f.id, 0.0) / all
+	takings.clear()
+	_counted_since = clock
 
 
 ## When a ship just set off next needs seeing to: where pirates would catch it.
@@ -1651,7 +1744,7 @@ func lose(ship: Ship) -> void:
 	ships.erase(ship.id)
 	if ship.mine:
 		fallen.append(ship)
-	else:
+	elif not ship.pirate:
 		_new_ships.append([clock + REPLACE, ship.home, ship.base, ship.job])
 
 
@@ -1753,7 +1846,7 @@ func pack() -> Dictionary:
 		list.append([ship.name, ship.faction, ship.job, ship.home, ship.base, ship.sys, ship.source, ship.dest,
 			ship.port, ship.good, ship.load, ship.state, clock - ship.started, ship.duration, ship.due - clock,
 			ship.grudge, ship.mine, ship.captain, ship.runs, ship.earned, ship.cost, ship.bound, ship.bound_port,
-			[ship.order, ship.at, ship.at2, ship.charge, ship.reach, ship.goods, ship.risk, ship.id]])
+			[ship.order, ship.at, ship.at2, ship.charge, ship.reach, ship.goods, ship.risk, ship.id, ship.pirate]])
 	var waiting := _new_ships.map(func(r: Array) -> Array: return [r[0] - clock, r[1], r[2], r[3]])
 	var built := []
 	var wrecked := []
@@ -1871,6 +1964,7 @@ func unpack(data: Dictionary) -> void:
 			ship.reach = told[4]
 			ship.goods = told[5]
 			ship.risk = told[6]
+			ship.pirate = told.size() > 8 and told[8]
 		ships[ship.id] = ship
 		_index(ship)
 		_wake(ship, maxf(row[14], 1.0))

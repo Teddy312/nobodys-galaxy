@@ -26,6 +26,7 @@ var name: String
 var culture: Culture
 var capital: int
 var money := 100.0
+var trade := -1.0         ## its share of all that is traded, or -1 while nobody has counted
 var navy: Array[Warship] = []   ## the warships at home
 var ships := 0.0          ## and what they count for, kept in step with `navy`
 var hired := 0.0          ## mercenaries, Combine only

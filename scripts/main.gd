@@ -1433,7 +1433,7 @@ func _hauler_down(p: Combat.Pirate) -> void:
 	if by_player:
 		message = "SCOOPED %d %s" % [taken, Economy.GOODS[h.good][0]] if taken > 0 else "NO ROOM FOR THE CARGO"
 	economy.trade.lose(h, economy)
-	if by_player and not h.mine and economy.offend(h.faction):
+	if by_player and not h.mine and not h.pirate and economy.offend(h.faction):
 		economy.law.destroyed(h.faction)
 		message += ". YOU ARE HUNTED"
 	combat.say(message, 5.0)
@@ -1491,6 +1491,8 @@ func settle() -> void:
 ## A shot of yours landed on somebody who is not a pirate.
 func _offence(p: Combat.Pirate) -> void:
 	if p.trader != null:
+		if p.trader.pirate:
+			return
 		if p.hits >= Law.WARNING and not p.trader.grudge:
 			p.trader.grudge = true
 		combat.say("%s: HOLD YOUR FIRE!" % p.name)
