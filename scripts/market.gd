@@ -190,38 +190,48 @@ func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Arr
 	out.links = links
 	var works := Industry.works(ports, food, ore, home, rng)
 	out.want.resize(Industry.COUNT)
+	var young := atlas != null and atlas.colonies.has(id)
+	if young:
+		works = Industry.colony_works(food, ore)
 	for p: Dictionary in ports:
 		var place := Place.new()
 		place.id = p.id
-		place.works = works[p.id]
 		place.want.resize(Industry.COUNT)
-		place.make.resize(Industry.COUNT)
-		place.use.resize(Industry.COUNT)
-		place.owned = p.get("own", false)
-		var use := Industry.use_of(Economy.kind(p.id))
+		_fit(out, place, p, works.get(p.id, []), home, rng)
 		for good in Industry.COUNT:
-			place.use[good] = use.get(good, 0.0) * (2.0 if p.hub else 1.0)
-			var level := Industry.PASSING
-			if place.use[good] >= 0.15:
-				level = Industry.USED_HERE
-			for n: int in place.works:
-				if Industry.WORKS[n].needs.has(good):
-					level = Industry.PUT_IN
-			for n: int in place.works:
-				if Industry.WORKS[n].makes == good:
-					level = Industry.MADE_HERE
-			# No two places are quite the same, except the two a new pilot learns on.
-			if not home:
-				level *= rng.randf_range(0.85, 1.15) * (1.3 if p.hub else 1.0)
-			place.want[good] = roundf(level)
-			place.stock.append(place.want[good])
-			out.want[good] += place.want[good]
+			# A colony's shelves start bare: all of it has to be hauled out there.
+			place.stock.append(0.0 if young else place.want[good])
 		out.places.append(place)
 		out.den = out.den or p.den
 		if p.den:
 			out.den_port = p.id
 	systems[id] = out
 	return out
+
+
+## What a port is for: its works, what it uses and how full its shelves are kept.
+func _fit(sys: Sys, place: Place, p: Dictionary, works: Array, home: bool, rng: RandomNumberGenerator) -> void:
+	place.works = works.duplicate()
+	place.make.resize(Industry.COUNT)
+	place.use.resize(Industry.COUNT)
+	place.owned = p.get("own", false)
+	var use := Industry.use_of(Economy.kind(p.id))
+	for good in Industry.COUNT:
+		place.use[good] = use.get(good, 0.0) * (2.0 if p.hub else 1.0)
+		var level := Industry.PASSING
+		if place.use[good] >= 0.15:
+			level = Industry.USED_HERE
+		for n: int in place.works:
+			if Industry.WORKS[n].needs.has(good):
+				level = Industry.PUT_IN
+		for n: int in place.works:
+			if Industry.WORKS[n].makes == good:
+				level = Industry.MADE_HERE
+		# No two places are quite the same, except the two a new pilot learns on.
+		if not home:
+			level *= rng.randf_range(0.85, 1.15) * (1.3 if p.hub else 1.0)
+		sys.want[good] += roundf(level) - place.want[good]
+		place.want[good] = roundf(level)
 
 
 ## Builds the works big enough, all told, for what is asked of them.
@@ -466,6 +476,8 @@ func _finish(sys: Sys, at: Place, what: Dictionary) -> void:
 				notices.append("YOUR STATION AT %s IS FINISHED" % here)
 		"works":
 			put_up(sys.id, at.id, what.works)
+		"colony":
+			history.colony_done(sys.id)
 		"module":
 			at.modules[what.cell] = what.type
 			if what.type == Industry.Module.FACTORY:
@@ -547,11 +559,14 @@ func _sack(sys: Sys, at: Place) -> void:
 ## A system somebody has built in that had nothing: it is joined to the lanes by way
 ## of the nearest settled one, so that haulers can find it.
 func _open_system(system: int) -> Sys:
-	if systems.has(system):
-		return systems[system]
-	var out := Sys.new()
-	out.id = system
-	out.want.resize(Industry.COUNT)
+	# A system only ever looked at has shelves, but nobody hauls to it yet.
+	var out: Sys = systems.get(system)
+	if out != null and _order.has(system):
+		return out
+	if out == null:
+		out = Sys.new()
+		out.id = system
+		out.want.resize(Industry.COUNT)
 	var near := -1
 	for id: int in systems:
 		if atlas != null and atlas.settled(id) and (near < 0 or atlas.distance(system, id) < atlas.distance(system, near)):
@@ -580,6 +595,73 @@ func found(system: int, port: String, owned: bool) -> Place:
 		sys.places.append(at)
 	at.owned = owned
 	return at
+
+
+## -- settlers --------------------------------------------------------------------
+
+## Every colony under way has its site, asking for what a station takes.
+func _send_settlers() -> void:
+	if history == null or atlas == null:
+		return
+	for colony: Dictionary in history.sim.colonies:
+		_open_system(colony.star)
+		var at := found(colony.star, "kestrel", false)
+		if not at.sites.any(func(w: Dictionary) -> bool: return w.kind == "colony"):
+			add_site(colony.star, "kestrel", site("colony", Industry.COLONY_NEEDS, Industry.FACTION_SITE_TIME))
+
+
+## The system is open: its station and its rock go into business, with gates, the
+## works the ground allows, and ships ordered for them.
+func colonise(system: int) -> void:
+	var sys := _open_system(system)
+	var works := Industry.colony_works(atlas.stars[system].food, atlas.stars[system].ore)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d works %d" % [atlas.seed_value, system])
+	var had := sys.places.duplicate()
+	var places: Array[Place] = []
+	for p: Dictionary in atlas.ports(system):
+		if p.id != "kestrel" and p.id != "picket":
+			continue
+		var at := place(system, p.id)
+		if at == null:
+			at = Place.new()
+			at.id = p.id
+			at.want.resize(Industry.COUNT)
+			for good in Industry.COUNT:
+				at.stock.append(0.0)
+		had.erase(at)
+		for what: Dictionary in at.sites.filter(func(w: Dictionary) -> bool: return w.kind == "colony"):
+			for good: int in what.asked:
+				at.want[good] -= what.asked[good]
+				sys.want[good] -= what.asked[good]
+			at.sites.erase(what)
+		_fit(sys, at, p, works.get(p.id, []), false, rng)
+		for n: int in at.works:
+			at.make[Industry.WORKS[n].makes] += _typical[Industry.WORKS[n].makes]
+		places.append(at)
+	places.append_array(had)
+	sys.places = places
+	# The lanes now run by the gates.
+	for id: int in [system] + atlas.gates(system):
+		var there: Sys = systems.get(id)
+		if there == null:
+			continue
+		var links: Array = atlas.gates(id).duplicate()
+		for other: int in there.links:
+			if not links.has(other):
+				links.append(other)
+		there.links = links
+	_reach.clear()
+	_paths.clear()
+	for at in places:
+		for n: int in at.works:
+			var good: int = Industry.WORKS[n].makes
+			if _mined(good):
+				for i in ceili(_typical[good] * 6.0 / HOLD):
+					order_ship(system, at.id, Job.MINER)
+			order_ship(system, at.id, Job.FREIGHTER)
+	if history != null:
+		_weigh(system)
 
 
 ## -- the shipyards --------------------------------------------------------------
@@ -838,6 +920,7 @@ func attach(its_history: History) -> void:
 	history = its_history
 	history.yards = true
 	history.sim.plan = plan
+	history.opened = colonise
 	raided = history.raided()
 	for id: int in _order:
 		_weigh(id)
@@ -866,6 +949,7 @@ func plan() -> void:
 	for system: int in history.sim.damaged:
 		wreck(system)
 	history.sim.damaged.clear()
+	_send_settlers()
 	for f in history.sim.factions:
 		# Each takes its turn, so they are not all building at once.
 		if f.alive and (f.id + history.sim.month) % 6 == 0:
@@ -1888,6 +1972,7 @@ func unpack(data: Dictionary) -> void:
 			for port: Dictionary in atlas.extra[id]:
 				if place(id, port.id) == null:
 					add_outpost(id, port.id)
+	_send_settlers()
 	for id: Variant in shelves:
 		var sys: Sys = systems.get(id)
 		if sys == null:

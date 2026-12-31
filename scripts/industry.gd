@@ -78,6 +78,7 @@ const GRID := Vector2i(5, 3)         ## the core sits in the middle
 const HANGAR_SHIPS := 2
 const HABITAT_RENT := 8.0            ## credits a minute from a habitat with all it needs
 const FACTION_SITE_TIME := 3600.0
+const COLONY_NEEDS := {METAL: 40.0, MACHINES: 20.0, HULL: 30.0, FOOD: 20.0}
 const FACTIONS_FOUND := 12           ## new stations the powers put up in one galaxy
 
 ## Raids on your stations.
@@ -147,6 +148,11 @@ static func works(ports: Array, food: float, ore: float, home: bool, rng: Random
 			if not out[id].has(factory):
 				out[id].append(factory)
 	return out
+
+
+## What a young colony has: a farm where things grow, a mine where there is ore.
+static func colony_works(food: float, ore: float) -> Dictionary:
+	return {"kestrel": [0] if food > 0.5 else [], "picket": [1] if ore > 0.5 else []}
 
 
 ## The names of the works at a port, for the player to read.

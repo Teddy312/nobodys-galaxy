@@ -37,6 +37,9 @@ var held := PackedInt32Array()    ## who really holds each star just now
 var known := PackedInt32Array()   ## who you believe holds each star
 var taken := {}               ## star -> {"from": power, "date": date}, as you heard it
 var wars := {}                ## "a:b" -> true, the wars you have heard of
+var player_at := -1           ## a system does not open up round the pilot: it waits until they leave
+var opened := Callable()      ## the market's turn to open a newly settled system for business
+var _clock := 0.0             ## the time as last told
 var _hops := {}               ## gates from `_from` to each settled system
 var _from := -1
 var _rng := RandomNumberGenerator.new()
@@ -46,6 +49,7 @@ func _init(its_atlas: Atlas) -> void:
 	atlas = its_atlas
 	sim = atlas.sim
 	sim.expands = false
+	sim.settles = true
 	sim.months_per_turn = 1.0 / TURNS
 	sim.nest = Vector2(1.0e6, 0)   # the Tharn are for later
 	_rng.randomize()
@@ -63,6 +67,8 @@ func _take_stock() -> void:
 ## A new game: the galaxy has been at it for a while already, and what happened more
 ## than the last year ago is common knowledge.
 func begin(clock: float) -> void:
+	# Nobody has been out past the settled systems yet when a new game starts.
+	sim.settles = false
 	for i in PRELUDE:
 		_turn(clock - (PRELUDE - i) * turn_length())
 	_happen(clock)
@@ -73,6 +79,7 @@ func begin(clock: float) -> void:
 	for item: Dictionary in news:
 		item.new = item.date > now(clock) - 6.0 / TURNS
 	_turn(clock)
+	sim.settles = true
 	next = clock + turn_length()
 	next_small = clock
 
@@ -89,6 +96,7 @@ func now(clock: float) -> float:
 ## Time passes: turns are worked out as they begin, things happen in their turn,
 ## and small news crops up between them. True if anything changed hands or a war did.
 func advance(clock: float) -> bool:
+	_clock = clock
 	while clock >= next:
 		_turn(next)
 		next += turn_length()
@@ -107,6 +115,10 @@ func _happen(clock: float) -> bool:
 		if item.get("done", false) or float(item.t) > clock:
 			continue
 		if item.has("star"):
+			if item.owner >= 0 and not atlas.settled(item.star):
+				if item.star == player_at:
+					continue
+				_open(item.star)
 			held[item.star] = item.owner
 			changed = true
 		elif item.has("war"):
@@ -114,6 +126,26 @@ func _happen(clock: float) -> bool:
 		item["done"] = true
 	atlas.held = held
 	return changed
+
+
+## Settlers have finished their station: gates, ports and trade come to the system.
+func _open(star: int) -> void:
+	atlas.held = held
+	atlas.settle(star)
+	_from = -1
+	if opened.is_valid():
+		opened.call(star)
+
+
+## The goods got there and the station is built (see Market).
+func colony_done(star: int) -> void:
+	var clock := _clock
+	var seen := sim.events.size()
+	sim.colony_done(star)
+	for e: Dictionary in sim.events.slice(seen):
+		pending.append({"t": clock, "at": e.at, "date": now(clock), "text": e.text, "weight": e.weight})
+		pending.append({"t": clock, "at": star, "date": now(clock), "star": star, "owner": sim.map.stars[star].owner})
+	sim.events.resize(seen)
 
 
 ## The game was closed: the galaxy went on for a while, and its news is waiting.
@@ -504,6 +536,8 @@ func power_name(power: int) -> String:
 
 ## The colour a power is drawn in: its culture's, paler for one that broke away.
 func colour(power: int) -> Color:
+	if power < 0:
+		return StarMap.DARK
 	var c: Color = StarMap.COLOURS[sim.factions[power].culture]
 	return c if power < 5 else c.lerp(Color.WHITE, 0.55)
 
@@ -531,12 +565,15 @@ func lately(system: int) -> Dictionary:
 # --- saving ---
 
 func pack(clock: float, unix: float) -> Dictionary:
-	return {"sim": sim.to_state(), "next": next - clock, "small": next_small - clock, "length": month_length,
+	return {"colonised": atlas.colonies.keys(), "sim": sim.to_state(), "next": next - clock, "small": next_small - clock, "length": month_length,
 		"pending": pending, "news": news, "held": held, "known": known, "taken": taken, "wars": wars, "at": unix}
 
 
 func unpack(data: Dictionary, clock: float, unix: float) -> void:
 	sim.from_state(data.sim)
+	# In the order they were settled, so that the gates come out the same.
+	for star: int in data.get("colonised", []):
+		atlas.settle(star)
 	pending = data.pending.duplicate(true)
 	news = data.news.duplicate(true)
 	known = data.known.duplicate()

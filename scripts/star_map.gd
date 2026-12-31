@@ -375,7 +375,7 @@ func _draw_info() -> void:
 	Pixel.text(self, r.position + Vector2(8, 8), star.name.to_upper(), 2, Holo.CREAM)
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
 	var colour := DARK
-	if atlas.settled(selected):
+	if atlas.settled(selected) and holder(selected) >= 0:
 		var power := holder(selected)
 		owner = history.power_name(power).to_upper()
 		colour = history.colour(power)
