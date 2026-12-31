@@ -129,6 +129,8 @@ capital system.
   distances (Sol is laid out as it is). Stations are hundreds of light
   seconds apart, and there is one gate for each linked system: fly into a gate
   and you come out at the one leading back.
+- Tap a planet, moon, the sun, a station or the gate out of the window to set
+  course for it.
 - Tap the **NAV** monitor for a list of everything in the system, and tap a place
   to set your course. A long trip takes about three and a half minutes on
   autopilot. `tools/cruise/run.gd` flies 200 of them.
