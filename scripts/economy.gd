@@ -646,6 +646,16 @@ func war_won(fleet_id: int, culture: int, foe: int) -> Array[String]:
 	return news
 
 
+## Stripping a wreck: hull plate and guns, as much as there is room for.
+func salvage(size: int) -> String:
+	var good := good_index("HULL PARTS" if size == 1 else "WEAPONS")
+	var count := mini(3 if size == 1 else 4, hold() - used())
+	if count <= 0:
+		return ""
+	cargo[good] += count
+	return "SALVAGED %d %s" % [count, GOODS[good][0]]
+
+
 ## Contracts whose fleets have gone, or been fought over, are off.
 func drop_contracts(live: Array) -> void:
 	for job in jobs.duplicate():

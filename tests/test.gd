@@ -247,6 +247,7 @@ func _run_all() -> void:
 
 	await _test_feel(main, c)
 	_test_combat()
+	_test_battle()
 	_test_station_shape()
 	_test_ways_in()
 	_test_hub_docking()
@@ -296,6 +297,70 @@ func dummy(k: Combat, f: Flight, at: Vector3) -> Combat.Pirate:
 	k.pirates.append(p)
 	k.target = p
 	return p
+
+
+## A battle run for up to `seconds`, with the pilot far off and safe.
+func _watch(k: Combat, seconds: float) -> void:
+	var f := Flight.new()
+	f.position = Vector3(0, 3000, 0)
+	k.invulnerable = true
+	for i in int(seconds * 30):
+		k.step(1.0 / 30.0, f, false, [2, 2, 2])
+		k.events.clear()
+		if not k.battle:
+			return
+
+
+func _test_battle() -> void:
+	var k := Combat.new(5)
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[20, 3, 2], [20, 3, 2]])
+	var ships := k.war_ships()
+	var aboard := 0
+	for p in ships:
+		aboard += p.aboard
+	var fighters := ships.filter(func(p: Combat.Pirate) -> bool: return p.size == 0).size()
+	check(ships.size() - fighters == 10 and fighters + aboard == 40 and aboard > 0, "every ship of both fleets is there, some still in the hangars")
+	_watch(k, 20.0)
+	var later := 0
+	for p in k.war_ships():
+		later += p.aboard
+	check(later < aboard, "the hangars launch them")
+	_watch(k, 600.0)
+	check(k.fight.decided != 0 and not k.battle, "it is fought to an end without you (%.0fs)" % k.fight.time)
+	var lost := [0, 0]
+	for row: Array in k.fight.losses:
+		lost[row[0] - 1] += Battle.WORTH[row[1]]
+	check(lost[2 - k.fight.decided] > lost[k.fight.decided - 1], "the beaten side loses more (%s)" % str(lost))
+	check(k.pirates.is_empty() and k.allies.is_empty() and k.neutrals.is_empty(), "nothing is left in the sky but wrecks")
+
+	k = Combat.new(6)
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[4, 0, 1], [0, 1, 0]])
+	var ship: Combat.Pirate = k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size == 2)[0]
+	var turret := Battle.working(ship, Battle.TURRET, Vector3.ZERO)
+	ship.shield = 0.0
+	var guns: float = ship.parts["GUNS"]
+	k.fight.damage(ship, turret.hp, Battle.mount_at(ship, turret))
+	check(turret.hp == 0.0 and ship.parts["GUNS"] < guns and ship.alive(), "turrets can be knocked off a big ship")
+	var held := ship.aboard
+	k.hurt(ship, 1500.0, "HANGAR")
+	_watch(k, 8.0)
+	check(held > 0 and ship.aboard == held, "without a hangar nothing more comes out")
+	k.hurt(ship, 1500.0, "ENGINES")
+	check(ship.parts["ENGINES"] == 0.0, "and without engines it cannot manoeuvre")
+	ship.parts["HULL"] = 0.0
+	k._bury()
+	check(k.wrecks.size() == 1 and k.fight.losses.filter(func(r: Array) -> bool: return r[1] == 0).size() >= held,
+		"it breaks up, with the fighters still inside")
+
+	k = Combat.new(7)
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[6, 1, 0], [6, 1, 0]], [[5, 1, 0], [0, 0, 0]])
+	for p in k.war_ships():
+		if p.side == 1 and p.size == 0:
+			p.parts["HULL"] = 0.0
+		p.aboard = 0
+	k._bury()
+	_watch(k, Battle.RESERVE_TAKES + 1.0)
+	check(k.fight.arrived[0] == [5, 1, 0], "a side that is losing calls up its reserve")
 
 
 func _test_combat() -> void:
@@ -1592,7 +1657,7 @@ func _test_travel(main: Node) -> void:
 	main.combat.set_fleets([{"at": Vector3.ZERO, "heading": Vector3.RIGHT, "faction": 1, "force": [9, 3, 2]}])
 	check(main.combat.hulls.size() == 7, "drawn as hulls, as many as a phone can take")
 	main.combat.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[0, 1, 0], [0, 1, 0]])
-	check(main.combat.hulls.size() == 2, "a battle clears them away")
+	check(main.combat.hulls.is_empty() and main.combat.war_ships().size() == 2, "a battle clears them away")
 	main.combat.close_battle()
 	main.docking.traffic.ships.clear()      ## as it was found
 
@@ -2781,21 +2846,24 @@ func _war_fleets(main: Node) -> void:
 	var k: Combat = main.combat
 	var big := 0
 	for force: Array in [main.fighting_for.att_ships, main.fighting_for.def_ships]:
-		big += mini(force[2], 2) + mini(force[1], 4)
-	check(k.battle and k.hulls.size() == big and big > 0, "arriving, you find two fleets, as big as they are (%d big ships)" % big)
+		big += force[1] + force[2]
+	var bigs := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size > 0)
+	check(k.battle and bigs.size() == big and big > 0, "arriving, you find two fleets, every big ship of them (%d)" % big)
 	check(k.joined != 0 and k.pirates.size() >= 1 and k.allies.size() >= 1, "your contract puts you on its side")
 	var enemy: int = main.fighting_for.def if k.joined == 1 else main.fighting_for.att
+	main._account()
 	var enemy_had: int = h.navy(enemy)[Warship.Kind.CORVETTE]
-	var enemy_flying := k.pirates.size()
+	var enemy_flying := 0
+	for p in k.pirates:
+		enemy_flying += p.aboard + (1 if p.size == 0 else 0)
 	var money: int = e.credits
 	var standing: float = e.law.standing[h.sim.factions[job.size].culture]
-	for wave in 2:
-		for p in k.pirates:
-			k.hurt(p, 1000.0, "HULL")
-		k._bury()
-		main._feel()
-		for i in 3:
-			main._physics_process(1.0 / 60.0)
+	for p in k.pirates:
+		p.parts["HULL"] = 0.0
+	k._bury()
+	main._feel()
+	for i in 5:
+		main._physics_process(1.0 / 60.0)
 	check(e.credits >= money + job.pay and not e.jobs.has(job), "winning pays the contract")
 	var paid: int = e.credits
 	var thanks: float = e.law.standing[h.sim.factions[job.size].culture]
@@ -2804,14 +2872,27 @@ func _war_fleets(main: Node) -> void:
 	check(e.credits == paid and e.law.standing[h.sim.factions[job.size].culture] == thanks, "and pays only once")
 	check(e.law.standing[h.sim.factions[job.size].culture] > standing and not e.law.wanted(), "and earns their thanks, not a bounty")
 	check(h.navy(enemy)[Warship.Kind.CORVETTE] == maxi(enemy_had - enemy_flying, 0),
-		"and the fighters shot down are gone from their navy (%d corvettes, then %d)" % [enemy_had, h.navy(enemy)[0]])
-	var fleet: GalaxySim.Fleet = h._fleet(job.serial)
-	check(fleet.aid_att + fleet.aid_def > 0.0 and fleet.arrives == h.sim.month + 1, "it tips the main battle, which follows")
-	check(k.countdown < 0.0 and not k.fighting(), "no pirates follow")
-	main.flight.position += Vector3(0, 0, 6000)
+		"and the fighters lost are gone from their navy (%d corvettes, %d lost, then %d)" % [enemy_had, enemy_flying, h.navy(enemy)[0]])
+	check(h._fleet(job.serial) == null, "the battle settles it: no other is fought over this")
+	check(not k.fighting() and k.countdown < 0.0, "no pirates follow")
+	check(not k.wrecks.is_empty(), "the big ships leave wrecks")
+	var had_cargo := e.used()
+	e.cargo.fill(0)
+	var wreck: Dictionary = k.wrecks[0]
+	var loads: int = wreck.loads
+	main.flight.position = wreck.position + Vector3(0, 45, 0)
+	main._salvage()
+	check(e.used() > 0 and wreck.loads == loads - 1, "which can be stripped")
+	e.cargo.fill(0)
+	for i in 40 * 30:
+		main._physics_process(1.0 / 30.0)
+		if not k.battle:
+			break
+	check(not k.battle and k.war_ships().is_empty(), "the winners jump away too, and nothing is left shooting")
+	main.flight.position += Vector3(0, 0, 9000)
 	for i in 3:
 		main._physics_process(1.0 / 60.0)
-	check(not k.battle and k.hulls.all(func(x: Dictionary) -> bool: return x.side == 0) and k.allies.is_empty(), "fly off and the fleets are left behind")
+	check(k.wrecks.is_empty(), "fly off and the wrecks are left behind")
 	k.invulnerable = false
 
 	# A volunteer chooses on the spot.

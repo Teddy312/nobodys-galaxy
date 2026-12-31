@@ -286,15 +286,15 @@ func _sink(f: Faction, list: Array[Warship], amount: float) -> float:
 	return gone
 
 
-## Sinks up to `number` corvettes from a list and returns what they counted for.
-func strike(f: Faction, list: Array[Warship], number: int) -> float:
+## Sinks up to `number` ships of one kind from a list and returns what they counted for.
+func strike(f: Faction, list: Array[Warship], number: int, kind := Warship.Kind.CORVETTE) -> float:
 	var gone := 0.0
 	for i in range(list.size() - 1, -1, -1):
 		if number <= 0:
 			break
-		if list[i].kind == Warship.Kind.CORVETTE:
+		if list[i].kind == kind:
 			list.remove_at(i)
-			gone += Warship.STRENGTH[Warship.Kind.CORVETTE]
+			gone += Warship.STRENGTH[kind]
 			number -= 1
 			f.lost += 1
 	return gone
@@ -771,6 +771,12 @@ func _battle(fleet: Fleet) -> void:
 		if fleet.aid_att > 0.0 or fleet.aid_def > 0.0:
 			_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.name, _mid(att)], s.id)
 		return
+	_seize(att, def, s)
+
+
+## The attacker has won the day: the system changes hands.
+func _seize(att: Faction, def: Faction, s: GalaxyMap.Star) -> void:
+	var w: War = att.wars[def.id]
 	if yards_outside and rng.randf() < 0.35:
 		damaged.append(s.id)
 		_log(1, "wreck", "A station at %s is wrecked in the fighting." % s.name, s.id)
@@ -788,6 +794,27 @@ func _battle(fleet: Fleet) -> void:
 		_new_capital(def)
 	else:
 		_log(1, "taken", "%s take%s %s from %s." % [_the(att), _s(att), s.name, _mid(def)], s.id)
+
+
+## A battle fought out ship by ship (see Battle): no dice, the winner is known and the
+## losses are already counted. Every fleet bound for that system goes home.
+func settle(fleet: Fleet, attacker_won: bool) -> void:
+	var att := factions[fleet.faction]
+	var s := map.stars[fleet.target]
+	var waiting: Array[Fleet] = []
+	for other in fleets:
+		if other.target == s.id:
+			_come_home(other)
+		else:
+			waiting.append(other)
+	fleets = waiting
+	if not att.alive or s.owner < 0 or not att.wars.has(s.owner):
+		return
+	var def := factions[s.owner]
+	if attacker_won:
+		_seize(att, def, s)
+	else:
+		_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.name, _mid(att)], s.id)
 
 
 func _lose(f: Faction, amount: float) -> void:

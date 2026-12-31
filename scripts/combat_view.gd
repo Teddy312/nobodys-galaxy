@@ -11,7 +11,8 @@ var _flashes: Array = []        ## halos and shock waves: [mesh, start size, end
 var _halos: Array[MeshInstance3D] = []   ## one for each bolt
 var _smoke := 0.0
 var _hulls := {}                ## the war fleet's hull records -> Node3D
-var _barrage := 0.0
+var _wrecks := {}               ## wreck id -> [bow, stern, age]
+var _burnt := StandardMaterial3D.new()
 var _ally := _flat(Color("#8dffa0"))
 var _ring := TorusMesh.new()
 var _shock := _flat(Color("#ffb060"))
@@ -33,6 +34,9 @@ func _init() -> void:
 	_ring.ring_segments = 4
 	_shock.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_shock.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_burnt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_burnt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_burnt.albedo_color = Color(0.03, 0.02, 0.02, 0.6)
 
 
 static func _flat(color: Color) -> StandardMaterial3D:
@@ -103,9 +107,8 @@ func _burst(at: Vector3, count: int, speed: float, size: float, life: float) -> 
 const HULL_LENGTH := {0: 55.0, 1: 140.0, 2: 290.0}
 
 
-## The big ships of the war fleets, trading fire over the heads of the fighters.
-## Each is one baked mesh, so six of them cost very little to draw.
-func _fleets(combat: Combat, delta: float) -> void:
+## Warships only passing through, or on guard.
+func _fleets(combat: Combat) -> void:
 	var ids := combat.hulls.map(func(h: Dictionary) -> int: return h.id)
 	for id: int in _hulls.keys():
 		if not ids.has(id):
@@ -113,35 +116,56 @@ func _fleets(combat: Combat, delta: float) -> void:
 			_hulls.erase(id)
 	for h: Dictionary in combat.hulls:
 		if not _hulls.has(h.id):
-			var baked := Designs.ship(h.faction, [Designs.SMALL, Designs.LARGE, Designs.CAPITAL][h.size], HULL_LENGTH[h.size])
-			var model := MeshInstance3D.new()
-			model.mesh = baked.mesh
-			Glow.add(model, Color(1.0, 0.6, 0.2, 0.8), 22.0 * h.size, Vector3(0, 0, baked.stern))
-			Trail.add(model, Color(1.0, 0.55, 0.2), 6.0 * (h.size + 1), 130.0 * (h.size + 1)).position.z = baked.stern
-			add_child(model)
-			_hulls[h.id] = model
+			_hulls[h.id] = _build_big(h.faction, h.size)
 		_hulls[h.id].transform = Transform3D(Basis.looking_at(h.forward, Vector3.UP), h.position)
-	if combat.hulls.is_empty():
-		return
-	_barrage -= delta
-	if _barrage > 0.0:
-		return
-	_barrage = 0.22
-	var a: Dictionary = combat.hulls[_rng.randi() % combat.hulls.size()]
-	var foes := combat.hulls.filter(func(x: Dictionary) -> bool: return x.side != a.side)
-	if foes.is_empty():
-		return
-	var b: Dictionary = foes[_rng.randi() % foes.size()]
-	var from: Vector3 = a.position + Vector3(_rng.randf_range(-20, 20), _rng.randf_range(-12, 20), _rng.randf_range(-20, 20))
-	var to: Vector3 = b.position + Vector3(_rng.randf_range(-45, 45), _rng.randf_range(-20, 20), _rng.randf_range(-45, 45))
-	var dir := (to - from).normalized()
-	var life := from.distance_to(to) / 520.0
-	var bolt := _part(_bolt, _missile if a.side == 1 else _spark, self, from)
-	bolt.basis = Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT) * Basis.from_scale(Vector3(2.5, 2.5, 4.0))
-	# A long life for the shrinking, cut off as it lands.
-	_bits.append([bolt, dir * 520.0, life, life * 4.0])
-	_flash(from, Color(1.0, 0.85, 0.5, 0.9), 26.0, 4.0, 0.15)
-	_flash(to, Color(1.0, 0.55, 0.2, 0.7), 4.0, 30.0, life + 0.15)
+
+
+func _build_big(faction: int, size: int) -> MeshInstance3D:
+	var baked := Designs.ship(faction, [Designs.SMALL, Designs.LARGE, Designs.CAPITAL][size], HULL_LENGTH[size])
+	var model := MeshInstance3D.new()
+	model.mesh = baked.mesh
+	var drive := Node3D.new()
+	drive.name = "Drive"
+	drive.position.z = baked.stern
+	model.add_child(drive)
+	Glow.add(drive, Color(1.0, 0.6, 0.2, 0.8), 22.0 * size)
+	Trail.add(drive, Color(1.0, 0.55, 0.2), 6.0 * (size + 1), 130.0 * (size + 1))
+	add_child(model)
+	return model
+
+
+## What is left of a big ship: two ends, drifting apart and turning over.
+func _show_wrecks(combat: Combat, delta: float) -> void:
+	var ids := combat.wrecks.map(func(w: Dictionary) -> int: return w.id)
+	for id: int in _wrecks.keys():
+		if not ids.has(id):
+			for half in 2:
+				_wrecks[id][half].queue_free()
+			_wrecks.erase(id)
+	for w: Dictionary in combat.wrecks:
+		if not _wrecks.has(w.id):
+			var row: Array = []
+			for mesh: ArrayMesh in Designs.halves(w.faction, w.size, HULL_LENGTH[w.size]):
+				var mi := _part(mesh, null, self)
+				mi.material_overlay = _burnt
+				row.append(mi)
+			row.append(0.0)
+			_wrecks[w.id] = row
+		var row: Array = _wrecks[w.id]
+		row[2] += delta
+		var up := Vector3.UP if absf(w.forward.y) < 0.99 else Vector3.RIGHT
+		var basis := Basis.looking_at(w.forward, up)
+		# They part quickly and then only creep.
+		var age: float = row[2]
+		var apart: float = HULL_LENGTH[w.size] * (0.12 * (1.0 - exp(-age * 0.5)) + 0.0006 * age)
+		for half in 2:
+			var way := -1.0 if half == 0 else 1.0
+			var tumble := Basis.from_euler(Vector3(0.025, 0.012, 0.04) * way * minf(age, 90.0))
+			(row[half] as Node3D).transform = Transform3D(basis * tumble, w.position + w.forward * -way * apart)
+		if _rng.randf() < delta * 2.0 * exp(-age / 20.0):
+			var at: Vector3 = w.position + w.forward * _rng.randf_range(-0.2, 0.2) * HULL_LENGTH[w.size]
+			_flash(at, Color(1.0, 0.45, 0.1, 0.8), 8.0, 30.0 * w.size, 0.5)
+			_burst(at, 5, 18.0, 1.5 * w.size, 1.2)
 
 
 func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
@@ -156,6 +180,19 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 			"blast":
 				_burst(event[1], 12, 30.0, 1.5, 0.5)
 				_flash(event[1], Color(1.0, 0.8, 0.5, 1.0), 40.0, 4.0, 0.35)
+			"jump", "arrive":
+				var wide: float = 60.0 if event.size() < 3 else 30.0 + 60.0 * event[2].size
+				_flash(event[1], Color(0.6, 0.85, 1.0, 1.0), wide * 2.0, 4.0, 0.45)
+				_wave(event[1], wide * 2.5, 0.5)
+			"boom" when event.size() > 2 and event[2].size > 0:
+				var big: Combat.Pirate = event[2]
+				var half: Vector3 = big.forward * HULL_LENGTH[big.size] * 0.4
+				for i in 4:
+					var at: Vector3 = event[1] + half * (i / 1.5 - 1.0)
+					_burst(at, 30, 60.0, 3.0 * big.size, 1.6 + 0.2 * i)
+					_flash(at, Color(1.0, 0.5, 0.15, 0.9), 110.0 * big.size, 10.0, 0.8 + 0.3 * i)
+				_flash(event[1], Color(1.0, 1.0, 0.9, 1.0), 200.0 * big.size, 20.0, 0.35)
+				_wave(event[1], 220.0 * big.size, 0.9)
 			"boom":
 				_burst(event[1], 40, 45.0, 2.6, 1.3)
 				_flash(event[1], Color(1.0, 1.0, 0.9, 1.0), 50.0, 10.0, 0.25)
@@ -169,10 +206,13 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 			_ships.erase(p)
 	for p in flying:
 		if not _ships.has(p):
-			_ships[p] = _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1)
+			_ships[p] = _build_big(p.faction, p.size) if p.size > 0 else _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1)
 		var ship: Node3D = _ships[p]
 		var up := Vector3.UP if absf(p.forward.y) < 0.99 else Vector3.RIGHT
 		ship.transform = Transform3D(Basis.looking_at(p.forward, up), p.position)
+		if p.size > 0:
+			ship.get_node("Drive").visible = p.parts["ENGINES"] > 0.0
+			continue
 		for flame in ["Flame-2", "Flame2"]:
 			ship.get_child(0).get_node(flame).visible = p.parts["ENGINES"] > 0.0
 
@@ -192,21 +232,28 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 		var up := Vector3.UP if absf(at.forward.y) < 0.99 else Vector3.RIGHT
 		_convoy.transform = Transform3D(Basis.looking_at(at.forward, up), at.position)
 
-	_fleets(combat, delta)
+	_fleets(combat)
+	_show_wrecks(combat, delta)
 
 	# Badly hurt ships leave a trail of fire.
 	_smoke -= delta
 	if _smoke <= 0.0:
 		_smoke = 0.07
 		for p in flying:
-			if p.health("HULL") < 0.5:
+			# Whatever has been knocked out of a big ship goes on burning.
+			for m: Battle.Mount in p.mounts:
+				if m.hp <= 0.0 and _rng.randf() < 0.12:
+					var at := Battle.mount_at(p, m)
+					_burst(at, 2, 8.0, 1.8 * p.size, 1.0)
+					_flash(at, Color(1.0, 0.4, 0.1, 0.8), 10.0 * p.size, 24.0 * p.size, 0.4)
+			if p.health("HULL") < 0.5 and p.size == 0:
 				_burst(p.position - p.forward * 8.0, 1, 6.0, 1.4, 0.8)
 				if _rng.randf() < 0.25:
 					_flash(p.position, Color(1.0, 0.4, 0.1, 0.8), 12.0, 2.0, 0.25)
 
 	var bolts := []
 	for s in combat.shots:
-		bolts.append([s.position, s.velocity, _mine if s.mine else _ally if s.friendly else _theirs, 1.0])
+		bolts.append([s.position, s.velocity, _mine if s.mine else _ally if s.friendly else _theirs, 2.4 if s.heavy else 1.0])
 	for m in combat.missiles:
 		bolts.append([m.position, m.velocity, _missile, 1.8])
 		_burst(m.position, 1, 2.0, 0.8, 0.4)
