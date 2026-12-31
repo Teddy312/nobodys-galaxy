@@ -160,7 +160,7 @@ func site_centre() -> Vector2:
 
 ## The worlds round the sun, and how the flat map draws their distances.
 func _worlds() -> Array:
-	return game.atlas.layout(placing).filter(func(p: Dictionary) -> bool: return p.parent == "sun" and p.radius > 0.0)
+	return game.atlas.layout(placing).filter(func(p: Dictionary) -> bool: return p.parent == "sun" and p.radius > 0.0 and p.kind != "star")
 
 
 func _span() -> Vector2:

@@ -10,7 +10,13 @@ const SKY_RATES := [1.0, 100.0, 1000.0, 10000.0, 100000.0]
 const GAME_RATES := [1.0, 2.0, 4.0]
 const PANEL := Rect2(14, 186, 332, 540)
 ## Places far out in the Milky Way, one after another: a name and where, in light years.
-const FAR_OUT := [["BETELGEUSE", Vector3(-463, -78, -167)], ["ORION NEBULA", Vector3(-1084, -436, -601)], ["CARINA NEBULA", Vector3(2494, -86, -7863)],
+## The first of them go round the kinds of star.
+const FAR_OUT := [["BETELGEUSE", Vector3(-463, -78, -167)], ["RIGEL", Vector3(-681, -368, -381)],
+	["ALDEBARAN", Vector3(-62.5, -23.1, -1.1)], ["MEISSA", Vector3(-1037, -228, -279)], ["VELA PULSAR", Vector3(-107.7, -46.7, -952.8)],
+	["VAN MAANEN'S STAR", Vector3(-3.95, -11.72, 6.35)], ["LUHMAN 16", Vector3(1.7, 0.6, -6.25)],
+	["GAMMA VELORUM", Vector3(-136.6, -147.2, -1081.5)], ["LA SUPERBA", Vector3(-195.6, 992.2, 264.8)],
+	["T TAURI", Vector3(-438.2, -167.6, 28.9)], ["ALGOL", Vector3(-74.5, -23.1, 44.8)], ["ALPHA CENTAURI", Vector3(3.09, -0.05, -3.02)],
+	["ORION NEBULA", Vector3(-1084, -436, -601)], ["CARINA NEBULA", Vector3(2494, -86, -7863)],
 	["GAIA BH1", Vector3(1370, 482, 570)], ["CYGNUS X-1", Vector3(2305, 389, 6810)],
 	["7,000 LY IN", Vector3(7000, 0, 0)],
 	["THE CENTRE", Vector3(26590, 0, 0)], ["THE FAR RIM", Vector3(68000, 0, 0)], ["HOME", Vector3.ZERO]]

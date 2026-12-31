@@ -66,6 +66,7 @@ var jumping := 0.0               ## seconds left in the gate tunnel
 var charging := 0.0              ## seconds left before the jump drive fires
 var _scan := 0.0                 ## how much of a black hole's readings are in
 var jump_to := -1
+const DEAD_STAR_ROOM := 3.0e8   ## a jump ends at least this far from a sun's middle
 var _by_gate := true             ## how the jump under way is made
 var patrol_due := -1.0
 var answer_left := 0.0
@@ -1122,7 +1123,8 @@ func _arrived() -> void:
 func _beside_sun() -> void:
 	_shift(docking.system.reframe("sun"))
 	var out := (docking.system.local("planet") - docking.system.local("sun")).normalized()
-	var far := cruise.lock_of("sun")
+	# Never right on top of a dead star a few kilometres across.
+	var far := maxf(cruise.lock_of("sun"), DEAD_STAR_ROOM)
 	if docking.system.hole:
 		far = docking.system.radius("sun") * BlackHoles.ARRIVE
 	flight.position = docking.system.local("sun") + out * far
