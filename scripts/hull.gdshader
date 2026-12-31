@@ -1,5 +1,5 @@
-// Hulls of ships and stations, lit hard by one sun: bright where it falls, nearly
-// black where it does not. Flat faces, so each face's own slope is found on the spot.
+// Hulls of ships and stations, lit hard by one sun: bright where it falls, deep
+// shadow where it does not, with enough fill to still read the shape. Flat faces, so each face's own slope is found on the spot.
 shader_type spatial;
 render_mode unshaded, cull_disabled;
 
@@ -21,7 +21,7 @@ void fragment() {
 	vec3 up = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	float facing = max(dot(n, sun), 0.0);
 	// Outside: hard sunlight and a faint cool fill. Inside: the soft hangar light.
-	vec3 hard = vec3(1.45, 1.36, 1.22) * pow(facing, 0.75) + vec3(0.19, 0.22, 0.32)
+	vec3 hard = vec3(1.22, 1.15, 1.04) * pow(facing, 0.7) + vec3(0.34, 0.37, 0.48)
 		+ vec3(0.05, 0.07, 0.13) * max(-dot(n, up), 0.0);
 	vec3 soft = vec3(0.36 + 0.74 * facing + 0.10 * max(dot(n, up), 0.0) + 0.16);
 	vec3 light = mix(hard, soft, indoors);

@@ -46,6 +46,7 @@ var meeting: Trade.Hauler        ## the hauler the player has come to
 var front := {}                  ## the war fleets in this system, as History tells them
 var fighting_for := {}           ## the front you are in the middle of
 var _war_wait := 0.0
+var _battle_beyond := Vector3.ZERO  ## towards a war front one jump away
 var atlas: Atlas
 var history: History
 var _holder := -1              ## who held this system when last looked
@@ -428,6 +429,16 @@ func _read_war() -> void:
 		if f.star == economy.system:
 			here = f
 	front = here
+	_battle_beyond = Vector3.ZERO
+	var closest := Atlas.JUMP_MAX
+	for f: Dictionary in fronts:
+		if f.star == economy.system:
+			continue
+		var apart := atlas.distance(economy.system, f.star)
+		if apart <= closest:
+			closest = apart
+			var way: Vector2 = atlas.stars[f.star].pos - atlas.stars[economy.system].pos
+			_battle_beyond = Vector3(way.x, way.length() * 0.15, way.y).normalized()
 	# Raiders about make their presence felt on the lanes.
 	var raider: int = history.raided().get(economy.system, -1)
 	var name := "" if raider < 0 else side_name(raider)
@@ -524,6 +535,21 @@ func war_join(side: int) -> void:
 
 
 ## Brings the fleets into being when you get there, and settles what happens.
+## A war you are not in still shows in the sky: flashes where the fleets are, or
+## fainter ones towards a front one jump away.
+func _far_battle() -> void:
+	var toward := _battle_beyond
+	var strength := 0.5 if toward != Vector3.ZERO else 0.0
+	if not front.is_empty() and docking.system.sites.has("front"):
+		var to := docking.system.local("front") - flight.position
+		toward = to.normalized()
+		# Close in, the ships themselves are there to see.
+		strength = smoothstep(MEET, MEET * 3.0, to.length())
+	space.sky.material.set_shader_parameter("battle", strength)
+	if strength > 0.0:
+		space.sky.material.set_shader_parameter("battle_dir", toward)
+
+
 func _war(delta: float) -> void:
 	_war_wait -= delta
 	if _war_wait <= 0.0:
@@ -1171,6 +1197,7 @@ func _physics_process(delta: float) -> void:
 		combat.watch(space.docking.traffic, docking.mouth(), delta)
 		_meet()
 		_war(delta)
+		_far_battle()
 		_police(delta)
 		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())
 		combat_view.advance(combat, delta, flight.position)

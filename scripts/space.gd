@@ -51,7 +51,7 @@ func _ready() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#161b30")
+	env.ambient_light_color = Color("#2a3152")
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
