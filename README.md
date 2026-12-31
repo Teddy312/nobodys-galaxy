@@ -139,8 +139,9 @@ capital system.
   outpost Picket Rock, which orbits the moon Cinder. They are millions of
   kilometres apart and always moving. Super cruise between them. At Picket
   Rock, request docking and come close slowly.
-- MARKET: six goods whose prices follow stock, four units a tap. Medicine
-  spoils, crystals crack when hit, stims are illegal at Kestrel.
+- MARKET: twelve goods whose prices follow stock, four units a tap. A green price
+  is something made here, an orange one something wanted. Medicine spoils,
+  crystals crack when hit, stims are illegal at Kestrel.
 - JOB BOARD: hauling, timed medicine runs and pirate hunts, three at most.
 - BAR: a price tip about the other place. YOUR SHIP: upgrades and START OVER.
 - Pirates may lie in wait between the two, more likely the richer the hold. Arm
@@ -150,6 +151,16 @@ capital system.
 
 The rules are in `scripts/economy.gd`. `tools/loop/run.gd` plays the loop and
 the ambushes 500 times each to balance them.
+
+## Where goods come from
+
+Every port in the galaxy has its own shelves, and nothing refills by itself.
+Farms, mines, gas skimmers and crystal diggings produce raw goods; smelters,
+fuel plants, chip works, hull yards, machine shops, armouries, labs and stills
+turn them into the rest; people and stations use them up. Freighters carry
+goods through the gates, but not between powers at war. So far those freighters
+are numbers, not ships. `scripts/industry.gd` says what is made where,
+`scripts/market.gd` runs it, and `tools/economy/run.gd` checks many galaxies.
 
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.

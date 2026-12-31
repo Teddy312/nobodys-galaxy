@@ -1,0 +1,97 @@
+## What gets made where, what it is made from, and who uses it up. Every good in the
+## galaxy comes out of one of these works. No scene code here.
+class_name Industry
+extends RefCounted
+
+## The goods by number. The first six are the ones older saves knew, in their old order.
+enum { FOOD, ORE, MACHINES, MEDICINE, CRYSTALS, STIMS, GAS, METAL, FUEL, ELECTRONICS, HULL, WEAPONS }
+const COUNT := 12
+
+## The works: what each makes, and what goes into one of it. The raw ones come first.
+const WORKS := [
+	{"name": "FARM", "makes": FOOD, "needs": {}},
+	{"name": "MINE", "makes": ORE, "needs": {}},
+	{"name": "GAS SKIMMER", "makes": GAS, "needs": {}},
+	{"name": "CRYSTAL DIGGINGS", "makes": CRYSTALS, "needs": {}},
+	{"name": "SMELTER", "makes": METAL, "needs": {ORE: 1.5}},
+	{"name": "FUEL PLANT", "makes": FUEL, "needs": {GAS: 1.5}},
+	{"name": "CHIP WORKS", "makes": ELECTRONICS, "needs": {METAL: 0.5, CRYSTALS: 0.5}},
+	{"name": "HULL YARD", "makes": HULL, "needs": {METAL: 2.0}},
+	{"name": "MACHINE SHOP", "makes": MACHINES, "needs": {METAL: 1.0, ELECTRONICS: 0.25}},
+	{"name": "ARMOURY", "makes": WEAPONS, "needs": {METAL: 1.0, ELECTRONICS: 0.5}},
+	{"name": "LAB", "makes": MEDICINE, "needs": {FOOD: 0.5, GAS: 0.5}},
+	{"name": "STILL", "makes": STIMS, "needs": {FOOD: 1.0, CRYSTALS: 0.25}},
+]
+## The works that turn things into other things, which any station might have.
+const FACTORIES := [4, 5, 6, 7, 8, 9, 10]
+
+## What people use up in a minute, at a station and at an outpost in a rock.
+const STATION_USE := {FOOD: 0.8, MEDICINE: 0.25, MACHINES: 0.15, FUEL: 0.35, ELECTRONICS: 0.06,
+	HULL: 0.12, WEAPONS: 0.1, STIMS: 0.05}
+const OUTPOST_USE := {FOOD: 0.4, MEDICINE: 0.15, MACHINES: 0.15, FUEL: 0.2, HULL: 0.05, STIMS: 0.1}
+## War eats these faster.
+const WAR_USE := {MEDICINE: 1.6, FUEL: 1.3, HULL: 1.6, WEAPONS: 2.0}
+const SPARE := 1.5          ## what the works could make, over what is asked of them
+
+## How full a shelf is kept. A price is normal at Economy.USUAL, so much is cheap.
+const MADE_HERE := 115.0
+const PUT_IN := 65.0        ## something the works here are fed with
+const USED_HERE := 52.0
+const PASSING := 68.0       ## neither: traders keep a little
+
+
+## The works at home, where a new pilot learns to trade: port -> numbers into WORKS.
+const HOME := {"kestrel": [0, 10, 8, 6, 5], "picket": [1, 3, 2, 4, 11]}
+
+
+static func use_of(kind: String) -> Dictionary:
+	return OUTPOST_USE if kind == "picket" else STATION_USE
+
+
+## The works of each port in a system: {port id: [numbers into WORKS]}. `ports` is as
+## Atlas.ports gives them; `food` and `ore` are how good the system's worlds are, 0 to 3.
+static func works(ports: Array, food: float, ore: float, home: bool, rng: RandomNumberGenerator) -> Dictionary:
+	var out := {}
+	var stations: Array = []
+	var rocks: Array = []
+	for p: Dictionary in ports:
+		out[p.id] = []
+		if StarSystem.outpost(p.id):
+			rocks.append(p.id)
+		else:
+			stations.append(p.id)
+	if home:
+		for id: String in HOME:
+			if out.has(id):
+				out[id] = HOME[id].duplicate()
+		return out
+	for p: Dictionary in ports:
+		if p.den:
+			out[p.id].append(11)
+	# Farms where things grow, mines where there is ore.
+	if food > 0.5:
+		out[stations[rng.randi() % stations.size()]].append(0)
+	if ore > 0.5 and not rocks.is_empty():
+		out[rocks[rng.randi() % rocks.size()]].append(1)
+	# Where the ore is good, somebody smelts it on the spot.
+	if ore > 1.2 and rng.randf() < 0.6:
+		out[stations[rng.randi() % stations.size()]].append(4)
+	if rng.randf() < 0.35:
+		out[stations[rng.randi() % stations.size()]].append(2)
+	if rng.randf() < 0.22 and not rocks.is_empty():
+		out[rocks[rng.randi() % rocks.size()]].append(3)
+	if rng.randf() < 0.05 and not rocks.is_empty():
+		var rock: String = rocks[rng.randi() % rocks.size()]
+		if not out[rock].has(11):
+			out[rock].append(11)
+	for id: String in stations:
+		if rng.randf() < 0.75:
+			var factory: int = FACTORIES[rng.randi() % FACTORIES.size()]
+			if not out[id].has(factory):
+				out[id].append(factory)
+	return out
+
+
+## The names of the works at a port, for the player to read.
+static func names(numbers: Array) -> Array:
+	return numbers.map(func(n: int) -> String: return WORKS[n].name)

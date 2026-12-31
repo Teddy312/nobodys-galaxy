@@ -11,18 +11,14 @@ static var HUB := ""             ## the port that is a great hub, if this system
 static var PORT_NAMES := {"kestrel": "KESTREL STATION", "picket": "PICKET ROCK"}
 static var PORT_SHORT := {"kestrel": "KESTREL", "picket": "PICKET"}
 
-## name, base price. MEDICINE spoils, CRYSTALS break, STIMS are illegal at Kestrel.
-const GOODS := [["FOOD", 18], ["ORE", 14], ["MACHINES", 55], ["MEDICINE", 50], ["CRYSTALS", 60], ["STIMS", 70]]
-## How much each place usually holds. Much stock means cheap, little means dear.
-const HOME_NATURAL := {
-	"kestrel": [110, 46, 104, 94, 50, 45],
-	"picket": [50, 122, 50, 54, 99, 94],
-}
-const USUAL := 72.0
-const RECOVER := 140.0          ## seconds for stock to drift most of the way back
-const SHOCK_EVERY := 40.0       ## other traders empty or fill a shelf this often
+## name, base price, in the order of Industry's numbers. MEDICINE spoils, CRYSTALS break,
+## STIMS are illegal at Kestrel.
+const GOODS := [["FOOD", 18], ["ORE", 14], ["MACHINES", 55], ["MEDICINE", 50], ["CRYSTALS", 60], ["STIMS", 70],
+	["GAS", 12], ["METAL", 32], ["FUEL CELLS", 30], ["ELECTRONICS", 90], ["HULL PARTS", 75], ["WEAPONS", 120]]
+## The order the market lists them in: raw first, then what is made from it.
+const SHOWN := [0, 1, 6, 4, 7, 8, 9, 10, 2, 11, 3, 5]
+const USUAL := 72.0             ## a shelf this full asks the normal price
 const SELL_SHARE := 0.92
-const SHORT_LASTS := 420.0       ## seconds a lost load is felt
 const LOT := 4                  ## units moved by one tap
 
 const SPOIL_EVERY := 45.0
@@ -30,7 +26,7 @@ const SCAN_CHANCE := 0.3
 const FINE_PER_UNIT := 40
 
 ## War makes things dear: how much each good rises where the fleets are.
-const WAR_DEAR := [0.4, 0.35, 0.3, 0.6, 0.0, 0.25]
+const WAR_DEAR := [0.4, 0.35, 0.3, 0.6, 0.0, 0.25, 0.3, 0.35, 0.4, 0.3, 0.4, 0.5]
 const WAR_PAY := 0.4             ## and how much more work pays there
 const FLEET_PAY := 550           ## for winning a skirmish under contract
 const VOLUNTEER_PAY := 220       ## and without one
@@ -122,7 +118,7 @@ class Job:
 
 
 var credits := START_CREDITS
-var cargo: Array[int] = [0, 0, 0, 0, 0, 0]
+var cargo: Array[int] = _none()
 var loot: Array[String] = []     ## rare finds, waiting to be sold
 var finished: Array[Job] = []    ## jobs whose goal has just been met
 ## port -> [[world, name, seconds there], ...], nearest first: what jobs can point at
@@ -136,7 +132,7 @@ var hull := 100.0               ## the ship's state, kept so closing the app rep
 var ammo := 6
 var seen := {}                  ## port -> {"prices": Array, "at": seconds}
 var clock := 0.0
-var natural := HOME_NATURAL.duplicate(true)  ## what the places here normally hold
+var market: Market               ## every shelf in the galaxy; `stock` is the ones here
 var galaxy_seed := 0             ## zero until the game gives it one
 var system := -1                 ## the star system you are in
 var course := -1                 ## the system you have set a course for
@@ -160,9 +156,7 @@ var law := Law.new()
 var war := 0.0                  ## 1 where war fleets are, 0.5 where the owner is at war
 var contracts: Array[Job] = []   ## what the war fleets are offering here
 var trade: Trade
-var short := {}                 ## port -> Array[float], shelves left bare by lost cargo
-
-var _shock := SHOCK_EVERY
+var _saved_market := {}
 var _spoil := SPOIL_EVERY
 var _rng := RandomNumberGenerator.new()
 
@@ -172,28 +166,40 @@ func _init(seed_value := 0) -> void:
 		_rng.randomize()
 	else:
 		_rng.seed = seed_value
+	market = Market.new()
 	_stock_up()
 	trade = Trade.new(seed_value)
 	look()
 
 
-## Fresh shelves, job boards and haulers for the system you are in.
-func _stock_up() -> void:
+static func _none() -> Array[int]:
+	var out: Array[int] = []
+	out.resize(Industry.COUNT)
+	out.fill(0)
+	return out
+
+
+## Takes the shelves of a whole galaxy, as they were saved if this game has any.
+func join(its_market: Market) -> void:
+	market = its_market
+	market.unpack(_saved_market)
+	_shelves()
+
+
+func _shelves() -> void:
+	stock = {}
 	for p in PORTS:
-		if not natural.has(p):
-			natural[p] = HOME_NATURAL[kind(p)].duplicate()
-		var shelf: Array[float] = []
-		for n in natural[p]:
-			shelf.append(float(n))
-		stock[p] = shelf
+		stock[p] = market.shelf(system, p)
+
+
+## The shelves and fresh job boards for the system you are in.
+func _stock_up() -> void:
+	_shelves()
+	for p in PORTS:
 		var board: Array[Job] = []
 		for i in BOARD_SIZE:
 			board.append(_offer(p, i))
 		boards[p] = board
-		var none: Array[float] = []
-		none.resize(GOODS.size())
-		none.fill(0.0)
-		short[p] = none
 
 
 ## The usual run from a place: the main outpost from the main station, else home to it.
@@ -213,15 +219,14 @@ func open_ports() -> void:
 		if not PORTS.has(p):
 			stock.erase(p)
 			boards.erase(p)
-			short.erase(p)
 	var missing := PORTS.filter(func(p: String) -> bool: return not boards.has(p))
 	if not missing.is_empty():
-		var kept := {"stock": stock.duplicate(true), "short": short.duplicate(true), "boards": boards.duplicate()}
+		var kept := boards.duplicate()
 		_stock_up()
-		for p: String in kept.boards:
-			stock[p] = kept.stock[p]
-			short[p] = kept.short[p]
-			boards[p] = kept.boards[p]
+		for p: String in kept:
+			boards[p] = kept[p]
+	else:
+		_shelves()
 
 
 # --- prices and trading ---
@@ -311,7 +316,7 @@ func rumour() -> Array:
 			gain = g
 			best = i
 	if not seen.has(away):
-		seen[away] = {"prices": [0, 0, 0, 0, 0, 0], "at": clock}
+		seen[away] = {"prices": _none(), "at": clock}
 	seen[away]["prices"][best] = price(away, best)
 	seen[away]["at"] = clock
 	return [best, price(away, best)]
@@ -321,19 +326,9 @@ func rumour() -> Array:
 
 func tick(delta: float) -> void:
 	clock += delta
-	for p in PORTS:
-		for i in GOODS.size():
-			var usual := maxf(natural[p][i] - short[p][i], 10.0)
-			stock[p][i] += (usual - stock[p][i]) * minf(delta / RECOVER, 1.0)
-			short[p][i] *= exp(-delta / SHORT_LASTS)
+	market.tick(delta, system)
 	if not wild:
 		trade.tick(delta, self)
-	_shock -= delta
-	if _shock <= 0.0:
-		_shock += SHOCK_EVERY
-		var p: String = PORTS[_rng.randi() % PORTS.size()]
-		var i := _rng.randi() % GOODS.size()
-		stock[p][i] = clampf(stock[p][i] + _rng.randf_range(-40.0, 40.0), 8.0, 190.0)
 	for p in PORTS:
 		for n in BOARD_SIZE:
 			var job: Job = boards[p][n]
@@ -359,12 +354,6 @@ func jolt() -> void:
 	if cargo[4] > 0:
 		cargo[4] -= 1
 		notes.append("A CRYSTAL CRACKED")
-
-
-## A load that was counted on never came.
-func go_short(p: String, good: int, amount: int) -> void:
-	stock[p][good] = maxf(stock[p][good] - amount, 8.0)
-	short[p][good] += Trade.SHORTAGE
 
 
 # --- jobs ---
@@ -419,7 +408,7 @@ func _add_bonus(job: Job) -> void:
 		job.bonus = LOOT[_rng.randi() % LOOT.size()][0]
 		job.bonus_count = 1
 	elif roll < rare + GOODS_CHANCE:
-		var good := _rng.randi() % STIMS
+		var good: int = SHOWN[_rng.randi() % (SHOWN.size() - 1)]
 		job.bonus = GOODS[good][0]
 		job.bonus_count = _rng.randi_range(2, 3)
 
@@ -587,7 +576,10 @@ func complete(job: Job) -> Array[String]:
 		loot.append(job.bonus)
 		news.append("RARE FIND: %s" % job.bonus)
 	elif job.bonus != "":
-		cargo[good_index(job.bonus)] += job.bonus_count
+		# The goods come off the shelf here, as far as it has them.
+		var good := good_index(job.bonus)
+		cargo[good] += job.bonus_count
+		stock[port][good] = maxf(stock[port][good] - job.bonus_count, 0.0)
 		news.append("IN YOUR HOLD: %s" % job.extra())
 	return news
 
@@ -747,8 +739,7 @@ func _pack() -> Dictionary:
 	var haulers := {}
 	for key in cfg.get_section_keys("trade"):
 		haulers[key] = cfg.get_value("trade", key)
-	return {"stock": stock.duplicate(true), "short": short.duplicate(true), "seen": seen.duplicate(true),
-		"boards": lines, "trade": haulers}
+	return {"seen": seen.duplicate(true), "boards": lines, "trade": haulers}
 
 
 static func _row(j: Job) -> Array:
@@ -786,14 +777,11 @@ static func _job(row: Array) -> Job:
 
 ## Goes to another system: this one's market is kept, that one's found as it was left.
 ## Names and owners must already be those of the new system.
-func travel(to: int, its_natural: Dictionary) -> void:
+func travel(to: int) -> void:
 	elsewhere[system] = _pack()
 	system = to
-	natural = its_natural
 	seen = {}
-	stock = {}
 	boards = {}
-	short = {}
 	if not PORTS.has(port):
 		port = "kestrel"
 	_stock_up()
@@ -801,10 +789,6 @@ func travel(to: int, its_natural: Dictionary) -> void:
 	if elsewhere.has(to):
 		var kept: Dictionary = elsewhere[to]
 		for p in PORTS:
-			if not kept.stock.has(p):
-				continue
-			stock[p].assign(kept.stock[p])
-			short[p].assign(kept.short[p])
 			# A board kept by an older version had three lines: post a new one.
 			if not kept.boards.has(p) or kept.boards[p].size() != BOARD_SIZE:
 				continue
@@ -813,7 +797,7 @@ func travel(to: int, its_natural: Dictionary) -> void:
 				var job := _job(row)
 				job.shelf = row[-1]
 				boards[p][n] = job
-		seen = kept.seen
+		seen = _full(kept.seen)
 		var cfg := ConfigFile.new()
 		for key in kept.trade:
 			cfg.set_value("trade", key, kept.trade[key])
@@ -833,7 +817,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("ship", "fuel", fuel)
 	cfg.set_value("ship", "last_settled", last_settled)
 	cfg.set_value("world", "clock", clock)
-	cfg.set_value("world", "stock", stock)
+	cfg.set_value("world", "market", market.pack())
 	cfg.set_value("world", "seen", seen)
 	cfg.set_value("ship", "jobs", jobs.map(_row))
 	cfg.set_value("ship", "loot", loot)
@@ -847,9 +831,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "goal_system", goal_system)
 	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "elsewhere", elsewhere)
-	cfg.set_value("galaxy", "natural", natural)
 	trade.save_to(cfg)
-	cfg.set_value("world", "short", short)
 	cfg.save(path)
 
 
@@ -858,7 +840,11 @@ func load_save(path := SAVE_PATH) -> bool:
 	if cfg.load(path) != OK:
 		return false
 	credits = cfg.get_value("ship", "credits", START_CREDITS)
-	cargo.assign(cfg.get_value("ship", "cargo", cargo))
+	# Older saves knew fewer goods.
+	cargo = _none()
+	var carried: Array = cfg.get_value("ship", "cargo", [])
+	for i in mini(carried.size(), cargo.size()):
+		cargo[i] = carried[i]
 	levels.merge(cfg.get_value("ship", "levels", {}), true)
 	port = cfg.get_value("ship", "port", "kestrel")
 	hull = cfg.get_value("ship", "hull", 100.0)
@@ -866,13 +852,7 @@ func load_save(path := SAVE_PATH) -> bool:
 	fuel = cfg.get_value("ship", "fuel", TANK)
 	last_settled = cfg.get_value("ship", "last_settled", -1)
 	clock = cfg.get_value("world", "clock", 0.0)
-	var saved: Dictionary = cfg.get_value("world", "stock", {})
-	for p in saved:
-		if not stock.has(p):
-			var shelf: Array[float] = []
-			stock[p] = shelf
-		stock[p].assign(saved[p])
-	seen = cfg.get_value("world", "seen", seen)
+	seen = _full(cfg.get_value("world", "seen", seen))
 	law.load_from(cfg)
 	galaxy_seed = cfg.get_value("galaxy", "seed", galaxy_seed)
 	system = cfg.get_value("galaxy", "system", system)
@@ -880,14 +860,10 @@ func load_save(path := SAVE_PATH) -> bool:
 	goal_system = cfg.get_value("galaxy", "goal_system", -1)
 	goal_place = cfg.get_value("galaxy", "goal_place", "")
 	elsewhere = cfg.get_value("galaxy", "elsewhere", {})
-	natural = cfg.get_value("galaxy", "natural", natural)
 	trade.load_from(cfg)
-	var bare: Dictionary = cfg.get_value("world", "short", {})
-	for p in bare:
-		if not short.has(p):
-			var none: Array[float] = []
-			short[p] = none
-		short[p].assign(bare[p])
+	_saved_market = cfg.get_value("world", "market", {})
+	market.unpack(_saved_market)
+	_shelves()
 	jobs.clear()
 	for row: Array in cfg.get_value("ship", "jobs", []):
 		var job := _job(row)
@@ -913,10 +889,19 @@ func _move_house() -> void:
 	history = {}
 	seen = {}
 	port = "kestrel"
-	natural = HOME_NATURAL.duplicate(true)
+	_saved_market = {}
+	market = Market.new()
 	stock = {}
 	boards = {}
-	short = {}
 	jobs.clear()
 	_stock_up()
 	trade = Trade.new(galaxy_seed)
+
+
+## Prices remembered from before there were so many goods are filled out with unknowns.
+static func _full(prices: Dictionary) -> Dictionary:
+	for p in prices:
+		var list: Array = prices[p].prices
+		while list.size() < Industry.COUNT:
+			list.append(0)
+	return prices
