@@ -9,13 +9,11 @@ shader_type sky;
 uniform sampler2D stars : filter_nearest, repeat_enable;
 uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
 uniform vec3 sun_dir;
-uniform float sun_far = 50.0;     // distance over radius
 uniform vec3 planet_dir;
 uniform float planet_far = 3.0;   // distance over radius
 uniform vec3 moon_dir;
 uniform float moon_far = 20.0;
 uniform bool moon_in_front;
-uniform vec3 sun_tint : source_color = vec3(1.0, 0.92, 0.75);
 uniform int planet_kind = 3;
 uniform int moon_kind = 12;
 uniform float planet_hue = 0.0;   // turns a world's colours a little, so two differ
@@ -43,6 +41,7 @@ uniform vec3 dots[40];     // worlds too far off to show a face
 uniform int dot_count = 0;
 
 #include "res://scripts/worlds.gdshaderinc"
+#include "res://scripts/stars.gdshaderinc"
 
 const float PIXEL = 0.0035;   // how wide a square of a world looks, in radians
 const int LUMP = 16;
@@ -322,18 +321,10 @@ void sky() {
 		}
 		color += textureLod(stars, uv, 0.0).rgb;
 		if (hole_on < 0.5) {
-			float sun = dot(ray, sun_dir);
-			float wide = asin(min(1.0 / sun_far, 0.99));
-			float edge = cos(wide);
-			float disc = smoothstep(cos(wide * 1.06), edge, sun);
-			// Close up it is a deep, mottled ball with a darker rim, not a flat white wall.
-			float near = 1.0 - smoothstep(3.0, 14.0, sun_far);
-			float rim = clamp((sun - edge) / (1.0 - edge), 0.0, 1.0);
-			float grains = paint(grain, ray, 5.0) * 0.6 + paint(grain, ray, 19.0) * 0.4;
-			vec3 ball = mix(sun_tint * vec3(0.85, 0.42, 0.12), sun_tint * vec3(1.05, 0.85, 0.45), smoothstep(0.38, 0.68, grains)) * (0.6 + 0.4 * sqrt(rim));
-			color = mix(color, mix(sun_tint, ball, near), disc);
-			color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * mix(0.5, 0.22, 1.0 - smoothstep(3.0, 14.0, sun_far));
-			color += sun_tint * (0.22 * pow(max(sun, 0.0), 40.0) + 0.05 * pow(max(sun, 0.0), 6.0));
+			if (mate_size > 0.0) {
+				color = mate_view(ray, color);
+			}
+			color = star_view(ray, color);
 		}
 		for (int i = 0; i < dot_count; i++) {
 			color += vec3(0.85, 0.8, 0.95) * smoothstep(0.999990, 0.999996, dot(ray, dots[i]));
@@ -368,6 +359,7 @@ func build(sun_dir: Vector3) -> Sky:
 	material.shader = shader
 	material.set_shader_parameter("sun_dir", sun_dir)
 	material.set_shader_parameter("stars", _stars())
+	material.set_shader_parameter("dice", _dice())
 	material.set_shader_parameter("milky", load("res://art/sky/milkyway.png"))
 	material.set_shader_parameter("grain", _noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.022))
 	# The worlds' ground is smoother than the sun's face: fewer layers, so coasts and
@@ -402,9 +394,13 @@ func _ground(x: float, y: float) -> float:
 	return _soil.get_pixel(int(fposmod(x, 1.0) * w) % w, int(fposmod(y, 1.0) * h) % h).r
 
 
-## Another system: the colour of its sun.
+## Another system: what kind of star lights it.
 func dress(look: Dictionary) -> void:
-	material.set_shader_parameter("sun_tint", look.sun)
+	var drawn: Array = StarKinds.CLOSE_LOOK if look.get("close", false) else StarKinds.KINDS[look.get("kind", "G")].look
+	var names := ["star_kind", "star_hot", "star_cool", "star_halo", "star_cells", "star_rough", "star_spots", "star_glow", "star_loops"]
+	for i in names.size():
+		var value: Variant = drawn[i]
+		material.set_shader_parameter(names[i], Color(value) if value is String else value)
 
 
 ## The nebulae in sight from a place in the galaxy, in their real directions.
@@ -442,7 +438,7 @@ func look_from(at: Vector3, system: StarSystem) -> void:
 	var best := {"planet": "", "moon": ""}
 	var size := {"planet": 0.0, "moon": 0.0}
 	for body: String in system.bodies():
-		if body == "sun":
+		if system.places[body].kind == "star":
 			continue
 		var slot: String = "moon" if system.places[body].kind == "moon" else "planet"
 		var looks := system.radius(body) / system.local(body).distance_to(at)
@@ -476,15 +472,42 @@ func look_from(at: Vector3, system: StarSystem) -> void:
 		material.set_shader_parameter("hole_dir", sun.normalized())
 		material.set_shader_parameter("hole_far", maxf(sun.length() / system.radius("sun"), 2.5))
 	material.set_shader_parameter("sun_dir", sun.normalized())
-	material.set_shader_parameter("sun_far", sun.length() / system.radius("sun"))
+	material.set_shader_parameter("star_size", asin(minf(system.radius("sun") / sun.length(), 0.999)))
+	# The second sun of a pair, at whatever distance it is.
+	var mate := 0.0
+	if system.places.has("sun2"):
+		var to := system.local("sun2") - at
+		mate = asin(minf(system.radius("sun2") / to.length(), 0.999))
+		var drawn: Array = StarKinds.KINDS[system.places.sun2.star_kind].look
+		material.set_shader_parameter("mate_dir", to / to.length())
+		material.set_shader_parameter("mate_hot", Color(drawn[1]))
+		material.set_shader_parameter("mate_cool", Color(drawn[2]))
+		material.set_shader_parameter("mate_halo", Color(drawn[3]))
+	material.set_shader_parameter("mate_size", maxf(mate, 0.000001) if system.places.has("sun2") else 0.0)
 	material.set_shader_parameter("moon_in_front", far["moon"] < far["planet"])
 	var points := PackedVector3Array()
 	for body: String in system.bodies():
-		if body != "sun" and points.size() < 40 and (body != best.planet and body != best.moon or size["moon" if system.places[body].kind == "moon" else "planet"] < 0.0005):
+		if system.places[body].kind != "star" and points.size() < 40 and (body != best.planet and body != best.moon or size["moon" if system.places[body].kind == "moon" else "planet"] < 0.0005):
 			points.append((system.local(body) - at).normalized())
 	material.set_shader_parameter("dot_count", points.size())
 	points.resize(40)
 	material.set_shader_parameter("dots", points)
+
+
+## A picture of dice for the stars' noise: the green of each dot is the red of the dot
+## a step away, so one look gives two layers.
+static func _dice() -> Texture2D:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var roll := PackedByteArray()
+	roll.resize(256 * 256)
+	for i in roll.size():
+		roll[i] = rng.randi() % 256
+	var image := Image.create(256, 256, false, Image.FORMAT_RGB8)
+	for y in 256:
+		for x in 256:
+			image.set_pixel(x, y, Color8(roll[y * 256 + x], roll[posmod(y - 17, 256) * 256 + posmod(x - 37, 256)], 0))
+	return ImageTexture.create_from_image(image)
 
 
 static func _noise(type: int, frequency: float, layers := 5) -> Texture2D:

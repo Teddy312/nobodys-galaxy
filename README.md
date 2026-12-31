@@ -145,14 +145,18 @@ capital system.
   crossroads) with deeper shelves and better pay. About twenty systems hide a
   pirates' den, which you only learn of over a drink at an outpost there.
 - Systems are full size. Suns, planets and moons have real radii and real
-  distances (Sol is laid out as it is). Stations are hundreds of light
-  seconds apart, and there is one gate for each linked system: fly into a gate
+  distances (Sol is laid out as it is), closer in round dim stars and far wider
+  round bright ones. Stations are tens to thousands of light seconds apart, and there is one gate for each linked system: fly into a gate
   and you come out at the one leading back.
 - Tap a planet, moon, the sun, a station or the gate out of the window to set
   course for it.
 - Tap the **NAV** monitor for a list of everything in the system, and tap a place
-  to set your course. A long trip takes about three and a half minutes on
-  autopilot. `tools/cruise/run.gd` flies 200 of them.
+  to set your course. A long trip takes about three minutes on autopilot; a far
+  companion star can be the better part of an hour. `tools/cruise/run.gd` flies 200 of them.
+- Stars come in sixteen kinds at their real size, from city-sized pulsars to red
+  supergiants wider than the orbit of Mars, with close and wide double stars.
+  The map gives a star the mark of its kind once you or one of the powers has
+  been there. `tools/stars/kinds.py` takes the known ones from the HYG catalogue.
 - The real nebulae are in the sky, in their real directions: a faint patch from
   far off, a great soft cloud of colour up close and all round you inside.
 - Real black holes can be visited, quiet ones and feeding ones with glowing
@@ -207,6 +211,11 @@ arrives, and its owner takes a while to get another. `scripts/industry.gd` says 
 
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
+
+A ship you buy has its power's cockpit for its size, a bridge on a capital ship
+(`art/cockpits`, made by `tools/cockpit_art/hulls.py`), with the instruments in the same
+places and the screens in the power's colours. The debug menu's LOOK AT COCKPIT steps
+through all of them.
 
 ## Your company
 

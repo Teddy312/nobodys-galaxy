@@ -70,7 +70,16 @@ var _swipe_from := 0.0
 var _drift_time := 0.0
 var _drift_was_locked := false
 var _taps := {}             ## finger -> [where it landed, seconds down], for tapping what is outside
-var _art: Texture2D = preload("res://art/cockpit.png")
+const PLAIN_COCKPIT := preload("res://art/cockpit.png")
+var _art: Texture2D = PLAIN_COCKPIT
+var _own_cockpit := ""
+var preview := ""           ## a cockpit the debug menu is showing instead of yours
+var hull_faction := -1      ## whose cockpit this is, or -1 for the first one
+var hull_size := 0
+const ADVERT_FACTION := 1   ## the Combine
+const ADVERTS := [["DRINK NOVA COLA!", "ICE COLD IN EVERY HOLD"],
+	["DRINK NOVA COLA!", "NOW 2 FOR 1 AT ALL HUBS"], ["CHAIRMAN CLASS", "YOU HAVE EARNED IT"]]
+const ADVERT_ROWS := [51.0, 78.0, 43.0]
 
 
 func _ready() -> void:
@@ -90,6 +99,38 @@ func art_origin() -> Vector2:
 
 func to_canvas(art: Vector2) -> Vector2:
 	return art_origin() + art * art_scale()
+
+
+## The cockpit of the ship you are in: its own picture if it has one.
+func cockpit(path: String) -> void:
+	_own_cockpit = path
+	_fit(preview if preview != "" else path)
+
+
+## The debug menu looks round another ship's cockpit; "" goes back to yours.
+func try_cockpit(path: String) -> void:
+	preview = path
+	_fit(path if path != "" else _own_cockpit)
+
+
+func _fit(path: String) -> void:
+	_art = load(path) if path != "" else PLAIN_COCKPIT
+	# The file is named for the power and the size: art/cockpits/mandate_large.png.
+	var name := path.get_file().get_basename()
+	hull_faction = Designs.FACTIONS.find(name.get_slice("_", 0))
+	var sizes := Shipyard.SIZE_NAMES.map(func(s: String) -> String: return s.to_lower())
+	hull_size = maxi(sizes.find(name.get_slice("_", 1)), 0)
+	queue_redraw()
+
+
+## The Combine sells the space over your head: the boards in its bigger ships.
+func _draw_advert() -> void:
+	if hull_faction != ADVERT_FACTION or hull_size == 0:
+		return
+	var lines: Array = ADVERTS[hull_size - 1]
+	var y: float = ADVERT_ROWS[hull_size - 1]
+	Pixel.centred(self, Vector2(180, y - 7), lines[0], 1, Color("#ff78be"))
+	Pixel.centred(self, Vector2(180, y + 7), lines[1], 1, Color("#96e1ff"))
 
 
 func to_art(at: Vector2) -> Vector2:
@@ -633,6 +674,9 @@ func _draw() -> void:
 	if art_origin().y > 0:
 		draw_rect(Rect2(0, 0, size.x, art_origin().y + EDGE * art_scale()), Holo.HULL)
 	_draw_picture()
+	_draw_advert()
+	Holo.tint(hull_faction)
+	Screens.hull_size = hull_size
 	_draw_monitors()
 	for screen in [Cockpit.LEFT, Cockpit.RADAR, Cockpit.RIGHT]:
 		_art_space(Cockpit.on_screen(screen))
@@ -646,6 +690,7 @@ func _draw() -> void:
 	damage.draw_console(self)
 	_draw_controls()
 	_draw_hud()
+	Holo.tint(-1)
 	_draw_card()
 	_draw_sides()
 	damage.draw_alarm(self, combat, top_row())
