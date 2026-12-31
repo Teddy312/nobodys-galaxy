@@ -7,6 +7,8 @@ const PAGES := ["SHIP", "MAP", "COMMS", "TRADE", "FLEET"]
 const SYSTEMS := ["WPN", "SHD", "ENG"]
 const LOCAL_MAP := 2500.0     ## this close to Kestrel the map shows its surroundings
 
+static var hull_size := 0      ## of the ship you are in, as Shipyard.Size
+
 
 static func clear(on: CanvasItem, size: Vector2) -> void:
 	on.draw_rect(Rect2(Vector2.ZERO, size), Holo.GLASS)
@@ -39,12 +41,12 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 	var reach := size.x / 2.0 - 3.0
 	on.draw_circle(c, size.x / 2.0, Holo.GLASS)
 	for ring in [1.0, 0.66, 0.33]:
-		on.draw_arc(c, reach * ring, 0, TAU, 40, Color(Holo.GREEN, 0.55 if ring == 1.0 else 0.25), 1)
+		on.draw_arc(c, reach * ring, 0, TAU, 40, Color(Holo.SCOPE, 0.55 if ring == 1.0 else 0.25), 1)
 	for x in [-1.0, 1.0]:
-		on.draw_line(c, c + Vector2(x * 0.45, -0.89) * reach, Color(Holo.GREEN, 0.25), 1)
+		on.draw_line(c, c + Vector2(x * 0.45, -0.89) * reach, Color(Holo.SCOPE, 0.25), 1)
 	var sweep := fposmod(Time.get_ticks_msec() / 1000.0 * 1.8, TAU)
 	for i in 14:
-		on.draw_line(c, c + Vector2.from_angle(sweep - i * 0.05) * reach, Color(Holo.GREEN, 0.3 * (1.0 - i / 14.0)), 2)
+		on.draw_line(c, c + Vector2.from_angle(sweep - i * 0.05) * reach, Color(Holo.SCOPE, 0.3 * (1.0 - i / 14.0)), 2)
 	var blips := []
 	for rock in space.rocks:
 		if rock.visible and rock.position.distance_to(flight.position) < RADAR_RANGE:
@@ -214,6 +216,25 @@ static func ship_art(on: CanvasItem, c: Vector2, engine: float) -> void:
 	on.draw_rect(Rect2(c.x - 1, c.y - 13, 2, 7), Holo.LIGHT)
 
 
+## A plan view of a medium, large or capital hull.
+static func big_ship_art(on: CanvasItem, c: Vector2, size: int, engine: float) -> void:
+	var wide: float = [9.0, 8.0, 11.0][size - 1]
+	for side in [1.0, -1.0]:
+		var out := PackedVector2Array()
+		for p: Vector2 in [Vector2(0, -25), Vector2(4, -16), Vector2(wide, -6), Vector2(wide, 14), Vector2(wide - 3, 21), Vector2(0, 21)]:
+			out.append(c + Vector2(p.x * side, p.y))
+		on.draw_colored_polygon(out, Color(Holo.BLUE.darkened(0.65), 1.0))
+		out.append(out[0])
+		on.draw_polyline(out, Holo.BLUE, 1)
+		if size == Shipyard.Size.MEDIUM:
+			on.draw_rect(Rect2(c.x + side * 14 - 3, c.y, 6, 18), Holo.BLUE, false, 1)
+		elif size == Shipyard.Size.CAPITAL:
+			on.draw_rect(Rect2(c.x + side * 17 - 4, c.y - 12, 8, 32), Holo.BLUE, false, 1)
+		on.draw_rect(Rect2(c.x + side * 4 - 1, c.y + 22, 3, 2.0 + engine * 5.0), Holo.GREEN)
+	for y: float in [[-4, 10], [-12, -2, 9], [-9, 3, 14]][size - 1]:
+		on.draw_rect(Rect2(c.x - 2, c.y + y - 2, 4, 4), Holo.LIGHT)
+
+
 static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool, combat: Combat, station: Docking, economy: Economy, gps_far := "") -> void:
 	clear(on, size)
 	var name: String = PAGES[index]
@@ -223,7 +244,10 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 		on.draw_rect(Rect2(size.x / 2.0 - 17 + i * 8, size.y - 5, 3, 3), Holo.LIGHT if i == index else Holo.DIM)
 	match name:
 		"SHIP":
-			ship_art(on, Vector2(30, 43), flight.throttle)
+			if hull_size == 0:
+				ship_art(on, Vector2(30, 43), flight.throttle)
+			else:
+				big_ship_art(on, Vector2(30, 43), hull_size, flight.throttle)
 			Pixel.text(on, Vector2(58, 20), "HULL", 1, Holo.ORANGE)
 			Pixel.text(on, Vector2(58, 30), "%d%%" % ceili(combat.hull), 1, Holo.BLUE)
 			Pixel.text(on, Vector2(58, 44), "SHLD", 1, Holo.ORANGE)

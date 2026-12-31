@@ -8,7 +8,7 @@ const ENABLED := true
 const MONEY := [1000, 10000, 100000]
 const SKY_RATES := [1.0, 100.0, 1000.0, 10000.0, 100000.0]
 const GAME_RATES := [1.0, 2.0, 4.0]
-const PANEL := Rect2(14, 186, 332, 540)
+const PANEL := Rect2(14, 186, 332, 570)
 ## Places far out in the Milky Way, one after another: a name and where, in light years.
 ## The first of them go round the kinds of star.
 const FAR_OUT := [["BETELGEUSE", Vector3(-463, -78, -167)], ["RIGEL", Vector3(-681, -368, -381)],
@@ -114,6 +114,25 @@ static func far_rect() -> Rect2:
 	return Rect2(24, 640, 312, 24)
 
 
+static func cockpit_rect() -> Rect2:
+	return Rect2(24, 724, 312, 24)
+
+
+## The cockpits to look at, your own first and then every power's in every size.
+static func cockpits() -> Array:
+	var out := [""]
+	for faction: String in Designs.FACTIONS:
+		for size: String in Shipyard.SIZE_NAMES:
+			out.append("res://art/cockpits/%s_%s.png" % [faction, size.to_lower()])
+	return out
+
+
+func next_cockpit() -> void:
+	var all := cockpits()
+	game.controls.try_cockpit(all[(all.find(game.controls.preview) + 1) % all.size()])
+	note = ""
+
+
 static func close_rect() -> Rect2:
 	return Rect2(24, 668, 153, 36)
 
@@ -187,6 +206,8 @@ func press(art: Vector2) -> void:
 		confirming = true
 	elif hit.call(close_rect()):
 		close()
+	elif hit.call(cockpit_rect()):
+		next_cockpit()
 	elif hit.call(frames_rect()):
 		frames = not frames
 		note = ""
@@ -446,6 +467,8 @@ func _draw() -> void:
 	_button(news_rect(), "PASS A YEAR")
 	_button(war_rect(), "WAR HERE")
 	_button(far_rect(), "TELEPORT FAR: %s" % FAR_OUT[far_next][0])
+	var tried: String = game.controls.preview.get_file().get_basename().replace("_", " ").to_upper()
+	_button(cockpit_rect(), "LOOK AT COCKPIT: %s" % (tried if tried != "" else "YOURS"), tried != "")
 	Pixel.centred(self, Vector2(180, 715), note, 1, Holo.GREEN)
 	_button(close_rect(), "CLOSE")
 	_button(reset_rect(), "RESET GALAXY")
