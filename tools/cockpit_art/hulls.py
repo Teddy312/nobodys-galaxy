@@ -2,6 +2,8 @@
 # Needs `pip install bpy pillow numpy` (Python 3.13); about 35 s each.
 #   python hulls.py FACTION small|medium|large|bridge /tmp/r.png 2 24
 #   python hulls_export.py FACTION SIZE /tmp/r.png ../../art/cockpits/FACTION_SIZE.png
+#
+# A "bridge" is saved as FACTION_capital.png, which Shipyard.cockpit() looks for.
 import sys, math, random
 FACTION, SIZE = sys.argv[1], sys.argv[2]
 sys.argv = ['hulls', sys.argv[3], sys.argv[4], sys.argv[5]]

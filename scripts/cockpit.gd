@@ -39,18 +39,6 @@ const THROTTLE_READOUT := Rect2(124, 683, 112, 19)
 const STEER_EDGE := 228.0
 
 
-## The factions' own cockpits (tools/cockpit_art/hulls.py), with the instruments in the
-## same places. Sizes in order; the capitals have a bridge.
-const HULL_SIZES := ["small", "medium", "large", "bridge"]
-
-
-## The picture for a faction's ship of this size, or the first cockpit for no faction.
-static func picture(faction := -1, size := 0) -> Texture2D:
-	if faction < 0:
-		return load("res://art/cockpit.png")
-	return load("res://art/cockpits/%s_%s.png" % [Designs.FACTIONS[faction], HULL_SIZES[size]])
-
-
 static func slant(screen: Dictionary) -> float:
 	return (screen.right - screen.left) / screen.w
 

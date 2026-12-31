@@ -2,6 +2,8 @@
 rim colour, and less contrast on the two pale ones.
 
     python hulls_export.py FACTION SIZE /tmp/r.png ../../art/cockpits/FACTION_SIZE.png
+
+A "bridge" is saved as FACTION_capital.png, which Shipyard.cockpit() looks for.
 """
 import pathlib, sys
 
