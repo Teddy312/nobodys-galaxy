@@ -123,6 +123,8 @@ func _ready() -> void:
 	hangar.launch_pressed.connect(launch)
 	hangar.restart_pressed.connect(restart)
 	hangar.changed.connect(save)
+	hangar.board = board_ship
+	hangar.ship_gps_asked.connect(set_gps)
 	hangar.accepted.connect(func(job: Economy.Job) -> void:
 		_place_pods()
 		set_job_gps(job))
@@ -252,7 +254,9 @@ func _begin(fresh: Economy) -> void:
 	economy.open_ports()
 	# The freighters did not stop while the game was closed.
 	if not economy.history.is_empty():
-		market.away(Time.get_unix_time_from_system() - float(economy.history.at))
+		var closed := Time.get_unix_time_from_system() - float(economy.history.at)
+		market.away(closed)
+		economy.yard.away(economy, closed)
 	_find_lost_jobs()
 	_dress_system()
 	star_map.atlas = atlas
@@ -793,6 +797,17 @@ func _find_lost_jobs() -> void:
 
 
 ## A job was accepted: point the GPS where it starts.
+## Changes over to another ship of yours parked at this station.
+func board_ship(id: int) -> String:
+	var no := economy.yard.board(economy, id, combat.hull, combat.ammo)
+	if no == "":
+		combat.hull = economy.hull
+		combat.ammo = economy.ammo
+		combat.shield = 100.0
+		save()
+	return no
+
+
 func set_job_gps(job: Economy.Job) -> void:
 	set_gps(job.where(), economy.heading(job))
 
@@ -1248,8 +1263,12 @@ func save() -> void:
 
 
 func _upgrades() -> void:
-	combat.gun_power = Economy.GUN_POWER[economy.levels["GUNS"]]
-	combat.shield_power = Economy.SHIELD_POWER[economy.levels["SHIELDS"]]
+	var ship := economy.ship_stats()
+	combat.gun_power = ship.power
+	combat.guns = ship.guns
+	combat.shield_power = ship.shield
+	combat.taken = ship.taken
+	controls.cockpit(Shipyard.cockpit(economy.yard.own))
 
 
 func _volumes() -> void:
@@ -1386,7 +1405,7 @@ func _physics_process(delta: float) -> void:
 			controls.sway.tick(delta, flight.basis)
 		return
 	# Two pips in the engines is the handling you set in TUNE.
-	flight.boost = (0.7 + 0.15 * controls.power[2]) * Economy.ENGINE_POWER[economy.levels["ENGINE"]]
+	flight.boost = (0.7 + 0.15 * controls.power[2]) * economy.ship_stats().speed
 	_shift(docking.system.keep(flight.position, cruise.target if cruise.active() else ""))
 	var drive := ""
 	if not controls.tuning_open or not cruise.cruising():

@@ -11,22 +11,24 @@ signal modules_asked(system: int)                  ## something was bought, sold
 signal accepted(job: Economy.Job)
 signal gps_asked(job: Economy.Job)
 signal star_asked(system: int)   ## a headline was tapped: show where it happened
+signal ship_gps_asked(system: int, place: String)
 
 ## In the cockpit picture's own 360x780 pixels.
 const PANEL := Rect2(14, 456, 332, 262)
 const TALK := Rect2(20, 482, 320, 66)
-const BUTTONS := ["MECHANIC", "DOCK CHIEF", "MARKET", "JOB BOARD", "BAR", "YOUR SHIP", "COMPANY", "GALAXY NEWS"]
+const BUTTONS := ["MECHANIC", "DOCK CHIEF", "MARKET", "JOB BOARD", "BAR", "YOUR SHIP", "COMPANY", "SHIPYARD", "GALAXY NEWS"]
 const LAUNCH_HIT := Rect2(90, 668, 180, 42)     ## also BACK on the inner pages
 const RESTART_HIT := Rect2(236, 640, 100, 20)
 ## The job board needs more room than the rest.
 const TALL := Rect2(14, 250, 332, 468)
 ## The front page reaches up a row further, for the news button.
-const FRONT := Rect2(14, 422, 332, 296)
+const FRONT := Rect2(14, 386, 332, 332)
 const NEWS_LINE := 11.0
 const LIST := Rect2(20, 286, 320, 372)
 const ROW := 34.0
 const HEADING := 18.0
 const BUY_ROW := 24.0
+const SHIPS_HIT := Rect2(20, 448, 320, 26)    ## on YOUR SHIP, the way to the others
 const NO_HIT := Rect2(20, 624, 156, 36)      ## DECLINE, or SET GPS
 const YES_HIT := Rect2(184, 624, 156, 36)    ## ACCEPT, or COMPLETE
 const DRAG := 8.0               ## a finger that moves further than this is scrolling
@@ -51,6 +53,8 @@ const PICKET_LINES := [
 const PART_NAMES := {"HOLD": "CARGO HOLD", "GUNS": "GUNS", "SHIELDS": "SHIELDS", "ENGINE": "ENGINE"}
 
 var combat: Combat
+var board: Callable              ## changes ship: (id) -> "" or why not
+var yards := ShipyardPage.new(self)
 var sound: Sound
 var docking: Docking
 var economy: Economy
@@ -89,7 +93,7 @@ func _ready() -> void:
 
 static func button_rect(i: int) -> Rect2:
 	@warning_ignore("integer_division")
-	var y := 522 + (i / 2) * 36
+	var y := 486 + (i / 2) * 36
 	# The last one has a row to itself.
 	if i == BUTTONS.size() - 1 and i % 2 == 0:
 		return Rect2(20, y, 320, 30)
@@ -129,6 +133,10 @@ func job_rows() -> Array:
 			rows.append({"heading": type[0]})
 			rows.append_array(under)
 	return rows
+
+
+func _tall(row: Dictionary) -> float:
+	return yards.height(row) if yards.scrolls() else _height(row)
 
 
 static func _height(row: Dictionary) -> float:
@@ -249,13 +257,15 @@ func news_changed() -> void:
 
 
 func _rows() -> Array:
+	if yards.scrolls():
+		return yards.rows()
 	return news_rows() if page == "GALAXY NEWS" else company_rows() if page == "COMPANY" else job_rows()
 
 
 func _longest_scroll() -> float:
 	var total := 0.0
 	for row: Dictionary in _rows():
-		total += _height(row)
+		total += _tall(row)
 	return maxf(total - LIST.size.y, 0.0)
 
 
@@ -264,8 +274,8 @@ func row_rect(i: int) -> Rect2:
 	var rows := _rows()
 	var y := LIST.position.y - scroll
 	for n in i:
-		y += _height(rows[n])
-	return Rect2(LIST.position.x, y, LIST.size.x, _height(rows[i]))
+		y += _tall(rows[n])
+	return Rect2(LIST.position.x, y, LIST.size.x, _tall(rows[i]))
 
 
 ## Scrolls a job into view and returns where it is, or an empty box if it is not listed.
@@ -328,7 +338,7 @@ func tick(delta: float) -> void:
 
 ## Keeps the list's own window over its place on the panel.
 func _process(_delta: float) -> void:
-	_list.visible = visible and (page == "JOB BOARD" and viewing == null or page == "GALAXY NEWS" or page == "COMPANY") and economy != null
+	_list.visible = visible and (page == "JOB BOARD" and viewing == null or page == "GALAXY NEWS" or page == "COMPANY" or yards.scrolls()) and economy != null
 	if not _list.visible:
 		return
 	_list.position = to_canvas(LIST.position)
@@ -370,6 +380,15 @@ func press(at: Vector2) -> void:
 		Input.vibrate_handheld(60)
 		if page == "":
 			launch_pressed.emit()
+		elif yards.back():
+			sound.play("click")
+			note = ""
+			queue_redraw()
+		elif page == "YOUR SHIPS":
+			sound.play("click")
+			page = "YOUR SHIP"
+			note = ""
+			queue_redraw()
 		elif viewing != null:
 			sound.play("click")
 			viewing = null
@@ -392,8 +411,13 @@ func press(at: Vector2) -> void:
 			_press_jobs(art)
 		"YOUR SHIP":
 			_press_ship(art)
-		"GALAXY NEWS", "COMPANY":
+		"GALAXY NEWS", "COMPANY", "YOUR SHIPS":
 			if LIST.has_point(art):
+				_touch_list(art)
+		"SHIPYARD":
+			if not yards.scrolls():
+				yards.press(art)
+			elif LIST.has_point(art):
 				_touch_list(art)
 	queue_redraw()
 
@@ -500,9 +524,16 @@ func release(at: Vector2) -> void:
 	drag(at)
 	var art: Vector2 = _down
 	_down = null
-	if _dragged or page != "JOB BOARD" and page != "GALAXY NEWS" and page != "COMPANY":
+	if _dragged or page != "JOB BOARD" and page != "GALAXY NEWS" and page != "COMPANY" and not yards.scrolls():
 		return
 	var rows := _rows()
+	if yards.scrolls():
+		for i in rows.size():
+			if row_rect(i).has_point(art) and LIST.has_point(art):
+				yards.tap_row(rows[i], row_rect(i), art)
+				queue_redraw()
+				return
+		return
 	for i in rows.size():
 		if rows[i].has("item") and row_rect(i).has_point(art):
 			sound.play("click")
@@ -554,6 +585,15 @@ func _press_ship(art: Vector2) -> void:
 			note = "TAP AGAIN TO LOSE EVERYTHING."
 		return
 	_sure = false
+	if SHIPS_HIT.grow(2).has_point(art):
+		sound.play("click")
+		page = "YOUR SHIPS"
+		yards.open()
+		note = ""
+		scroll = 0.0
+		return
+	if economy.yard.own.hull >= 0:
+		return
 	for i in Economy.UPGRADES.size():
 		if upgrade_rect(i).grow(2).has_point(art):
 			var part: String = Economy.UPGRADES[i]
@@ -622,9 +662,13 @@ func _choose(what: String) -> void:
 				"ABOUT %d AT %s." % [tip[1], Economy.PORT_SHORT[Economy.other(here())]],
 				"PRICES MOVE, MIND."])
 			changed.emit()
+		"SHIPYARD" when not StarSystem.hangar(here()):
+			sound.play("deny")
+			_say(who["chief"], ["NO YARD OUT HERE. TRY A", "BIG STATION."])
 		_:
 			sound.play("click")
 			page = what
+			yards.open()
 			note = ""
 			_sure = false
 			viewing = null
@@ -681,6 +725,10 @@ func _draw() -> void:
 	var panel := FRONT if page == "" else PANEL
 	if page == "JOB BOARD" or page == "GALAXY NEWS" or page == "MARKET" or page == "COMPANY":
 		panel = TALL
+	elif page == "SHIPYARD" or page == "YOUR SHIPS":
+		panel = yards.panel()
+	elif page == "YOUR SHIP":
+		panel = Rect2(14, 424, 332, 294)
 	Pixel.plate(self, panel, Color(Holo.INK, 0.94), Holo.BLUE, Holo.DIM)
 	var title: String = Economy.PORT_NAMES[here()] if page == "" else page
 	_write(panel.position.x + 8, panel.position.y + 9, title, Holo.LIGHT)
@@ -700,9 +748,11 @@ func _draw() -> void:
 			_draw_ship()
 		"COMPANY":
 			_write(22, 270, note, Holo.CYAN)
+		"SHIPYARD", "YOUR SHIPS":
+			yards.draw()
 
 	Pixel.plate(self, LAUNCH_HIT, Color("#b8551a"), Color("#ffb340"), Color("#5a2408"))
-	Pixel.centred(self, LAUNCH_HIT.get_center(), "LAUNCH" if page == "" else "BACK", 3, Holo.CREAM)
+	Pixel.centred(self, LAUNCH_HIT.get_center(), "LAUNCH" if page == "" else "DONE" if page == "SHIPYARD" and yards.view == "slot" else "BACK", 3, Holo.CREAM)
 
 	var top := Vector2(180, maxf(-art_origin().y / s, 0.0) + 56)
 	var cry := economy.trade.mayday()
@@ -782,6 +832,9 @@ func _draw_list() -> void:
 	for i in rows.size():
 		var r := row_rect(i)
 		if r.end.y < LIST.position.y or r.position.y > LIST.end.y:
+			continue
+		if yards.scrolls():
+			yards.draw_row(_list, rows[i], r)
 			continue
 		if rows[i].has("war"):
 			Pixel.text(_list, r.position + Vector2(7, 3), rows[i].war, 1, rows[i].colour)
@@ -914,7 +967,15 @@ func _draw_job() -> void:
 
 
 func _draw_ship() -> void:
-	for i in Economy.UPGRADES.size():
+	_button(SHIPS_HIT, "YOUR SHIPS  (%d)  >" % (1 + economy.yard.fleet.size()), true)
+	var bought: Dictionary = economy.yard.own
+	if bought.hull >= 0:
+		_write(22, 492, "%s, %s" % [Shipyard.name_of(bought), Shipyard.HULLS[bought.hull].role], Holo.LIGHT)
+		for i in Shipyard.SLOTS.size():
+			var slot: String = Shipyard.SLOTS[i]
+			_write(22, 512 + i * 18, Shipyard.SLOT_NAMES[slot], Holo.BLUE)
+			_write(110, 512 + i * 18, Shipyard.list(slot)[bought.parts[slot]].name, Holo.CREAM)
+	for i in Economy.UPGRADES.size() if bought.hull < 0 else 0:
 		var part: String = Economy.UPGRADES[i]
 		var level: int = economy.levels[part]
 		var y := upgrade_rect(i).position.y + 10

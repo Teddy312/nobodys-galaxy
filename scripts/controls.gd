@@ -70,7 +70,8 @@ var _swipe_from := 0.0
 var _drift_time := 0.0
 var _drift_was_locked := false
 var _taps := {}             ## finger -> [where it landed, seconds down], for tapping what is outside
-var _art: Texture2D = preload("res://art/cockpit.png")
+const PLAIN_COCKPIT := preload("res://art/cockpit.png")
+var _art: Texture2D = PLAIN_COCKPIT
 
 
 func _ready() -> void:
@@ -90,6 +91,12 @@ func art_origin() -> Vector2:
 
 func to_canvas(art: Vector2) -> Vector2:
 	return art_origin() + art * art_scale()
+
+
+## The cockpit of the ship you are in: its own picture if it has one.
+func cockpit(path: String) -> void:
+	_art = load(path) if path != "" else PLAIN_COCKPIT
+	queue_redraw()
 
 
 func to_art(at: Vector2) -> Vector2:
