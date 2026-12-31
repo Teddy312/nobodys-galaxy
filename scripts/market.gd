@@ -76,6 +76,10 @@ class Place:
 	var damage := 0.0                     ## 1 when just wrecked: the works stand idle
 	var added: Array = []                 ## works its owner has put up since
 	var owned := false                    ## the player's own station
+	var sites: Array = []                 ## being built here, the first in hand: see site()
+	var modules: Dictionary = {}          ## Vector2i cell -> Industry.Module, on your own station
+	var raid_at := -1.0                   ## when raiders are due at it, by the market's clock
+	var raid_told := false
 	var earned := 0.0                     ## and what its works have made them
 
 
@@ -129,6 +133,9 @@ var _by_system := {}             ## system -> {id: Ship}, those that start or en
 var _queue := {}                 ## bucket -> Array of ids
 var _bucket := 0
 var _new_ships: Array = []       ## [time, home, base, job]: replacements not yet ordered
+var founded := {}                ## system -> [port]: stations the powers have put up since
+var notices: Array[String] = []  ## for the player, about their building and their stations
+var closed := false              ## true while making up for time the game was closed
 var builds: Array[Build] = []    ## in the order they were asked for
 var _yards_at: Array = []        ## [system, port] of every yard, as of this turn
 var _yards_turn := -2
@@ -155,6 +162,7 @@ func _init(its_atlas: Atlas = null) -> void:
 		_add(-1, [{"id": "kestrel", "den": false, "hub": false}, {"id": "picket", "den": false, "hub": false}],
 			1.5, 1.5, true, [], 0)
 	else:
+		atlas.founded = {}
 		for star in atlas.stars:
 			if atlas.settled(star.id):
 				_add(star.id, atlas.ports(star.id), star.food, star.ore, star.id == atlas.home(), atlas.gates(star.id),
@@ -291,8 +299,16 @@ func tick(delta: float, here: int) -> void:
 
 ## The game was closed, or hours are being skipped.
 func away(seconds: float) -> void:
+	closed = true
 	for i in int(clampf(seconds, 0.0, AWAY_LONGEST) / AWAY_STEP):
 		step(AWAY_STEP)
+	# Trade goes on for ten minutes; building goes on for all of it.
+	var rest := seconds - AWAY_LONGEST
+	if rest > 0.0:
+		for sys: Sys in systems.values():
+			for p in sys.places:
+				_construct(sys, p, rest)
+	closed = false
 
 
 ## Every system and ship at once.
@@ -358,10 +374,203 @@ func _work(sys: Sys, minutes: float) -> void:
 				var share := maxf(gain, 0.0) * Industry.WORKS_SHARE
 				p.earned += share
 				earned += share
+	for p in sys.places:
+		if not p.sites.is_empty():
+			_construct(sys, p, minutes * 60.0)
+		if p.owned and p.sites.is_empty() or p.owned and p.sites[0].kind != "station":
+			_look_after(sys, p, minutes)
 	_build(sys, minutes)
 
 
+## -- building ------------------------------------------------------------------
+
+## Something being built at a port: {"kind": "station", "works" or "module"}, what it
+## still needs hauled in, and the seconds of work it then takes.
+static func site(kind: String, needs: Dictionary, time: float, more := {}) -> Dictionary:
+	var out := {"kind": kind, "need": needs.duplicate(), "time": time, "left": time, "waited": 0.0, "asked": {}}
+	out.merge(more)
+	return out
+
+
+func add_site(system: int, port: String, what: Dictionary) -> void:
+	var at := place(system, port)
+	at.sites.append(what)
+	if at.sites.size() == 1:
+		_ask_for(systems[system], at)
+
+
+## Has the port's shelves ask for what its site is short of, so that haulers bring it.
+func _ask_for(sys: Sys, at: Place) -> void:
+	var what: Dictionary = at.sites[0]
+	for good: int in what.need:
+		var extra: float = maxf(what.need[good], 0.0)
+		what.asked[good] = extra
+		at.want[good] += extra
+		sys.want[good] += extra
+
+
+func _construct(sys: Sys, at: Place, seconds: float) -> void:
+	while seconds > 0.0 and not at.sites.is_empty():
+		var what: Dictionary = at.sites[0]
+		var short := false
+		for good: int in what.need:
+			var taken: float = clampf(at.stock[good], 0.0, what.need[good])
+			if taken > 0.0:
+				at.stock[good] -= taken
+				used[good] += taken
+				what.need[good] -= taken
+			if what.need[good] > 0.5:
+				short = true
+			# Ask for no more than is still to come.
+			var over: float = what.asked.get(good, 0.0) - maxf(what.need[good], 0.0)
+			if over > 0.0:
+				what.asked[good] -= over
+				at.want[good] -= over
+				sys.want[good] -= over
+		if short:
+			what.waited += seconds
+			if what.waited < Industry.WAIT_FOR_GOODS:
+				return
+		var step := minf(seconds, what.left)
+		what.left -= step
+		seconds -= step
+		if what.left > 0.0:
+			return
+		for good: int in what.asked:
+			at.want[good] -= what.asked[good]
+			sys.want[good] -= what.asked[good]
+		at.sites.pop_front()
+		_finish(sys, at, what)
+		if not at.sites.is_empty():
+			_ask_for(sys, at)
+
+
+func _finish(sys: Sys, at: Place, what: Dictionary) -> void:
+	var here: String = "" if atlas == null else atlas.stars[sys.id].name.to_upper()
+	match what.kind:
+		"station":
+			if at.owned:
+				notices.append("YOUR STATION AT %s IS FINISHED" % here)
+		"works":
+			put_up(sys.id, at.id, what.works)
+		"module":
+			at.modules[what.cell] = what.type
+			if what.type == Industry.Module.FACTORY:
+				put_up(sys.id, at.id, what.works)
+			if what.type == Industry.Module.HABITAT:
+				_settle_in(at)
+			notices.append("A NEW %s AT %s" % [Industry.MODULES[what.type].name, here])
+
+
+## People live in a habitat, and use up what people use.
+func _settle_in(at: Place) -> void:
+	for good: int in Industry.OUTPOST_USE:
+		at.use[good] += Industry.OUTPOST_USE[good]
+
+
+## A station of yours: its habitats pay rent, and raiders come by now and then.
+func _look_after(sys: Sys, at: Place, minutes: float) -> void:
+	var homes := at.modules.values().count(Industry.Module.HABITAT)
+	if homes > 0:
+		var fed: float = minf(at.stock[Industry.FOOD] / 20.0, 1.0)
+		var rent := homes * Industry.HABITAT_RENT * minutes * fed
+		at.earned += rent
+		earned += rent
+	# Nothing is lost while the game is closed.
+	if closed:
+		if at.raid_at >= 0.0:
+			at.raid_at += minutes * 60.0
+		return
+	if at.raid_at < 0.0:
+		at.raid_at = clock + _rng.randf_range(Industry.RAID_EVERY[0], Industry.RAID_EVERY[1])
+		at.raid_told = false
+		return
+	var here: String = "" if atlas == null else atlas.stars[sys.id].name.to_upper()
+	if not at.raid_told and clock >= at.raid_at - Industry.RAID_WARNING:
+		at.raid_told = true
+		at.raid_at = maxf(at.raid_at, clock + Industry.RAID_WARNING)
+		notices.append("RAIDERS MAKING FOR YOUR STATION AT %s" % here)
+	elif at.raid_told and clock >= at.raid_at:
+		at.raid_at = -1.0
+		if holds(sys.id, at):
+			notices.append("THE RAID ON %s IS BEATEN OFF" % here)
+		else:
+			_sack(sys, at)
+			notices.append("RAIDERS HIT YOUR STATION AT %s" % here)
+
+
+## Whether a raid on your station fails: you or a ship of yours is there, or its
+## defences see to it.
+func holds(system: int, at: Place) -> bool:
+	if player_at == system:
+		return true
+	for ship: Ship in own_ships():
+		if ship.state == Trade.State.PORT and ship.sys == system:
+			return true
+	var guns := at.modules.values().count(Industry.Module.DEFENCE)
+	return guns > 0 and _rng.randf() > pow(0.4, guns)
+
+
+## Raiders got in: a module is lost, or else the works stand idle until repaired.
+func _sack(sys: Sys, at: Place) -> void:
+	var cells := at.modules.keys()
+	if cells.is_empty():
+		at.damage = 1.0
+		for good in Industry.COUNT:
+			at.stock[good] *= 0.5
+		return
+	var cell: Vector2i = cells[_rng.randi() % cells.size()]
+	var type: int = at.modules[cell]
+	at.modules.erase(cell)
+	if type == Industry.Module.HABITAT:
+		for good: int in Industry.OUTPOST_USE:
+			at.use[good] -= Industry.OUTPOST_USE[good]
+	elif type == Industry.Module.FACTORY and not at.added.is_empty():
+		var number: int = at.added.pop_back()
+		at.works.erase(number)
+		at.make[Industry.WORKS[number].makes] -= _typical[Industry.WORKS[number].makes]
+
+
+## A system somebody has built in that had nothing: it is joined to the lanes by way
+## of the nearest settled one, so that haulers can find it.
+func _open_system(system: int) -> Sys:
+	if systems.has(system):
+		return systems[system]
+	var out := Sys.new()
+	out.id = system
+	out.want.resize(Industry.COUNT)
+	var near := -1
+	for id: int in systems:
+		if atlas != null and atlas.settled(id) and (near < 0 or atlas.distance(system, id) < atlas.distance(system, near)):
+			near = id
+	if near >= 0:
+		out.links = [near]
+		systems[near].links = systems[near].links + [system]
+	systems[system] = out
+	_order.append(system)
+	_reach.clear()
+	return out
+
+
+## A station with no works and nothing on its shelves, to be built at.
+func found(system: int, port: String, owned: bool) -> Place:
+	var at := place(system, port)
+	if at == null:
+		var sys := _open_system(system)
+		at = Place.new()
+		at.id = port
+		at.want.resize(Industry.COUNT)
+		at.make.resize(Industry.COUNT)
+		at.use.resize(Industry.COUNT)
+		for good in Industry.COUNT:
+			at.stock.append(0.0)
+		sys.places.append(at)
+	at.owned = owned
+	return at
+
+
 ## -- the shipyards --------------------------------------------------------------
+
 
 ## The port where a system builds warships, or null: any with a hull yard, and in a
 ## capital the first station there is.
@@ -589,11 +798,10 @@ func _launch(b: Build) -> Ship:
 
 ## A station of the player's own: somewhere to put works.
 func add_outpost(system: int, port: String) -> void:
-	shelf(system, port)
-	var at := place(system, port)
-	at.owned = true
+	var at := found(system, port, true)
 	for good: int in Industry.OUTPOST_USE:
 		at.use[good] = Industry.OUTPOST_USE[good]
+		_keep(systems[system], at, good, Industry.USED_HERE)
 
 
 static func rank(ship: Ship) -> String:
@@ -669,7 +877,7 @@ func _provide(f: Faction) -> void:
 		if atlas.holder(id) != f.id:
 			continue
 		for p: Place in systems[id].places:
-			if p.damage > 0.0 or p.works.size() >= Industry.WORKS_AT_A_PORT or p.works.has(_works_for(worst)):
+			if p.damage > 0.0 or p.owned or not p.sites.is_empty() or p.works.size() >= Industry.WORKS_AT_A_PORT or p.works.has(_works_for(worst)):
 				continue
 			# Mines go in the rocks, everything else in a station.
 			if _mined(worst) != StarSystem.outpost(p.id):
@@ -677,12 +885,37 @@ func _provide(f: Faction) -> void:
 			if best == null or p.works.size() < best.works.size() or (id == f.capital and p.works.size() == best.works.size()):
 				best = p
 				at = id
+	var number := _works_for(worst)
 	if best == null:
-		return
+		var made := _new_station(f)
+		if made.is_empty():
+			return
+		at = made[0]
+		best = made[1]
 	f.money -= Industry.WORKS_PRICE
-	put_up(at, best.id, _works_for(worst))
-	history.sim._log(2, "works", "%s open%s a new %s at %s." % [history.sim._the(f), history.sim._s(f),
-		(Industry.WORKS[_works_for(worst)].name as String).to_lower(), atlas.stars[at].name], at)
+	add_site(at, best.id, site("works", Industry.MODULE_NEEDS, Industry.FACTION_SITE_TIME, {"works": number}))
+	history.sim._log(2, "works", "%s start%s building a %s at %s." % [history.sim._the(f), history.sim._s(f),
+		(Industry.WORKS[number].name as String).to_lower(), atlas.stars[at].name], at)
+
+
+## Every port it has is full: a power puts up a new station by one of its systems.
+func _new_station(f: Faction) -> Array:
+	var count := 0
+	for list: Array in founded.values():
+		count += list.size()
+	if count >= Industry.FACTIONS_FOUND:
+		return []
+	for id: int in _order:
+		if atlas.holder(id) == f.id and not founded.has(id):
+			var port := {"id": "picket%d" % (20 + count), "name": "%s DEPOT" % atlas.stars[id].name.to_upper(),
+				"hub": false, "den": false}
+			founded[id] = [port]
+			atlas.founded = founded
+			var at := found(id, port.id, false)
+			for good: int in Industry.OUTPOST_USE:
+				at.use[good] = Industry.OUTPOST_USE[good]
+			return [id, at]
+	return []
 
 
 ## New works at a port, with the ships it needs.
@@ -898,7 +1131,7 @@ func _arrive(ship: Ship) -> void:
 	var port := ship.port
 	var there := place(system, port)
 	if ship.load > 0 and there != null:
-		if ship.mine:
+		if ship.mine and not (there.owned and not there.sites.is_empty()):
 			_pay(ship, ship.good, ship.load, there.stock[ship.good])
 		there.stock[ship.good] += ship.load
 		delivered[ship.good] += ship.load
@@ -1501,15 +1734,38 @@ func pack() -> Dictionary:
 				built.append([id, p.id, p.added.duplicate()])
 			if p.damage > 0.0:
 				wrecked.append([id, p.id, p.damage])
+	var sites := []
+	for id: int in systems:
+		for p: Place in systems[id].places:
+			if not p.sites.is_empty() or not p.modules.is_empty() or p.raid_at >= 0.0:
+				sites.append([id, p.id, p.sites.duplicate(true), p.modules.duplicate(),
+					-1.0 if p.raid_at < 0.0 else p.raid_at - clock, p.raid_told])
 	var slips := builds.map(func(b: Build) -> Array:
 		return [b.yard, b.port, b.home, b.base, b.job, b.mine, b.captain, b.culture, clock - b.asked,
 			-1.0 if b.done < 0.0 else b.done - clock])
-	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked, "builds": slips}
+	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked, "builds": slips,
+		"sites": sites, "founded": founded.duplicate(true)}
 
 
 func unpack(data: Dictionary) -> void:
 	# 0.38 kept the shelves alone.
 	var shelves: Dictionary = data.get("shelves", data)
+	# Stations the powers have put up, before anything is put back on them.
+	founded = data.get("founded", {}).duplicate(true)
+	if atlas != null:
+		atlas.founded = founded
+	for id: int in founded:
+		if systems.has(id):
+			for port: Dictionary in founded[id]:
+				var at := found(id, port.id, false)
+				for good: int in Industry.OUTPOST_USE:
+					at.use[good] = Industry.OUTPOST_USE[good]
+	# And yours, where nobody else lives: no lanes led there until you built.
+	if atlas != null:
+		for id: int in atlas.extra:
+			for port: Dictionary in atlas.extra[id]:
+				if place(id, port.id) == null:
+					add_outpost(id, port.id)
 	for id: Variant in shelves:
 		var sys: Sys = systems.get(id)
 		if sys == null:
@@ -1593,6 +1849,19 @@ func unpack(data: Dictionary) -> void:
 			_expect(ship.dest, ship.port, ship.good, ship.load)
 	for row: Array in data.waiting:
 		_new_ships.append([row[0], row[1], row[2], row[3]])
+	for row: Array in data.get("sites", []):
+		var at := place(row[0], row[1])
+		if at == null:
+			continue
+		at.modules = row[3].duplicate()
+		for i in at.modules.values().count(Industry.Module.HABITAT):
+			_settle_in(at)
+		at.raid_at = row[4]
+		at.raid_told = row[5]
+		at.sites = row[2].duplicate(true)
+		if not at.sites.is_empty():
+			at.sites[0].asked = {}
+			_ask_for(systems[row[0]], at)
 	for row: Array in data.get("builds", []):
 		if not systems.has(row[0]) or not systems.has(row[2]):
 			continue
