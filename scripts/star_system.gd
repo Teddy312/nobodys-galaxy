@@ -175,6 +175,62 @@ func in_belt(at: Vector3) -> bool:
 	return absf(Vector2(from.x, from.z).length() - belt) < 0.06 * AU and absf(from.y) < 0.02 * AU
 
 
+## The inner and outer edge of a ring, in the planet's radii, and how far above or below
+## its middle still counts as in it.
+const RING_IN := 1.3
+const RING_OUT := 2.3
+const RING_DEEP := 6000.0
+
+
+## The two directions across a ring and the one out of its flat face.
+func ring_frame(name: String) -> Basis:
+	var up := (turn(name) * Vector3.UP).normalized()
+	var a := up.cross(Vector3(0.31, 0.2, 0.93)).normalized()
+	return Basis(a, up, a.cross(up))
+
+
+## The ring round the ship, if it is in one: whose it is, how far out in radii, where
+## in the ring's own plane ("u", "v" and the height "h"), and the plane's directions.
+func ring_at(at: Vector3) -> Dictionary:
+	for name: String in places:
+		var p: Dictionary = places[name]
+		if not p.has("ring"):
+			continue
+		# In full precision: a few metres matter a hundred thousand kilometres out.
+		var from := absolute(name)
+		var here := absolute(anchor)
+		var x: float = here[0] + offset[0] + at.x - from[0]
+		var y: float = here[1] + offset[1] + at.y - from[1]
+		var z: float = here[2] + offset[2] + at.z - from[2]
+		if sqrt(x * x + y * y + z * z) > p.radius * RING_OUT + RING_DEEP:
+			continue
+		var frame := ring_frame(name)
+		var u: float = x * frame.x.x + y * frame.x.y + z * frame.x.z
+		var v: float = x * frame.z.x + y * frame.z.y + z * frame.z.z
+		var h: float = x * frame.y.x + y * frame.y.y + z * frame.y.z
+		var out: float = sqrt(u * u + v * v) / p.radius
+		if absf(h) < RING_DEEP and out > RING_IN and out < RING_OUT:
+			return {"world": name, "out": out, "u": u, "v": v, "h": h,
+				"a": frame.x, "up": frame.y, "b": frame.z}
+	return {}
+
+
+## A place in each ring to make for, on the sunny side, just over the rocks.
+func set_rings() -> void:
+	for name: String in places:
+		var p: Dictionary = places[name]
+		if not p.has("ring"):
+			continue
+		var frame := ring_frame(name)
+		var sun := offset_between("sun", name).normalized()
+		var out := sun - frame.y * sun.dot(frame.y)
+		if out.length() < 0.01:
+			out = frame.x
+		var over: Vector3 = out.normalized() * float(p.radius) * 1.62 + frame.y * 60.0
+		sites["ring:" + name] = {"by": name, "offset": PackedFloat64Array([over.x, over.y, over.z])}
+		NAMES["ring:" + name] = "%s RINGS" % p.label
+
+
 ## Which way a world is turned just now. Moons keep one face to what they circle, and
 ## so does a world marked "locked".
 func turn(name: String) -> Basis:
@@ -302,16 +358,20 @@ func keep(at: Vector3, heading := "") -> Vector3:
 		if d < closest:
 			closest = d
 			want = name
+	# In a ring you go round with its planet, so that the rocks hold still.
+	var ringed := ring_at(at)
+	if not ringed.is_empty():
+		want = ringed.world
 	# A world wins when you are nearer its ground than any of those, and near enough
 	# for its size.
-	var ground := called
+	var ground := called if ringed.is_empty() else -INF
 	for body: String in bodies():
 		var height := at.distance_to(local(body)) - radius(body)
 		if height < ground and height < radius(body) + APPROACHING:
 			ground = height
 			want = body
 	# What you are making for, once near enough that its own motion matters.
-	if called > NEAR * 10.0 and (places.has(heading) or sites.has(heading) or heading == "distress" and marked):
+	if ringed.is_empty() and called > NEAR * 10.0 and (places.has(heading) or sites.has(heading) or heading == "distress" and marked):
 		if at.distance_to(local(heading)) < maxf(radius(heading) * 6.0, APPROACHING):
 			want = heading
 	if want == anchor and at.length() <= DRIFT:

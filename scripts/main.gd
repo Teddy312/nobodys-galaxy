@@ -545,6 +545,7 @@ func _war_won() -> void:
 func _place_pods() -> void:
 	docking.system.sites = {}
 	docking.system.set_belt(hash("%d belt at %d" % [atlas.seed_value, economy.system]))
+	docking.system.set_rings()
 	_place_front()
 	for job in economy.jobs:
 		if job.kind == "FETCH" and not job.done and job.system == economy.system:

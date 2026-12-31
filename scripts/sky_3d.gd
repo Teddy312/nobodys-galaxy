@@ -109,7 +109,22 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float
 			float along = dot(p, sun_dir);
 			float shade = (along < 0.0 && length(p - sun_dir * along) < 1.0) ? 0.18 : 1.0;
 			vec3 tone = mix(ring_tint * 0.6, ring_tint * 1.12, texture(soil, vec2(r * 3.7, 0.5)).r);
-			color = mix(color, tone * shade, ring_density(r) * 0.93);
+			// Made of countless pieces: square grains in the ring's own plane, the
+			// same size on the glass from near or far, and none right by the ship.
+			vec3 side_a = normalize(cross(ring_axis, vec3(0.31, 0.2, 0.93)));
+			vec2 flat_at = vec2(dot(p, side_a), dot(p, cross(ring_axis, side_a)));
+			float cell = exp2(ceil(log2(max(t * PIXEL * 1.4 / max(sqrt(abs(dot(ray, ring_axis))), 0.3), 0.000001))));
+			vec2 id = floor(flat_at / cell);
+			float chance = fract(sin(dot(mod(id, 997.0), vec2(12.9898, 78.233))) * 43758.5453);
+			float thick = ring_density(r);
+			float grain_here = step(chance, thick * 0.85 + 0.05) * step(0.001, thick);
+			float tint = fract(chance * 17.0);
+			float amount = mix(thick * 0.45, 0.97, grain_here) * step(0.001, thick);
+			// From far off it is one smooth band again; the pieces come out as you close in.
+			float smooth_far = smoothstep(0.7, 2.2, t);
+			vec3 piece = mix(tone * shade * (0.55 + 0.75 * tint), tone * shade, smooth_far);
+			float cover = mix(amount * smoothstep(0.00002, 0.00012, t), thick * 0.93, smooth_far);
+			color = mix(color, piece, cover);
 		}
 	}
 	return color;
@@ -150,6 +165,7 @@ void sky() {
 """
 
 var material := ShaderMaterial.new()
+var _soil: Image               ## the same noise the shader paints rings with
 
 
 func build(sun_dir: Vector3) -> Sky:
@@ -161,7 +177,9 @@ func build(sun_dir: Vector3) -> Sky:
 	material.set_shader_parameter("grain", _noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.022))
 	# The worlds' ground is smoother than the sun's face: fewer layers, so coasts and
 	# patches do not break into speckle.
-	material.set_shader_parameter("soil", _noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.022, 3))
+	var soil := _noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.022, 3)
+	_soil = soil.get_image()
+	material.set_shader_parameter("soil", soil)
 	material.set_shader_parameter("pits", _noise(FastNoiseLite.TYPE_CELLULAR, 0.05, 1))
 	material.set_shader_parameter("cracks", _cracks())
 	material.set_shader_parameter("craters", load("res://art/worlds/craters.png"))
@@ -169,6 +187,24 @@ func build(sun_dir: Vector3) -> Sky:
 	sky.sky_material = material
 	sky.radiance_size = Sky.RADIANCE_SIZE_32
 	return sky
+
+
+## How full a ring is `out` radii from its planet: ring_density() in the shader again,
+## so the rocks thin out where the paint does.
+func ring_density(out: float) -> float:
+	if out < 1.3 or out > 2.3:
+		return 0.0
+	var thick := 0.25 + 0.95 * smoothstep(0.3, 0.7, _ground(out * 1.9, 0.31))
+	thick *= 0.65 + 0.7 * _ground(out * 9.0, 0.77)
+	thick *= smoothstep(1.3, 1.45, out) * (1.0 - smoothstep(2.22, 2.3, out))
+	thick *= 1.0 - 0.9 * (smoothstep(1.90, 1.92, out) - smoothstep(1.97, 1.99, out))
+	return clampf(thick, 0.0, 1.0)
+
+
+func _ground(x: float, y: float) -> float:
+	var w := _soil.get_width()
+	var h := _soil.get_height()
+	return _soil.get_pixel(int(fposmod(x, 1.0) * w) % w, int(fposmod(y, 1.0) * h) % h).r
 
 
 ## Another system: the colour of its sun.

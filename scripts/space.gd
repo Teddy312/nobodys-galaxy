@@ -17,6 +17,7 @@ var bulk: Array[Node3D] = []    ## the station as something that stops shots and
 var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
 var _belt := Belt.new()
+var _ring := RingRocks.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
 var _picket_sign := Label3D.new()
 var _outpost_view: Node3D
@@ -64,6 +65,7 @@ func _ready() -> void:
 	add_child(_picket)
 
 	add_child(_belt)
+	add_child(_ring)
 	_build_dust()
 	_build_rocks()
 	_build_station()
@@ -374,6 +376,28 @@ func advance(flight: Flight, delta: float) -> bool:
 		flight.position = (struck[0] as Vector3) + normal * (struck[1] as float)
 		flight.bounce(normal)
 		hit = true
+	var ring := {} if cruising else docking.system.ring_at(flight.position)
+	var tint := Color.WHITE
+	var thick := 0.0
+	flight.level_up = Vector3.UP
+	if not ring.is_empty():
+		var world: Dictionary = docking.system.places[ring.world]
+		thick = sky.ring_density(ring.out)
+		# Level with the rocks, not with the sky.
+		var up: Vector3 = ring.up
+		flight.level_up = up if up.y >= 0.0 else -up
+		# Brighter than the paint, and dim in the planet's shadow.
+		tint = (world.ring as Color).lightened(0.15)
+		var sun: Vector3 = docking.system.offset_between("sun", ring.world).normalized()
+		var rel: Vector3 = ring.a * ring.u + ring.b * ring.v
+		if rel.dot(sun) < 0.0 and (rel - sun * rel.dot(sun)).length() < world.radius:
+			tint = tint.darkened(0.8)
+	var rock_hit := _ring.show_around(flight.position, ring, thick, tint)
+	if not rock_hit.is_empty():
+		var normal: Vector3 = (flight.position - (rock_hit[0] as Vector3)).normalized()
+		flight.position = (rock_hit[0] as Vector3) + normal * (rock_hit[1] as float)
+		flight.bounce(normal)
+		hit = true
 	var keep := {} if cruising else _keep_out()
 	for i in rocks.size():
 		var rock := rocks[i]
@@ -404,7 +428,7 @@ func _show_pods(delta: float) -> void:
 			_pods[name].queue_free()
 			_pods.erase(name)
 	for name: String in sites:
-		if name == "front" or name == "belt":
+		if name == "front" or name == "belt" or name.begins_with("ring:"):
 			continue
 		if not _pods.has(name):
 			var pod := Node3D.new()
