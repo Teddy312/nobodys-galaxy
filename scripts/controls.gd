@@ -7,6 +7,9 @@ const SWIPE := 90.0         ## canvas units a thumb travels to turn the page
 const THROTTLE_TRAVEL := 72.0
 const TAP_TIME := 0.3       ## seconds; a shorter touch is a tap, a longer one a hold
 const TAP_SLOP := 30.0      ## canvas units a tapping thumb may wander
+const AIM_TIME := 0.45      ## the same two for a tap out of the window, where the
+const AIM_SLOP := 54.0      ## thumb also steers and is rarely quite still
+const PLACE_REACH := 30.0   ## art pixels round a small or far off thing that still hit it
 const EDGE := 16            ## art pixels of picture mirrored past its edges, for when it moves
 
 var flight: Flight
@@ -39,6 +42,7 @@ var map_open := false       ## the star map has the screen
 var gps_far := ""           ## the star the GPS wants a jump to
 var open_map: Callable
 var open_places: Callable
+var pick_place: Callable    ## a place tapped through the window becomes the course
 var jumping := 0.0          ## seconds left in a gate tunnel
 var course_text := ""
 var jump_ly := 0.0          ## how long the next jump is, or zero when there is none
@@ -58,7 +62,7 @@ var _swipe_finger := -1
 var _swipe_from := 0.0
 var _drift_time := 0.0
 var _drift_was_locked := false
-var _taps := {}             ## finger -> [where it landed, seconds down], for tapping pirates
+var _taps := {}             ## finger -> [where it landed, seconds down], for tapping what is outside
 var _art: Texture2D = preload("res://art/cockpit.png")
 
 
@@ -369,7 +373,8 @@ func _draw_sides() -> void:
 		Pixel.centred(self, r.get_center() + Vector2(0, 7), "ATTACKING" if i == 0 else "DEFENDING", 1, Holo.ORANGE if i == 0 else Holo.CYAN)
 
 
-## A quick tap on a ship picks it as the target.
+## A quick tap on a ship picks it as the target; on a station, gate, pod, planet,
+## moon or the sun it becomes the course, as picking it from the list does.
 func _tap(at: Vector2) -> void:
 	var best: Combat.Pirate = null
 	var best_distance := 45.0 * art_scale()
@@ -378,7 +383,11 @@ func _tap(at: Vector2) -> void:
 		if seen != null and at.distance_to(seen) < best_distance:
 			best = p
 			best_distance = at.distance_to(seen)
-	if best != null:
+	var place := place_under(at, best_distance if best != null else INF)
+	if place != "":
+		if pick_place.is_valid():
+			pick_place.call(place)
+	elif best != null:
 		# Tapping a bystander again lets them go.
 		if best.civil != null and combat.target == best:
 			combat.target = combat.pirates[0] if not combat.pirates.is_empty() else null
@@ -387,8 +396,97 @@ func _tap(at: Vector2) -> void:
 		sound.play("target")
 
 
+## The place seen under a point of the window, or "". Small things (stations, the gate,
+## pods) must be nearer the point than `beat`; worlds are found only when nothing else is.
+func place_under(at: Vector2, beat := INF) -> String:
+	var system := docking.system
+	var eye := space.camera.global_position
+	var found := ""
+	var nearest := beat
+	for place in _seen_places():
+		var to := _place_at(place)
+		var seen: Variant = _project(to)
+		if seen == null or _hidden(to - eye, eye):
+			continue
+		# A station close up is as big as it looks.
+		var reach := PLACE_REACH * art_scale()
+		if StarSystem.hangar(place):
+			var half := docking.design(place).bounds.size.length() / 4.0
+			var edge: Variant = _project(to + space.camera.global_basis.x * half)
+			if edge != null:
+				reach = maxf(reach, (seen as Vector2).distance_to(edge))
+		var off := at.distance_to(seen)
+		if off < reach and off < nearest:
+			found = place
+			nearest = off
+	if found != "" or beat < INF:
+		return found
+	var ray := _ray(at)
+	# A far world is a point of light: give it the same room as other small things.
+	var slack := ray.angle_to(_ray(at + Vector2(PLACE_REACH * art_scale(), 0)))
+	var closest := INF
+	for body: String in system.bodies():
+		var to := system.local(body) - eye
+		var size := asin(minf(system.radius(body) / to.length(), 1.0))
+		var gap := to.length() - system.radius(body)
+		if ray.angle_to(to) <= maxf(size, slack) and gap < closest:
+			found = body
+			closest = gap
+	return found
+
+
+## The direction out of the window through a point of it.
+func _ray(at: Vector2) -> Vector3:
+	var view := view_rect()
+	var vp := space.camera.get_viewport().get_visible_rect().size
+	return space.camera.project_ray_normal((at - view.position) / view.size * vp)
+
+
+## The small things that are drawn just now: the station and outpost here, the nearest
+## gate, pods adrift, a cry for help and whatever wears the course mark.
+func _seen_places() -> Array:
+	var system := docking.system
+	var here: Array = system.sites.keys().filter(func(n: String) -> bool:
+		return n != "front" and n != "belt" and not n.begins_with("ring:"))
+	if system.marked:
+		here.append("distress")
+	if not system.wild:
+		var calls := system.calls()
+		for name: String in [docking.host, docking.rock]:
+			if calls.has(name):
+				here.append(name)
+		var gate := ""
+		for name: String in system.gates():
+			if gate == "" or flight.position.distance_to(system.local(name)) < flight.position.distance_to(system.local(gate)):
+				gate = name
+		if gate != "":
+			here.append(gate)
+	here = here.filter(func(n: String) -> bool:
+		return flight.position.distance_to(_place_at(n)) < Space.SEEN)
+	# The marks show at any distance: a tap on one means what it names, not a world behind.
+	if not docking.leaving and not docking.cleared:
+		var heading: String = cruise.target if cruise.active() else _usual_course()
+		if not system.is_body(heading) and (system.places.has(heading) or system.sites.has(heading)):
+			here.append(heading)
+		if system.marked:
+			here.append("distress")
+	return here
+
+
+## Whether a world stands between the eye and something this far off in that direction.
+func _hidden(to: Vector3, eye: Vector3) -> bool:
+	var system := docking.system
+	for body: String in system.bodies():
+		var middle := system.local(body) - eye
+		var along := middle.dot(to.normalized())
+		if along > 0.0 and along < to.length() \
+				and (middle - to.normalized() * along).length() < system.radius(body):
+			return true
+	return false
+
+
 func drag(finger: int, at: Vector2) -> void:
-	if _taps.has(finger) and at.distance_to(_taps[finger][0]) > TAP_SLOP:
+	if _taps.has(finger) and at.distance_to(_taps[finger][0]) > AIM_SLOP:
 		_taps.erase(finger)
 	if finger == _stick_finger:
 		_stick_at = at
@@ -414,7 +512,7 @@ func drag(finger: int, at: Vector2) -> void:
 
 func release(finger: int) -> void:
 	if _taps.has(finger):
-		if _taps[finger][1] < TAP_TIME:
+		if _taps[finger][1] < AIM_TIME:
 			_tap(_taps[finger][0])
 		_taps.erase(finger)
 	if finger == _stick_finger:

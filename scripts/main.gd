@@ -149,6 +149,7 @@ func _ready() -> void:
 		controls.map_open = true)
 	place_list.closed.connect(func() -> void:
 		controls.map_open = false)
+	controls.pick_place = pick_place
 	controls.open_places = func() -> void: place_list.open(cruise.target if cruise.active() else economy.usual_course())
 	layer.add_child(place_list)
 	star_map.gps = func() -> int: return economy.gps_system()
