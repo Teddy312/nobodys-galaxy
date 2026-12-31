@@ -20,7 +20,12 @@ const JUMP_MAX := 17.0   ## light years in one jump
 const MOONS_MOST := 16
 const HUBS := 8          ## great stations: the five capitals, Sol and the busiest crossroads
 
-var seed_value := 0
+## The one galaxy every game is played in: the same stars, worlds and places each time.
+## Only its history differs.
+const STARS := 2400
+
+var seed_value := 0      ## this game's history
+var star_seed := 0       ## the map and what is in each system
 var _plots := {}        ## (from, to) -> the way, once worked out
 var sim: GalaxySim
 var stars: Array[GalaxyMap.Star]
@@ -37,9 +42,10 @@ var _home := 0
 var held := PackedInt32Array()
 
 
-func _init(new_seed: int) -> void:
+func _init(new_seed: int, stars_of := 0) -> void:
 	seed_value = new_seed
-	sim = GalaxySim.new(new_seed)
+	star_seed = new_seed if stars_of == 0 else stars_of
+	sim = GalaxySim.new(new_seed, star_seed)
 	stars = sim.map.stars
 	for f in sim.factions:
 		_capitals[f.capital] = true
@@ -80,7 +86,7 @@ func ports(id: int) -> Array:
 	if not settled(id) or colonies.has(id):
 		return out + [picket] + founded.get(id, []) + extra.get(id, [])
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d ports %d" % [seed_value, id])
+	rng.seed = hash("%d ports %d" % [star_seed, id])
 	var free := PLACES.filter(func(n: String) -> bool: return n != look.station and n != rock)
 	for i in range(free.size() - 1, 0, -1):
 		var j := rng.randi() % (i + 1)
@@ -104,7 +110,7 @@ func ports(id: int) -> Array:
 ## Puts the stations beyond the first two round worlds and moons of their own.
 func _more_stations(out: Array, id: int) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d orbits %d" % [seed_value, id])
+	rng.seed = hash("%d orbits %d" % [star_seed, id])
 	var by := {}
 	for p: Dictionary in out:
 		by[p.name] = p
@@ -326,7 +332,7 @@ func layout(id: int) -> Array:
 	var old := settled(id) and not colonies.has(id)
 	var au := StarSystem.AU
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d worlds %d" % [seed_value, id])
+	rng.seed = hash("%d worlds %d" % [star_seed, id])
 	var name: String = stars[id].name.to_upper()
 	var kind := 0
 	for i in SUNS.size():
@@ -384,7 +390,7 @@ func layout(id: int) -> Array:
 		var way := at(other) - at(id)
 		out.append(StarSystem.place("gate:%d" % other, "gate", "sun", mild * rng.randf_range(1.15, 1.7),
 			atan2(way.z, way.x), 0.0, "%s GATE" % stars[other].name.to_upper(), asin(way.y / way.length()) * 0.3))
-	Worlds.dress(out, hash("%d looks %d" % [seed_value, id]), look["class"], mild, old,
+	Worlds.dress(out, hash("%d looks %d" % [star_seed, id]), look["class"], mild, old,
 		id == home(), stars[id].name == "Sol" and id != home())
 	return out
 
@@ -398,7 +404,7 @@ func belt(id: int) -> float:
 	var mild: float = [0.3, 0.7, 1.0, 1.7, 3.0][sun] * StarSystem.AU
 	if id == home():
 		mild = 0.92 * StarSystem.AU
-	return Worlds.belt(layout(id), hash("%d belt %d" % [seed_value, id]), mild,
+	return Worlds.belt(layout(id), hash("%d belt %d" % [star_seed, id]), mild,
 		stars[id].name == "Sol" and id != home())
 
 
@@ -437,7 +443,7 @@ func _sol() -> Array:
 
 func look(id: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d star %d" % [seed_value, id])
+	rng.seed = hash("%d star %d" % [star_seed, id])
 	var sun := 0
 	if REAL_SUNS.has(stars[id].name):
 		sun = REAL_SUNS[stars[id].name]

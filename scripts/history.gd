@@ -13,7 +13,6 @@ const TURNS := 20
 const SMALL_PER_MONTH := 60.0 ## dispatches in a month, between the big news
 const SMALL_SOONEST := 10.0   ## but never closer together than this
 const HOP := 20.0             ## seconds the news takes through one gate
-const PRELUDE := 24           ## turns already gone by when a new game starts
 const AWAY_LONGEST := 8 * 3600.0   ## the galaxy runs on this long with the game closed
 const KEPT := 40              ## headlines remembered
 const AID := 0.6              ## how much a won skirmish adds to that side's fleet
@@ -64,24 +63,16 @@ func _take_stock() -> void:
 		held[s.id] = s.owner
 
 
-## A new game: the galaxy has been at it for a while already, and what happened more
-## than the last year ago is common knowledge.
+## A new game: nothing has happened yet. No wars, no system has changed hands and there
+## is no news; all of it comes after you arrive.
 func begin(clock: float) -> void:
-	# Nobody has been out past the settled systems yet when a new game starts.
+	# Nobody has been out past the settled systems yet, either.
 	sim.settles = false
-	for i in PRELUDE:
-		_turn(clock - (PRELUDE - i) * turn_length())
-	_happen(clock)
-	for item: Dictionary in pending:
-		item.t -= LONG_AGO
 	known = held.duplicate()
-	hear(atlas.home(), clock)
-	for item: Dictionary in news:
-		item.new = item.date > now(clock) - 6.0 / TURNS
 	_turn(clock)
 	sim.settles = true
 	next = clock + turn_length()
-	next_small = clock
+	next_small = clock + maxf(month_length / SMALL_PER_MONTH, SMALL_SOONEST)
 
 
 func turn_length() -> float:

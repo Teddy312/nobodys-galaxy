@@ -97,11 +97,15 @@ var _warned := {}              ## faction id -> it knows to stay away
 var changed_hands := 0
 
 
-func _init(new_seed: int) -> void:
+## `new_seed` is the history: who settles where and what happens. `stars` is the map
+## itself; left out, both come from the one seed.
+func _init(new_seed: int, stars := 0) -> void:
 	seed_value = new_seed
-	rng.seed = hash("nobodys-galaxy %d" % new_seed)
+	if stars == 0:
+		stars = new_seed
+	rng.seed = hash("nobodys-galaxy %d" % stars)
 	map.generate(rng)
-	_settle_bubble()
+	_settle_bubble(hash("nobodys-galaxy history %d" % new_seed) if stars != new_seed else 0)
 	nest = Vector2.from_angle(rng.randf() * TAU) * GalaxyMap.RADIUS * 0.99
 
 
@@ -109,7 +113,9 @@ func year() -> int:
 	return month / 12
 
 
-func _settle_bubble() -> void:
+## With a history of its own, the Combine still starts on its usual side, so that a new
+## pilot's home is the same system every game; the other three change places.
+func _settle_bubble(history := 0) -> void:
 	var turn := rng.randf() * TAU
 	# Which faction gets which side of Sol changes from game to game.
 	var sides := [1, 2, 3, 4]
@@ -118,6 +124,15 @@ func _settle_bubble() -> void:
 		var keep: int = sides[i]
 		sides[i] = sides[j]
 		sides[j] = keep
+	if history != 0:
+		rng.seed = history
+		var others := [0, 1, 2, 3]
+		others.erase(C.COMBINE - 1)
+		for i in range(others.size() - 1, 0, -1):
+			var j := rng.randi() % (i + 1)
+			var keep: int = sides[others[i]]
+			sides[others[i]] = sides[others[j]]
+			sides[others[j]] = keep
 	var reach := map.stars[BUBBLE - 1].pos.length()
 	var homes: Array[Vector2] = [Vector2.ZERO]
 	for i in 4:
