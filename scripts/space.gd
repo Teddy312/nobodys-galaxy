@@ -101,10 +101,16 @@ func _build_gate() -> void:
 	_instance(film, glass, gate).rotation.x = PI / 2.0
 
 
+## How strong the light is where no sun shines.
+func glow(energy: float) -> void:
+	_sun.light_energy = energy
+
+
 ## Makes the view that of another system.
 func dress(look: Dictionary, owner: String) -> void:
 	sky.dress(look)
 	_sun.light_color = (look.sun as Color).lerp(Color.WHITE, 0.2)
+	_sun.light_energy = 1.9
 	_picket_sign.text = look.outpost
 	_named = ""
 	_owner = owner

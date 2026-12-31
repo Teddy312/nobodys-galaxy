@@ -56,6 +56,8 @@ func lock_of(place: String) -> float:
 		return POD_LOCK
 	if not system.is_body(place):
 		return GATE_LOCK
+	if place == "sun" and system.hole:
+		return system.radius(place) * BlackHoles.LOCK
 	return system.radius(place) * (1.6 if system.places[place].kind == "star" else 1.05)
 
 

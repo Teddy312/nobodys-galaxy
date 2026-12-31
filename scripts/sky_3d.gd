@@ -32,6 +32,11 @@ uniform vec4 neb_at[6];    // the way to each nebula in sight, and distance over
 uniform vec4 neb_one[6];   // its first colour, and how strong
 uniform vec4 neb_two[6];   // its second colour, and its shape
 uniform int neb_count = 0;
+uniform float hole_on = 0.0;      // a black hole stands where the sun would
+uniform vec3 hole_dir = vec3(0.0, 0.0, -1.0);
+uniform float hole_far = 60.0;    // distance in horizon radii
+uniform float hole_disc = 0.0;    // whether it is feeding
+uniform vec3 disc_axis = vec3(0.0, 1.0, 0.0);
 uniform vec3 battle_dir = vec3(0.0, 0.0, 1.0);  // a fight too far off to see
 uniform float battle = 0.0;
 uniform vec3 dots[40];     // worlds too far off to show a face
@@ -216,30 +221,120 @@ vec3 nebula(vec3 ray, vec4 at, vec4 one, vec4 two, float seed) {
 	return tone * floor(thick * one.a * 24.0 + 0.5) / 24.0;
 }
 
+// The disc where a sight line crosses it: colour, and how much it hides what is behind.
+vec4 disc_at(vec3 p, vec3 going) {
+	float r = length(p);
+	if (r < 2.6 || r > 13.0) {
+		return vec4(0.0);
+	}
+	vec3 a = normalize(cross(disc_axis, vec3(0.31, 0.2, 0.93)));
+	vec3 b = cross(disc_axis, a);
+	float turn = atan(dot(p, b), dot(p, a)) / TAU - TIME * 0.35 / pow(r, 1.5);
+	float streak = texture(soil, vec2(turn * 3.0, r * 0.23)).r * 0.6 + texture(soil, vec2(turn * 7.0, r * 0.71)).r * 0.4;
+	streak = smoothstep(0.3, 0.72, streak);
+	float heat = clamp(1.0 - (r - 2.6) / 9.5, 0.0, 1.0);
+	vec3 tone = mix(vec3(0.45, 0.07, 0.02), vec3(1.0, 0.45, 0.06), smoothstep(0.0, 0.55, heat));
+	tone = mix(tone, vec3(1.0, 0.93, 0.72), smoothstep(0.6, 1.0, heat));
+	// The side coming toward you is the brighter one.
+	float beta = sqrt(0.5 / (r - 1.0));
+	float boost = pow(1.0 / (1.0 - beta * dot(normalize(cross(disc_axis, p)), -normalize(going))), 2.0);
+	float cover = clamp(smoothstep(2.6, 3.1, r) * (1.0 - smoothstep(9.0, 13.0, r)) * (0.35 + 0.85 * streak), 0.0, 1.0);
+	return vec4(tone * (0.45 + 0.95 * streak) * (0.35 + 0.9 * heat) * boost, cover);
+}
+
+// Follows one sight line past the hole, and returns where it ends up looking.
+vec3 past_hole(vec3 ray, out vec3 light, out float through) {
+	light = vec3(0.0);
+	through = 1.0;
+	float angle = acos(clamp(dot(ray, hole_dir), -1.0, 1.0));
+	if (hole_far * sin(min(angle, 1.5)) > 16.0 || angle > 1.5) {
+		// Far from the hole the bend is small and has a plain formula.
+		float bend = 1.0 / max(hole_far * tan(angle * 0.5), 0.001);
+		vec3 side = normalize(ray - hole_dir * dot(ray, hole_dir));
+		return hole_dir * cos(angle - bend) + side * sin(angle - bend);
+	}
+	// Start no further out than the bending matters: the steps are better spent near.
+	vec3 p = -hole_dir * hole_far;
+	if (hole_far > 30.0) {
+		float b = dot(p, ray);
+		float c = dot(p, p) - 900.0;
+		if (b * b > c && b < 0.0) {
+			p += ray * (-b - sqrt(b * b - c));
+		}
+	}
+	vec3 v = ray;
+	vec3 h = cross(p, v);
+	float h2 = dot(h, h);
+	for (int i = 0; i < 110; i++) {
+		float r2 = dot(p, p);
+		float r = sqrt(r2);
+		if (r < 1.02) {
+			through = 0.0;
+			break;
+		}
+		float dt = clamp(0.13 * (r - 0.8), 0.04, 5.0);
+		if (r < 16.0) {
+			dt = min(dt, 0.9);
+		}
+		vec3 before = p;
+		v += -1.5 * h2 * p / (r2 * r2 * r) * dt;
+		p += v * dt;
+		float s0 = dot(before, disc_axis);
+		float s1 = dot(p, disc_axis);
+		if (hole_disc > 0.5 && s0 * s1 < 0.0) {
+			vec4 d = disc_at(mix(before, p, s0 / (s0 - s1)), v);
+			light += d.rgb * d.a * through;
+			through *= 1.0 - d.a;
+		}
+		if (dot(p, v) > 0.0 && r > min(hole_far, 30.0)) {
+			break;
+		}
+		if (i == 109) {
+			through = 0.0;   // still circling: it never gets out
+		}
+	}
+	return normalize(v);
+}
+
 void sky() {
 	// Nothing is lit by the sky, so do not paint it a second time for reflections.
 	if (AT_CUBEMAP_PASS) {
 		COLOR = vec3(0.0);
 	} else {
 		vec3 ray = normalize(EYEDIR);
+		vec3 light = vec3(0.0);
+		float through = 1.0;
+		if (hole_on > 0.5) {
+			// Square pixels, like the planets, then the light bends.
+			if (dot(ray, hole_dir) > 0.3) {
+				vec3 sx = normalize(cross(hole_dir, vec3(0.0, 1.0, 0.001)));
+				vec3 sy = cross(sx, hole_dir);
+				vec2 at = vec2(dot(ray, sx), dot(ray, sy)) / dot(ray, hole_dir);
+				at = (floor(at / 0.0042) + 0.5) * 0.0042;
+				ray = normalize(hole_dir + sx * at.x + sy * at.y);
+			}
+			ray = past_hole(ray, light, through);
+		}
 		vec2 uv = globe(ray);
 		vec3 color = textureLod(milky, uv, 0.0).rgb;
 		for (int i = 0; i < neb_count; i++) {
 			color += nebula(ray, neb_at[i], neb_one[i], neb_two[i], float(i) * 1.37);
 		}
 		color += textureLod(stars, uv, 0.0).rgb;
-		float sun = dot(ray, sun_dir);
-		float wide = asin(min(1.0 / sun_far, 0.99));
-		float edge = cos(wide);
-		float disc = smoothstep(cos(wide * 1.06), edge, sun);
-		// Close up it is a deep, mottled ball with a darker rim, not a flat white wall.
-		float near = 1.0 - smoothstep(3.0, 14.0, sun_far);
-		float rim = clamp((sun - edge) / (1.0 - edge), 0.0, 1.0);
-		float grains = paint(grain, ray, 5.0) * 0.6 + paint(grain, ray, 19.0) * 0.4;
-		vec3 ball = mix(sun_tint * vec3(0.85, 0.42, 0.12), sun_tint * vec3(1.05, 0.85, 0.45), smoothstep(0.38, 0.68, grains)) * (0.6 + 0.4 * sqrt(rim));
-		color = mix(color, mix(sun_tint, ball, near), disc);
-		color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * mix(0.5, 0.22, 1.0 - smoothstep(3.0, 14.0, sun_far));
-		color += sun_tint * (0.22 * pow(max(sun, 0.0), 40.0) + 0.05 * pow(max(sun, 0.0), 6.0));
+		if (hole_on < 0.5) {
+			float sun = dot(ray, sun_dir);
+			float wide = asin(min(1.0 / sun_far, 0.99));
+			float edge = cos(wide);
+			float disc = smoothstep(cos(wide * 1.06), edge, sun);
+			// Close up it is a deep, mottled ball with a darker rim, not a flat white wall.
+			float near = 1.0 - smoothstep(3.0, 14.0, sun_far);
+			float rim = clamp((sun - edge) / (1.0 - edge), 0.0, 1.0);
+			float grains = paint(grain, ray, 5.0) * 0.6 + paint(grain, ray, 19.0) * 0.4;
+			vec3 ball = mix(sun_tint * vec3(0.85, 0.42, 0.12), sun_tint * vec3(1.05, 0.85, 0.45), smoothstep(0.38, 0.68, grains)) * (0.6 + 0.4 * sqrt(rim));
+			color = mix(color, mix(sun_tint, ball, near), disc);
+			color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * mix(0.5, 0.22, 1.0 - smoothstep(3.0, 14.0, sun_far));
+			color += sun_tint * (0.22 * pow(max(sun, 0.0), 40.0) + 0.05 * pow(max(sun, 0.0), 6.0));
+		}
 		for (int i = 0; i < dot_count; i++) {
 			color += vec3(0.85, 0.8, 0.95) * smoothstep(0.999990, 0.999996, dot(ray, dots[i]));
 		}
@@ -252,6 +347,11 @@ void sky() {
 		}
 		if (battle > 0.0) {
 			color += far_battle(ray);
+		}
+		if (hole_on > 0.5) {
+			// Bright rings come out banded, as the rest of the game's art does.
+			light = light / (1.0 + light * 0.35) * 1.3;
+			color = color * through + floor(min(light, vec3(1.0)) * 10.0 + 0.5) / 10.0;
 		}
 		COLOR = color;
 	}
@@ -329,6 +429,13 @@ func nebulae(at: Vector3) -> void:
 	material.set_shader_parameter("neb_two", two)
 
 
+## The black hole of this system, if it has one: feeding or quiet, and how its disc lies.
+func hole(glows: bool, number: int) -> void:
+	material.set_shader_parameter("hole_disc", 1.0 if glows else 0.0)
+	material.set_shader_parameter("disc_axis",
+		Vector3(0.22 * sin(number * 1.7), 1.0, 0.22 * cos(number * 2.3)).normalized())
+
+
 ## Call each frame with where the camera is. The two worlds that look biggest get a face,
 ## a planet and a moon; the rest are points of light.
 func look_from(at: Vector3, system: StarSystem) -> void:
@@ -364,6 +471,10 @@ func look_from(at: Vector3, system: StarSystem) -> void:
 				material.set_shader_parameter("ring_axis", (turn * Vector3.UP).normalized())
 				material.set_shader_parameter("ring_tint", world.ring)
 	var sun := system.local("sun") - at
+	material.set_shader_parameter("hole_on", 1.0 if system.hole else 0.0)
+	if system.hole:
+		material.set_shader_parameter("hole_dir", sun.normalized())
+		material.set_shader_parameter("hole_far", maxf(sun.length() / system.radius("sun"), 2.5))
 	material.set_shader_parameter("sun_dir", sun.normalized())
 	material.set_shader_parameter("sun_far", sun.length() / system.radius("sun"))
 	material.set_shader_parameter("moon_in_front", far["moon"] < far["planet"])

@@ -371,6 +371,10 @@ func _ball(c: Vector2, r: float, colour: Color, banded := false) -> void:
 
 func _sun(c: Vector2, r: float) -> void:
 	var colour: Color = _look.sun
+	if BlackHoles.is_hole(viewing):
+		Pixel.disc(self, c, r + 4.0, Color(colour, 0.6))
+		Pixel.disc(self, c, r, Color.BLACK)
+		return
 	for i in [3, 2, 1]:
 		Pixel.disc(self, c, r + i * 4.0, Color(colour, 0.09))
 	Pixel.disc(self, c, r, colour * Color(1.0, 0.82, 0.55))

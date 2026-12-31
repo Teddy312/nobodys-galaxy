@@ -279,6 +279,7 @@ func _run_all() -> void:
 	await _test_history(main, c)
 	_test_fixed_stars()
 	_test_nebulae()
+	await _test_black_holes(main, c)
 	await _test_milky_way(main, c)
 	await _test_star_map(main)
 	_test_sway(main, c)
@@ -2928,6 +2929,72 @@ func _test_nebulae() -> void:
 	check(inside.wide > PI / 2.0, "and inside it is all round you")
 	check(far.way.dot(orion.normalized()) > 0.999, "it lies where it really is")
 	check(Nebulae.seen(Vector3.ZERO).size() <= Nebulae.MOST, "only so many are painted at once")
+
+
+func _test_black_holes(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var e: Economy = main.economy
+	var listed := Landmarks.ROWS.filter(func(r: Array) -> bool: return r[1] == "BLACK HOLE")
+	check(listed.size() == BlackHoles.ROWS.size(), "every black hole is on the map")
+	var id := BlackHoles.id_of("CYGNUS X-1")
+	var mapped := Landmarks.at("CYGNUS X-1")
+	check(atlas.at(id).distance_to(mapped) < 1.0 and atlas.nearest(mapped) == id, "and is a place where the map says")
+	check(atlas.nearest(MilkyWay.CENTRE) == BlackHoles.id_of("SAGITTARIUS A*"), "the big one sits at the centre")
+	check(not atlas.fuel_star(id), "a black hole gives no fuel")
+	main.debug.teleport(id)
+	var system: StarSystem = main.docking.system
+	check(e.system == id and system.hole and e.wild, "you can get there")
+	var sun: Vector3 = system.local("sun")
+	check(is_equal_approx(main.cruise.lock_of("sun"), system.radius("sun") * BlackHoles.LOCK), "cruise stops well short of it")
+	var wrecks := system.sites.keys().filter(func(n: String) -> bool: return n.begins_with("wreck"))
+	check(wrecks.size() == BlackHoles.WRECKS.size() and wrecks.all(func(n: String) -> bool:
+		return system.local(n).distance_to(system.local("sun")) > system.radius("sun") * BlackHoles.LOCK),
+		"wrecks hang where cruise can reach them")
+	var at := func(radii: float) -> void:
+		var hole: Vector3 = main.docking.system.local("sun")
+		var out := Vector3(0.4, 0.2, 0.9).normalized()
+		_free_at(main, hole + out * main.docking.system.radius("sun") * radii, hole)
+		main.flight.throttle = 0.0
+	at.call(40.0)
+	var before: float = main.hole_distance()
+	main._black_hole(1.0)
+	check(is_equal_approx(main.hole_distance(), before), "far out there is no pull")
+	at.call(20.0)
+	main._black_hole(1.0)
+	check(main.hole_distance() < 19.99 and main.combat.hull == 100.0, "closer in it drags you, without harm yet")
+	at.call(5.0)
+	main._black_hole(1.0)
+	check(main.combat.hull + main.combat.shield < 200.0, "and very close it tears at the ship")
+	main.combat.hull = 100.0
+	main.combat.shield = 100.0
+	e.loot.clear()
+	at.call(14.0)
+	for i in int(BlackHoles.SCAN_TIME) + 1:
+		at.call(14.0)
+		main._black_hole(1.0)
+	check(e.scanned.has(id) and e.loot == ["CYGNUS X-1 DATA"], "holding your nose on it reads it, once")
+	check(Economy.loot_price("CYGNUS X-1 DATA") > Economy.loot_price("GAIA BH1 DATA"), "data from further out is worth more")
+	var wreck: Vector3 = system.local("wreck0")
+	_free_at(main, wreck + Vector3(0, 0, 420), wreck)
+	main._black_hole(1.0 / 60.0)
+	check(e.loot.size() == 2 and not system.sites.has("wreck0"), "a wreck gives up a rare find")
+	main.debug.teleport(atlas.home())
+	main.debug.teleport(id)
+	check(not main.docking.system.sites.has("wreck0") and main.docking.system.sites.has("wreck1"), "and stays stripped")
+	main.set_course(atlas.home())
+	at.call(14.0)
+	main.controls.hole_at = main.hole_distance()
+	check(c.slinging() and c.sling_ly > 200.0, "deep in its pull the drive offers a slingshot")
+	var left: float = atlas.at(id).length()
+	var fuel := e.fuel
+	main._jump(false, main.sling_to(), true)
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(left - atlas.at(e.system).length() > 250.0 and is_equal_approx(e.fuel, fuel - Atlas.JUMP_MAX),
+		"which throws you much further than a jump")
+	main.debug.teleport(atlas.home())
 
 
 func _test_star_map(main: Node) -> void:

@@ -49,6 +49,14 @@ func _init() -> void:
 		if not _shelved.has(key):
 			_shelved[key] = []
 		_shelved[key].append(s.id)
+	for i in BlackHoles.ROWS.size():
+		var at := BlackHoles.at(i)
+		var s := _star(BlackHoles.ID + i, BlackHoles.ROWS[i][0], at, 0)
+		_catalogue[s.id] = s
+		var key := cube_of(at)
+		if not _shelved.has(key):
+			_shelved[key] = []
+		_shelved[key].append(s.id)
 
 
 static func cube_of(at: Vector3) -> Vector3i:

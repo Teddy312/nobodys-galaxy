@@ -341,7 +341,7 @@ func go(id: int, landmark := "") -> void:
 	_pan = Vector3.ZERO
 	if landmark != "":
 		var kind := Landmarks.kind(landmark)
-		zoom = 360.0 / (101000.0 if kind == "BLACK HOLE" else maxf(Landmarks.at(landmark).distance_to(atlas.at(here)) * 2.5, 3000.0))
+		zoom = 360.0 / (101000.0 if landmark == "THE CENTRE" else maxf(Landmarks.at(landmark).distance_to(atlas.at(here)) * 2.5, 3000.0))
 		zoom = clampf(zoom, ZOOM_MIN, ZOOM_MAX)
 	else:
 		zoom = 360.0 / 110.0
@@ -751,6 +751,10 @@ func _draw_stars(w: float) -> void:
 		var p: Vector2 = places[id]
 		var at := atlas.at(id)
 		# The Milky Way's own are a faint dust of their suns' colours.
+		if BlackHoles.is_hole(id):
+			draw_circle(p, 3.0, Color.BLACK)
+			draw_arc(p, 4.0, 0, TAU, 12, Holo.ORANGE, 1)
+			continue
 		if id >= atlas.stars.size():
 			var sun: int = atlas.star(id).sun
 			draw_rect(Rect2((p - Vector2.ONE).round(), Vector2.ONE * 2), Color(Atlas.SUNS[sun][1], 0.55))
@@ -927,6 +931,8 @@ func _draw_info() -> void:
 	var scale := 2 if Pixel.width(title, 2) <= 176 else 1
 	Pixel.text(self, r.position + Vector2(8, 8), title, scale, Holo.CREAM)
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
+	if BlackHoles.is_hole(selected):
+		owner = "BLACK HOLE, %s. NO FUEL." % ("FEEDING" if BlackHoles.glows(selected) else "QUIET")
 	var colour := DARK
 	if mark != "":
 		owner = Landmarks.kind(mark)

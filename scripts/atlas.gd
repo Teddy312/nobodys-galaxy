@@ -471,6 +471,8 @@ func _moons(out: Array, rng: RandomNumberGenerator, richness: float) -> void:
 ## The system at its real size: what circles the sun, and where the stations and the
 ## gates are. Sol is laid out as it really is.
 func layout(id: int) -> Array:
+	if BlackHoles.is_hole(id):
+		return _hole_layout(id)
 	var look := look(id)
 	var out: Array = []
 	# A colony's worlds look as they did before anyone came.
@@ -540,8 +542,32 @@ func layout(id: int) -> Array:
 	return out
 
 
+## Round a black hole: the hole where a sun would be, and a few burnt-out worlds that
+## lived through it, a long way out. The stations are there only for the wild to hide.
+func _hole_layout(id: int) -> Array:
+	var au := StarSystem.AU
+	var name: String = star(id).name.to_upper()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d hole %d" % [_seed(id), id])
+	var out: Array = [StarSystem.place("sun", "star", "", 0.0, 0.0, BlackHoles.radius(id), "BLACK HOLE")]
+	out.append(StarSystem.place("planet", "planet", "sun", au * rng.randf_range(1.5, 2.5), rng.randf() * TAU, 2.0e6, "%s I" % name, 0.1))
+	out.append(StarSystem.place("giant", "planet", "sun", au * rng.randf_range(4.0, 6.0), rng.randf() * TAU, 4.0e6, "%s II" % name, -0.2))
+	out.append(StarSystem.place("moon", "moon", "giant", 4.0e8, rng.randf() * TAU, 9.0e5, "%s IIA" % name, 0.1))
+	out.append(StarSystem.place("kestrel", "station", "planet", 4.0e6, 0.0, 0.0, "GALILEO", 0.45))
+	out.append(StarSystem.place("picket", "station", "moon", 1.5e6, 1.0, 0.0, "CASSINI", 0.3))
+	Worlds.dress(out, hash("%d looks %d" % [_seed(id), id]), "RED DWARF", au, false, false, false)
+	for p: Dictionary in out:
+		if p.kind == "planet" or p.kind == "moon":
+			p["look"] = Worlds.CRATERED
+			p.erase("ring")
+			p.erase("map")
+	return out
+
+
 ## How far from its sun a system's asteroid belt runs, or 0 if it has none.
 func belt(id: int) -> float:
+	if BlackHoles.is_hole(id):
+		return 0.0
 	var sun := 0
 	for i in SUNS.size():
 		if SUNS[i][0] == look(id)["class"]:
@@ -587,6 +613,11 @@ func _sol() -> Array:
 
 
 func look(id: int) -> Dictionary:
+	if BlackHoles.is_hole(id):
+		# No sun: the light is the disc's, or only the stars'.
+		return {"class": "BLACK HOLE", "sun": Color("#ffb060") if BlackHoles.glows(id) else Color("#8090b0"),
+			"station": "GALILEO", "outpost": "CASSINI ROCK", "planet": "%s I" % star(id).name,
+			"moon": "%s IIA" % star(id).name}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d star %d" % [_seed(id), id])
 	var sun := 0
