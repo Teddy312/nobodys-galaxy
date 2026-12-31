@@ -117,6 +117,7 @@ var _bucket := 0
 var _new_ships: Array = []       ## [time, home, base, job]: replacements on the way
 var _numbers := 0
 var _reach := {}                 ## system -> Array of [system, gates]
+var _paths := {}                 ## Vector2i(from, to) -> the systems passed through
 var _belts := {}                 ## system -> whether it has an asteroid belt
 var _rng := RandomNumberGenerator.new()
 var _order: Array = []
@@ -654,15 +655,32 @@ func _park(ship: Ship, system: int, port: String) -> void:
 	ship.state = Trade.State.PORT
 
 
+## The systems a run goes through, gate by gate, ending where it is bound.
+func path(from: int, to: int) -> Array:
+	var key := Vector2i(from, to)
+	if not _paths.has(key):
+		_paths[key] = [to] if atlas == null else atlas.route(from, to)
+		if _paths[key].is_empty():
+			_paths[key] = [to]
+	return _paths[key]
+
+
+## Everywhere a ship will be on this run: it can be met in any of them.
+func _on_the_way(ship: Ship) -> Array:
+	if ship.sys == ship.dest:
+		return [ship.sys]
+	return [ship.sys] + path(ship.sys, ship.dest)
+
+
 func _index(ship: Ship) -> void:
-	for system: int in [ship.sys, ship.dest]:
+	for system: int in _on_the_way(ship):
 		if not _by_system.has(system):
 			_by_system[system] = {}
 		_by_system[system][ship.id] = ship
 
 
 func _unindex(ship: Ship) -> void:
-	for system: int in [ship.sys, ship.dest]:
+	for system: int in _on_the_way(ship):
 		if _by_system.has(system):
 			_by_system[system].erase(ship.id)
 
@@ -759,7 +777,8 @@ func _arrive(ship: Ship) -> void:
 	_unindex(ship)
 	_park(ship, system, port)
 	_index(ship)
-	_wake(ship, clock + _rng.randf_range(10.0, 30.0))
+	# Where you can watch, they stay long enough to be seen.
+	_wake(ship, clock + (_rng.randf_range(40.0, 110.0) if system == player_at else _rng.randf_range(10.0, 30.0)))
 
 
 func _risk(ship: Ship) -> float:
@@ -1109,9 +1128,9 @@ func whereabouts(ship: Ship) -> int:
 	var gone := clock - ship.started
 	if gone < leg:
 		return ship.sys
-	var path: Array = atlas.route(ship.sys, ship.dest)
+	var way := path(ship.sys, ship.dest)
 	var hop := int((gone - leg) / HOP)
-	return ship.dest if gone > ship.duration - leg or hop >= path.size() else path[hop]
+	return ship.dest if gone > ship.duration - leg or hop >= way.size() else way[hop]
 
 
 ## What one of the player's ships is at, in words.
@@ -1196,8 +1215,7 @@ func _gates_between(a: int, b: int) -> int:
 	for row: Array in _within(a):
 		if row[0] == b:
 			return row[1]
-	var path: Array = [] if atlas == null else atlas.route(a, b)
-	return REACH if path.is_empty() else path.size()
+	return path(a, b).size() if atlas != null else REACH
 
 
 ## The ship is gone and its load with it. The owner has another flying after a while.
@@ -1245,14 +1263,43 @@ func visible(system: int) -> Array:
 				ship.to = ship.port
 				ship.progress = clampf((gone - ship.duration + leg) / leg, 0.0, 1.0)
 			else:
-				continue
+				# Passing through: in at one gate, out at the next.
+				var way := path(ship.sys, ship.dest)
+				var k := way.find(system)
+				var through := gone - leg - HOP * k
+				if k < 0 or k >= way.size() - 1 or through < 0.0 or through >= HOP:
+					continue
+				ship.from = "gate:%d" % (ship.sys if k == 0 else way[k - 1])
+				ship.to = "gate:%d" % way[k + 1]
+				ship.progress = through / HOP
 		out.append(ship)
 	return out
 
 
 func _next_gate(from: int, to: int) -> int:
-	var path: Array = [] if atlas == null else atlas.route(from, to)
-	return to if path.is_empty() else path[0]
+	return path(from, to)[0]
+
+
+## The ships at a port just now: [{"id", "name", "faction", "job", "phase"}], the phase
+## "in" on its way down, "docked", or "out" having just left.
+func at_port(system: int, port: String) -> Array:
+	var out: Array = []
+	var here: Dictionary = _by_system.get(system, {})
+	for ship: Ship in here.values():
+		var phase := ""
+		var gone := clock - ship.started
+		if ship.state == Trade.State.PORT:
+			# Your wing is out with you, not at the station.
+			if ship.sys == system and ship.source == port and not (ship.mine and ship.order == Order.FOLLOW):
+				phase = "docked"
+		elif ship.state == Trade.State.ROUTE and not ship.held:
+			if ship.sys == system and ship.source == port and gone < 15.0:
+				phase = "out"
+			elif ship.dest == system and ship.port == port and ship.duration - gone < 30.0:
+				phase = "in"
+		if phase != "":
+			out.append({"id": ship.id, "name": ship.name, "faction": ship.faction, "job": ship.job, "phase": phase})
+	return out
 
 
 ## Pirates have it: it stands still until that is settled.

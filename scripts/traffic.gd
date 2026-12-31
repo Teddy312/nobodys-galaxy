@@ -38,8 +38,11 @@ class Ship:
 	var faction := 1
 	var name := ""
 	var fleeing := false
+	var id := -1                     ## the market's ship this is, or -1 for nobody
+	var phase := ""                  ## what the market last said it was doing
 
 
+var real := false                             ## only real ships come and go, as sync() says
 var ships: Array[Ship] = []
 var layout: Port                              ## the hangar; null until a station is given
 var turn := Basis.IDENTITY                    ## how far a hub's drum has gone round
@@ -157,6 +160,69 @@ func belong(owner: int, system: int) -> void:
 		ship.fleeing = false
 
 
+## Makes the station's ships the ones the market has here: see Market.at_port. With
+## `instant` you have just come in, and the docked ones are already on their pads.
+func sync(rows: Array, instant := false) -> void:
+	var by_id := {}
+	for row: Dictionary in rows:
+		by_id[row.id] = row
+	var wishes := [10, 9, 5]     ## the pads beside where you park fill first
+	for ship in ships:
+		if instant:
+			if ship.pad >= 0:
+				_taken.erase(ship.pad)
+				ship.pad = -1
+			ship.state = State.AWAY
+			ship.id = -1
+			ship.fleeing = false
+			ship.speed = 0.0
+			_show(ship)
+		elif ship.id >= 0 and not by_id.has(ship.id):
+			if ship.state == State.PARKED:
+				_depart(ship)
+			if ship.state == State.AWAY or ship.state == State.LEAVING:
+				ship.id = -1
+	var bound := {}
+	for ship in ships:
+		if ship.id >= 0:
+			bound[ship.id] = ship
+	for row: Dictionary in rows:
+		var ship: Ship = bound.get(row.id)
+		if ship == null:
+			if row.phase == "out":
+				continue
+			# A miner is a freighter to look at, a trader a freighter or a hauler.
+			var kind: int = 2 if row.job == Market.Job.MINER else 2 + row.id % 2
+			for other in ships:
+				if other.id < 0 and other.state == State.AWAY and (ship == null or other.kind == kind):
+					ship = other
+					if other.kind == kind:
+						break
+			if ship == null:
+				continue
+			ship.id = row.id
+			ship.phase = ""
+		ship.name = row.name
+		ship.faction = row.faction
+		if row.phase == "out":
+			if ship.state == State.PARKED:
+				_depart(ship)
+		elif ship.state == State.AWAY and ship.phase != row.phase and ship.phase != "docked":
+			if instant and row.phase == "docked":
+				var pad := -1
+				while not wishes.is_empty() and pad < 0:
+					var wish: int = wishes.pop_front()
+					if not _taken.has(wish):
+						pad = wish
+				if pad < 0:
+					pad = _free_pad()
+				if pad >= 0:
+					_settle(ship, pad)
+			else:
+				_arrive(ship)
+		ship.phase = row.phase
+
+
 ## Under attack: drop everything and run for open space.
 func flee(ship: Ship) -> void:
 	if ship.fleeing or ship.state == State.AWAY:
@@ -186,11 +252,13 @@ func step(delta: float) -> void:
 	for ship in ships:
 		match ship.state:
 			State.PARKED:
-				ship.wait -= delta
+				if not real:
+					ship.wait -= delta
 				if ship.wait <= 0.0:
 					_depart(ship)
 			State.AWAY:
-				ship.wait -= delta
+				if not real:
+					ship.wait -= delta
 				if ship.wait <= 0.0:
 					_arrive(ship)
 			_:
