@@ -239,6 +239,7 @@ func _run_all() -> void:
 	await _test_feel(main, c)
 	_test_combat()
 	_test_station_shape()
+	_test_ways_in()
 	_test_hub_docking()
 	_test_rings()
 	_test_orbits()
@@ -522,6 +523,25 @@ func _test_station_shape() -> void:
 	d.inside = false
 	f.position = d.mouth() + Vector3(0, 0, -Docking.HAIL_RANGE - 10.0)
 	check(not d.hail(f), "too far away to ask for docking")
+
+
+## Every design can be flown into, and a slim one's hangar is solid from outside.
+func _test_ways_in() -> void:
+	var blocked := []
+	var open := []
+	for faction in 5:
+		for design: Port in [Port.of(Port.Kind.STATION, faction, 0), Port.of(Port.Kind.STATION, faction, 1), Port.of(Port.Kind.HUB, faction)]:
+			for z in range(-400, 1, 4):
+				if design.push(Vector3(0, 0, z), Docking.SHIP_SIZE).length() > 0.001:
+					blocked.append("%d/%d" % [faction, design.kind])
+					break
+			if design.hub():
+				continue
+			for x in [-1.0, 1.0]:
+				if design.push(Vector3(x * (Port.HALL_HALF + 1.0), 0, 400), Docking.SHIP_SIZE).x * x <= 0.0:
+					open.append("%d" % faction)
+	check(blocked.is_empty(), "nothing solid stands across any way in %s" % [blocked])
+	check(open.is_empty(), "every station's hangar walls are solid from outside %s" % [open])
 
 
 ## A long spell of station traffic: pads are never shared and ships keep moving.
