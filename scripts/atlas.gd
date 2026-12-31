@@ -18,6 +18,10 @@ const PLACES := ["ANVIL", "BEACON", "CROW", "DUNLIN", "EMBER", "FERRY", "GRANITE
 
 const JUMP_MAX := 17.0   ## light years in one jump
 const MOONS_MOST := 16
+const PLOT_FAR := 600.0    ## furthest a course can be plotted out in the wild
+const PLOT_TRIES := 700    ## stars looked out from before giving up
+const LEG := 150.0         ## how much of a long way is worked out at a time
+const DRY := 12.0          ## added to the cost of a jump to a star with no fuel
 const HUBS := 8          ## great stations: the five capitals, Sol and the busiest crossroads
 
 ## The one galaxy every game is played in: the same stars, worlds and places each time.
@@ -26,7 +30,8 @@ const STARS := 2400
 
 var seed_value := 0      ## this game's history
 var star_seed := 0       ## the map and what is in each system
-var _plots := {}        ## (from, to) -> the way, once worked out
+var _plots := {}        ## [from, to] -> the way, once worked out
+var galaxy := MilkyWay.new()   ## every star beyond the simulation's
 var sim: GalaxySim
 var stars: Array[GalaxyMap.Star]
 var _gates := {}               ## settled id -> Array[int]
@@ -59,7 +64,7 @@ func _pick_hubs() -> void:
 		hubs[f.capital] = true
 	var rest: Array = _gates.keys()
 	for id: int in rest:
-		if stars[id].name == "Sol":
+		if star(id).name == "Sol":
 			hubs[id] = true
 	rest.sort_custom(func(a: int, b: int) -> bool:
 		return a < b if _gates[a].size() == _gates[b].size() else _gates[a].size() > _gates[b].size())
@@ -67,6 +72,27 @@ func _pick_hubs() -> void:
 		if hubs.size() >= HUBS:
 			break
 		hubs[id] = true
+
+
+## A star of the whole galaxy: the first are the simulation's own, the rest the
+## Milky Way's.
+func star(id: int) -> GalaxyMap.Star:
+	return stars[id] if id < stars.size() else galaxy.star(id)
+
+
+## Every star within `reach` light years of a place, by id.
+func near(place: Vector3, reach: float) -> Array:
+	var out: Array = galaxy.near(place, reach)
+	for s in stars:
+		if at(s.id).distance_to(place) <= reach:
+			out.append(s.id)
+	return out
+
+
+## What the dice for a star are thrown with: the simulation's own go by the map the save
+## was made on, the rest of the galaxy is the same for everyone.
+func _seed(id: int) -> int:
+	return star_seed if id < stars.size() else STARS
 
 
 ## Whether a system was one of the five powers' capitals.
@@ -86,7 +112,7 @@ func ports(id: int) -> Array:
 	if not settled(id) or colonies.has(id):
 		return out + [picket] + founded.get(id, []) + extra.get(id, [])
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d ports %d" % [star_seed, id])
+	rng.seed = hash("%d ports %d" % [_seed(id), id])
 	var free := PLACES.filter(func(n: String) -> bool: return n != look.station and n != rock)
 	for i in range(free.size() - 1, 0, -1):
 		var j := rng.randi() % (i + 1)
@@ -110,7 +136,7 @@ func ports(id: int) -> Array:
 ## Puts the stations beyond the first two round worlds and moons of their own.
 func _more_stations(out: Array, id: int) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d orbits %d" % [star_seed, id])
+	rng.seed = hash("%d orbits %d" % [_seed(id), id])
 	var by := {}
 	for p: Dictionary in out:
 		by[p.name] = p
@@ -143,7 +169,7 @@ func _more_stations(out: Array, id: int) -> void:
 
 ## Where a star is, in light years from Sol, up being out of the galaxy's plane.
 func at(id: int) -> Vector3:
-	return Vector3(stars[id].pos.x, stars[id].height, stars[id].pos.y)
+	return Vector3(star(id).pos.x, star(id).height, star(id).pos.y)
 
 
 func settled(id: int) -> bool:
@@ -154,7 +180,7 @@ func settled(id: int) -> bool:
 func settle(id: int) -> void:
 	if settled(id):
 		return
-	var near: Array = stars[id].links.filter(func(other: int) -> bool: return settled(other))
+	var near: Array = star(id).links.filter(func(other: int) -> bool: return settled(other))
 	if near.is_empty():
 		var best := -1
 		for other: int in _gates:
@@ -180,7 +206,7 @@ func power(id: int) -> String:
 
 
 func holder(id: int) -> int:
-	return stars[id].owner if held.is_empty() else held[id]
+	return star(id).owner if held.is_empty() or id >= held.size() else held[id]
 
 
 ## Where a new pilot starts: the Combine's capital.
@@ -196,7 +222,7 @@ func gates(id: int) -> Array:
 func _link_gates() -> void:
 	var all := stars.filter(func(s: GalaxyMap.Star) -> bool: return s.owner >= 0)
 	for s: GalaxyMap.Star in all:
-		_gates[s.id] = s.links.filter(func(other: int) -> bool: return stars[other].owner >= 0)
+		_gates[s.id] = s.links.filter(func(other: int) -> bool: return star(other).owner >= 0)
 	# Every settled system must be reachable: join any island to its nearest neighbour.
 	while true:
 		var seen := _spread(all[0].id)
@@ -229,6 +255,49 @@ func _spread(from: int) -> Dictionary:
 	return came
 
 
+## The star nearest a place in the galaxy, with `fuel` the nearest to draw fuel from.
+func nearest(place: Vector3, fuel := false) -> int:
+	var best := -1
+	var least := INF
+	var reach := 20.0
+	while best < 0 and reach <= 2560.0:
+		for id: int in near(place, reach):
+			var d := at(id).distance_to(place)
+			if d < least and (not fuel or fuel_star(id)):
+				least = d
+				best = id
+		reach *= 2.0
+	return best
+
+
+## As scoopable(), but without working out what the system looks like.
+func fuel_star(id: int) -> bool:
+	var sun := star(id).sun
+	return sun >= 1 and sun <= 3
+
+
+## Whether somewhere is too far to plot all the way: the course is then worked out a
+## stretch at a time, as you go.
+func long_way(from: int, to: int) -> bool:
+	return (from >= stars.size() or to >= stars.size()) and distance(from, to) > PLOT_FAR
+
+
+## Roughly how many jumps a long way is.
+func jumps_about(from: int, to: int) -> int:
+	return ceili(distance(from, to) / (JUMP_MAX * 0.85))
+
+
+## The first stretch of a long way: to a star a good distance towards the goal.
+func _plot_leg(from: int, to: int) -> Array:
+	for stretch: float in [LEG, LEG / 3.0]:
+		var waypoint := nearest(at(from).move_toward(at(to), stretch), true)
+		if waypoint >= 0 and waypoint != from and distance(waypoint, to) < distance(from, to):
+			var path := _plot_wild(from, waypoint)
+			if not path.is_empty():
+				return path
+	return []
+
+
 ## The systems to pass through to get there, ending with it; empty if no gates lead there.
 func route(from: int, to: int) -> Array:
 	var came := _spread(from)
@@ -254,8 +323,11 @@ func distance(from: int, to: int) -> float:
 ## The best way there by any means: gates where they run, jumps of JUMP_MAX where not.
 ## Lists the systems passed through, ending at the destination; empty if there is no way.
 func plot(from: int, to: int) -> Array:
-	var key := Vector2i(from, to)
+	var key := [from, to]
 	if _plots.has(key):
+		return _plots[key]
+	if from >= stars.size() or to >= stars.size():
+		_plots[key] = _plot_leg(from, to) if long_way(from, to) else _plot_wild(from, to)
 		return _plots[key]
 	var cost := {from: 0.0}
 	var came := {}
@@ -288,6 +360,79 @@ func plot(from: int, to: int) -> Array:
 			at_id = came[at_id]
 	_plots[key] = path
 	return path
+
+
+## The way when an end of it is out in the Milky Way: always looking from whichever star
+## seems closest to the goal. Empty if it is too far to work out.
+func _plot_wild(from: int, to: int) -> Array:
+	var goal := at(to)
+	if from == to:
+		return []
+	var cost := {from: 0.0}
+	var came := {}
+	var done := {}
+	var open: Array = [[0.0, from]]
+	for attempt in PLOT_TRIES:
+		if open.is_empty():
+			break
+		var here: int = _pop(open)[1]
+		if here == to:
+			var path: Array = []
+			while here != from:
+				path.push_front(here)
+				here = came[here]
+			return path
+		if done.has(here):
+			continue
+		done[here] = true
+		var middle := at(here)
+		var around := near(middle, JUMP_MAX)
+		# Where stars crowd, only those that make good ground are worth a look.
+		if around.size() > 60:
+			var far := middle.distance_to(goal)
+			var good := around.filter(func(id: int) -> bool: return id == to or far - at(id).distance_to(goal) > JUMP_MAX * 0.7)
+			if not good.is_empty():
+				around = good
+		var steps := {}
+		for next: int in around:
+			if next != here:
+				steps[next] = 5.0 + middle.distance_to(at(next)) + (0.0 if next == to or fuel_star(next) else DRY)
+		for next: int in gates(here):
+			steps[next] = 1.0
+		for next: int in steps:
+			var so_far: float = cost[here] + steps[next]
+			if so_far < cost.get(next, INF):
+				cost[next] = so_far
+				came[next] = here
+				_push(open, [so_far + at(next).distance_to(goal) * 2.0, next])
+	return []
+
+
+## A heap of [cost, id], cheapest first.
+static func _push(heap: Array, item: Array) -> void:
+	heap.append(item)
+	var i := heap.size() - 1
+	while i > 0 and heap[(i - 1) / 2][0] > item[0]:
+		heap[i] = heap[(i - 1) / 2]
+		i = (i - 1) / 2
+	heap[i] = item
+
+
+static func _pop(heap: Array) -> Array:
+	var top: Array = heap[0]
+	var last: Array = heap.pop_back()
+	var i := 0
+	while i * 2 + 1 < heap.size():
+		var low := i * 2 + 1
+		if low + 1 < heap.size() and heap[low + 1][0] < heap[low][0]:
+			low += 1
+		if heap[low][0] >= last[0]:
+			break
+		heap[i] = heap[low]
+		i = low
+	if not heap.is_empty():
+		heap[i] = last
+	return top
 
 
 ## Fills the worlds with moons: a crowd round each giant, now and then one round a rock.
@@ -326,14 +471,16 @@ func _moons(out: Array, rng: RandomNumberGenerator, richness: float) -> void:
 ## The system at its real size: what circles the sun, and where the stations and the
 ## gates are. Sol is laid out as it really is.
 func layout(id: int) -> Array:
+	if BlackHoles.is_hole(id):
+		return _hole_layout(id)
 	var look := look(id)
 	var out: Array = []
 	# A colony's worlds look as they did before anyone came.
 	var old := settled(id) and not colonies.has(id)
 	var au := StarSystem.AU
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d worlds %d" % [star_seed, id])
-	var name: String = stars[id].name.to_upper()
+	rng.seed = hash("%d worlds %d" % [_seed(id), id])
+	var name: String = star(id).name.to_upper()
 	var kind := 0
 	for i in SUNS.size():
 		if SUNS[i][0] == look["class"]:
@@ -344,7 +491,7 @@ func layout(id: int) -> Array:
 		out = StarSystem.home_layout().filter(func(p: Dictionary) -> bool: return p.kind != "gate")
 		mild = 0.92 * au
 		_moons(out, rng, 1.0)
-	elif stars[id].name == "Sol":
+	elif star(id).name == "Sol":
 		out = _sol()
 		mild = au
 	else:
@@ -389,14 +536,38 @@ func layout(id: int) -> Array:
 	for other: int in gates(id):
 		var way := at(other) - at(id)
 		out.append(StarSystem.place("gate:%d" % other, "gate", "sun", mild * rng.randf_range(1.15, 1.7),
-			atan2(way.z, way.x), 0.0, "%s GATE" % stars[other].name.to_upper(), asin(way.y / way.length()) * 0.3))
-	Worlds.dress(out, hash("%d looks %d" % [star_seed, id]), look["class"], mild, old,
-		id == home(), stars[id].name == "Sol" and id != home())
+			atan2(way.z, way.x), 0.0, "%s GATE" % star(other).name.to_upper(), asin(way.y / way.length()) * 0.3))
+	Worlds.dress(out, hash("%d looks %d" % [_seed(id), id]), look["class"], mild, old,
+		id == home(), star(id).name == "Sol" and id != home())
+	return out
+
+
+## Round a black hole: the hole where a sun would be, and a few burnt-out worlds that
+## lived through it, a long way out. The stations are there only for the wild to hide.
+func _hole_layout(id: int) -> Array:
+	var au := StarSystem.AU
+	var name: String = star(id).name.to_upper()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d hole %d" % [_seed(id), id])
+	var out: Array = [StarSystem.place("sun", "star", "", 0.0, 0.0, BlackHoles.radius(id), "BLACK HOLE")]
+	out.append(StarSystem.place("planet", "planet", "sun", au * rng.randf_range(1.5, 2.5), rng.randf() * TAU, 2.0e6, "%s I" % name, 0.1))
+	out.append(StarSystem.place("giant", "planet", "sun", au * rng.randf_range(4.0, 6.0), rng.randf() * TAU, 4.0e6, "%s II" % name, -0.2))
+	out.append(StarSystem.place("moon", "moon", "giant", 4.0e8, rng.randf() * TAU, 9.0e5, "%s IIA" % name, 0.1))
+	out.append(StarSystem.place("kestrel", "station", "planet", 4.0e6, 0.0, 0.0, "GALILEO", 0.45))
+	out.append(StarSystem.place("picket", "station", "moon", 1.5e6, 1.0, 0.0, "CASSINI", 0.3))
+	Worlds.dress(out, hash("%d looks %d" % [_seed(id), id]), "RED DWARF", au, false, false, false)
+	for p: Dictionary in out:
+		if p.kind == "planet" or p.kind == "moon":
+			p["look"] = Worlds.CRATERED
+			p.erase("ring")
+			p.erase("map")
 	return out
 
 
 ## How far from its sun a system's asteroid belt runs, or 0 if it has none.
 func belt(id: int) -> float:
+	if BlackHoles.is_hole(id):
+		return 0.0
 	var sun := 0
 	for i in SUNS.size():
 		if SUNS[i][0] == look(id)["class"]:
@@ -404,8 +575,8 @@ func belt(id: int) -> float:
 	var mild: float = [0.3, 0.7, 1.0, 1.7, 3.0][sun] * StarSystem.AU
 	if id == home():
 		mild = 0.92 * StarSystem.AU
-	return Worlds.belt(layout(id), hash("%d belt %d" % [star_seed, id]), mild,
-		stars[id].name == "Sol" and id != home())
+	return Worlds.belt(layout(id), hash("%d belt %d" % [_seed(id), id]), mild,
+		star(id).name == "Sol" and id != home())
 
 
 ## Our own system, with the planets where they are on the calendar's day: NASA's figures
@@ -442,24 +613,31 @@ func _sol() -> Array:
 
 
 func look(id: int) -> Dictionary:
+	if BlackHoles.is_hole(id):
+		# No sun: the light is the disc's, or only the stars'.
+		return {"class": "BLACK HOLE", "sun": Color("#ffb060") if BlackHoles.glows(id) else Color("#8090b0"),
+			"station": "GALILEO", "outpost": "CASSINI ROCK", "planet": "%s I" % star(id).name,
+			"moon": "%s IIA" % star(id).name}
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d star %d" % [star_seed, id])
+	rng.seed = hash("%d star %d" % [_seed(id), id])
 	var sun := 0
-	if REAL_SUNS.has(stars[id].name):
-		sun = REAL_SUNS[stars[id].name]
+	if star(id).sun >= 0:
+		sun = star(id).sun
+	elif REAL_SUNS.has(star(id).name):
+		sun = REAL_SUNS[star(id).name]
 	else:
 		var roll := rng.randf()
 		while roll > SUNS[sun][2] and sun < SUNS.size() - 1:
 			roll -= SUNS[sun][2]
 			sun += 1
 	var first := rng.randi() % PLACES.size()
-	var out := {"name": stars[id].name, "class": SUNS[sun][0], "sun": SUNS[sun][1],
+	var out := {"name": star(id).name, "class": SUNS[sun][0], "sun": SUNS[sun][1],
 		"hue": rng.randf(), "moon_hue": rng.randf(), "turn": rng.randf() * TAU,
-		"planet": "%s I" % stars[id].name.to_upper(), "moon": "%s IA" % stars[id].name.to_upper(),
+		"planet": "%s I" % star(id).name.to_upper(), "moon": "%s IA" % star(id).name.to_upper(),
 		"station": PLACES[first], "outpost": "%s ROCK" % PLACES[(first + 1 + rng.randi() % (PLACES.size() - 1)) % PLACES.size()]}
-	if stars[id].name == "Sol":
+	if star(id).name == "Sol":
 		out.merge({"station": "GALILEO", "outpost": "CASSINI ROCK", "planet": "EARTH", "moon": "GANYMEDE"}, true)
 	if id == home():
-		out.merge({"hue": 0.0, "moon_hue": 0.0, "turn": 0.0, "sun": Color("#ffe3b8"),
+		out.merge({"hue": 0.0, "moon_hue": 0.0, "turn": 0.0,
 			"planet": "TALLOW", "moon": "CINDER", "station": "KESTREL", "outpost": "PICKET ROCK"}, true)
 	return out

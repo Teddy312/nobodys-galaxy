@@ -23,6 +23,23 @@ paid, upgrade.
 - TUNE: change how the ship handles, and the sound and music volume, while
   flying. Settings are saved.
 
+## The Milky Way
+
+- The settled systems are real stars near Sol, and beyond them lies the whole galaxy:
+  about a hundred thousand million stars, the same in every game, made as you come
+  near them (`scripts/galaxy/milky_way.gd`), thicker in the spiral arms and the middle.
+- The star map zooms from the whole galaxy through a region and the bubble down to
+  single stars (the ladder at the side, `-` and `+`, or pinch). Drag to turn it, drag
+  with two fingers to move across it. Search (top left) finds stars, nebulae and
+  catalogue numbers; bookmarks (top right) keep places.
+- Jump from star to star to go out there. A course can be set to any star: far ones
+  are worked out a stretch at a time as you go.
+- The painted galaxy is `art/map/galaxy.png`, made by `tools/stars/galaxy_art.py`.
+- DEBUG, TELEPORT FAR: Betelgeuse, 7,000 light years in, the centre, the far rim, home.
+- Real star data: the [HYG database](https://github.com/astronexus/HYG-Database),
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), turned into
+  `scripts/galaxy/star_catalogue.gd` (same licence) by `tools/stars/make.py`.
+
 ## War
 
 - Where a war is on, war fleets gather in the systems about to be attacked. They
@@ -136,9 +153,19 @@ capital system.
 - Tap the **NAV** monitor for a list of everything in the system, and tap a place
   to set your course. A long trip takes about three and a half minutes on
   autopilot. `tools/cruise/run.gd` flies 200 of them.
-- Stars without gates are reached with **JUMP**: up to 17 light years at a time,
-  burning fuel from a 50 light year tank. You arrive beside the sun. The map shows
-  the reach of one jump as a ring, and plots a way through gates and jumps.
+- The real nebulae are in the sky, in their real directions: a faint patch from
+  far off, a great soft cloud of colour up close and all round you inside.
+- Real black holes can be visited, quiet ones and feeding ones with glowing
+  discs. They bend the light round them and pull the ship in. Close up you can
+  read one for data that sells at a station, pick rare finds from the wrecks
+  there (listed on NAV), or jump from deep in its pull and be slung up to 300
+  light years along your course.
+- Stars without gates are reached by jump drive: up to 17 light years at a time,
+  burning fuel from a 50 light year tank. Set a course, line the nose up with the
+  star marked in the window, tap **JUMP** and hold the line for ten seconds while
+  the drive charges. Turning away, coming under fire or a second tap stops it,
+  and costs nothing. You arrive beside the sun. The map shows the reach of one
+  jump as a ring, and plots a way through gates and jumps.
 - Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
   Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
 - About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 200 galaxies.

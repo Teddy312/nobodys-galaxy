@@ -36,6 +36,7 @@ var offset := PackedFloat64Array([0.0, 0.0, 0.0])
 var mark := PackedFloat64Array([0.0, 0.0, 0.0])  ## where a cry for help comes from,
 var mark_by := "sun"         ## measured from this world, which it rides along with
 var marked := false             ## someone is there
+var hole := false             ## a black hole stands where the sun would
 var wild := false               ## nobody has settled here: no stations and no gates
 var places := {}                ## name -> what it is and where, round its parent
 var sites := {}                 ## things adrift: name -> {"by": world, "offset"}

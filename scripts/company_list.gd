@@ -115,7 +115,7 @@ func things() -> Array:
 
 
 func _star(system: int) -> String:
-	return game.atlas.stars[system].name.to_upper()
+	return game.atlas.star(system).name.to_upper()
 
 
 ## Whether the GPS is leading to this one.

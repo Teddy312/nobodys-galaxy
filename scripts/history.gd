@@ -506,6 +506,9 @@ func hear(here: int, clock: float) -> int:
 
 ## What you see for yourself where you are.
 func witness(system: int) -> void:
+	# Nobody holds anything out in the Milky Way.
+	if system >= held.size():
+		return
 	var owner := held[system]
 	if known[system] != owner:
 		taken[system] = {"from": known[system], "date": float(sim.month) / TURNS}

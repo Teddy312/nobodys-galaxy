@@ -93,7 +93,7 @@ func close() -> void:
 
 ## A name without the system's own name in front of it: the title already says it.
 func _short(label: String) -> String:
-	var prefix: String = atlas.stars[viewing].name.to_upper() + " "
+	var prefix: String = atlas.star(viewing).name.to_upper() + " "
 	return label.trim_prefix(prefix)
 
 
@@ -371,6 +371,10 @@ func _ball(c: Vector2, r: float, colour: Color, banded := false) -> void:
 
 func _sun(c: Vector2, r: float) -> void:
 	var colour: Color = _look.sun
+	if BlackHoles.is_hole(viewing):
+		Pixel.disc(self, c, r + 4.0, Color(colour, 0.6))
+		Pixel.disc(self, c, r, Color.BLACK)
+		return
 	for i in [3, 2, 1]:
 		Pixel.disc(self, c, r + i * 4.0, Color(colour, 0.09))
 	Pixel.disc(self, c, r, colour * Color(1.0, 0.82, 0.55))
@@ -482,7 +486,7 @@ func _draw() -> void:
 	var view := view_rect()
 	draw_rect(Rect2(0, minf(top, 0.0), 360, view.position.y - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 1.0))
 	draw_rect(Rect2(0, view.end.y, 360, 780 - view.end.y), Color(0.015, 0.025, 0.07, 1.0))
-	Pixel.centred(self, Vector2(180, _top() + 18), atlas.stars[viewing].name.to_upper(), 2, Holo.LIGHT)
+	Pixel.centred(self, Vector2(180, _top() + 18), atlas.star(viewing).name.to_upper(), 2, Holo.LIGHT)
 	_draw_info(picked)
 	_button(back_rect(), "STAR MAP")
 	_button(close_rect(), "CLOSE")
@@ -494,7 +498,7 @@ func _draw_info(picked: String) -> void:
 	var at := r.position + Vector2(8, 8)
 	if picked == "" and viewing == economy.system and economy.gps_here() == "":
 		Pixel.text(self, at, "GPS:", 1, Holo.ORANGE)
-		Pixel.text(self, at + Vector2(0, 14), "%s SYSTEM" % atlas.stars[economy.course].name.to_upper(), 2, Holo.CREAM)
+		Pixel.text(self, at + Vector2(0, 14), "%s SYSTEM" % atlas.star(economy.course).name.to_upper(), 2, Holo.CREAM)
 		Pixel.text(self, at + Vector2(0, 38), "JUMP FROM THE COCKPIT.", 1, Holo.ORANGE)
 		return
 	if picked == "":

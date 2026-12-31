@@ -278,6 +278,10 @@ func _run_all() -> void:
 	await _test_debug(main, c)
 	await _test_history(main, c)
 	_test_fixed_stars()
+	_test_nebulae()
+	await _test_black_holes(main, c)
+	await _test_milky_way(main, c)
+	await _test_star_map(main)
 	_test_sway(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
@@ -980,7 +984,7 @@ func _test_settlers() -> void:
 	for f in sim.factions:
 		for s in sim.map.owned_by(f.id):
 			for l in s.links:
-				if star < 0 and not atlas.settled(l) and sim.map.stars[l].owner == -1:
+				if star < 0 and not atlas.settled(l) and sim.map.stars[l].owner == -1 and maxf(sim.map.stars[l].food, sim.map.stars[l].ore) > 0.5:
 					star = l
 					founder = f.id
 	sim.colonies.append({"star": star, "faction": founder, "turn": sim.month})
@@ -2515,6 +2519,21 @@ func _tap_node(view: SystemMap, name: String) -> void:
 	view.lift(3)
 
 
+## Takes the next leg of the course: through a ring, or by lining up and running the drive.
+func _jump(main: Node, by_gate: bool) -> void:
+	if not by_gate:
+		var at := Vector3(0, 0, -30000)
+		_free_at(main, at, at + main.controls.jump_aim * 100.0)
+		main.flight.throttle = 0.0
+	main.start_jump(by_gate)
+	if not by_gate:
+		for i in int(Main.CHARGE_TIME * 60) + 2:
+			main.flight.velocity = Vector3.ZERO
+			main._physics_process(1.0 / 60.0)
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+
+
 func _test_jumps(main: Node, c: Controls) -> void:
 	await main.restart()
 	await process_frame
@@ -2534,23 +2553,44 @@ func _test_jumps(main: Node, c: Controls) -> void:
 				from = a.id
 				to = b.id
 	check(best < Atlas.JUMP_MAX and not atlas.plot(home, to).is_empty(), "there is a way to the wild from home")
-	while e.system != from:
-		main.set_course(to)
+	var tries := 0
+	while e.system != from and tries < 40:
+		tries += 1
+		main.set_course(from)
 		var by_gate: bool = e.by_gate
 		if not by_gate:
 			e.fuel = Economy.TANK
-		main.start_jump(by_gate)
-		for i in int(Main.JUMP_TIME * 60) + 2:
-			main._physics_process(1.0 / 60.0)
+		_jump(main, by_gate)
 	main.set_course(to)
 	check(not e.by_gate and c.jump_ly > 0.0, "beyond the gates the course needs a jump")
-	_free_at(main, Vector3(0, 0, -30000), Vector3.ZERO)
-	e.fuel = 1.0
-	_tap_art(c, Cockpit.JUMP_HIT)
-	check(main.jumping <= 0.0, "no jump without the fuel")
+	var from_here := Vector3(0, 0, -30000)
+	_free_at(main, from_here, from_here + c.jump_aim.rotated(c.jump_aim.cross(Vector3.RIGHT).normalized(), 1.0) * 100.0)
+	main.flight.throttle = 0.0
 	e.fuel = Economy.TANK
 	_tap_art(c, Cockpit.JUMP_HIT)
-	check(main.jumping > 0.0 and e.fuel < Economy.TANK, "JUMP burns fuel and goes")
+	check(main.charging <= 0.0 and c.jump_blocked() == "LINE UP WITH THE STAR", "the drive wants the nose on the star")
+	_free_at(main, from_here, from_here + c.jump_aim * 100.0)
+	e.fuel = 1.0
+	_tap_art(c, Cockpit.JUMP_HIT)
+	check(main.charging <= 0.0 and main.jumping <= 0.0, "no jump without the fuel")
+	e.fuel = Economy.TANK
+	main._physics_process(1.0 / 60.0)
+	_tap_art(c, Cockpit.JUMP_HIT)
+	check(main.charging == Main.CHARGE_TIME and main.jumping <= 0.0 and e.fuel == Economy.TANK, "lined up, JUMP starts the drive")
+	for i in 300:
+		main._physics_process(1.0 / 60.0)
+	check(main.charging > 0.0 and main.jumping <= 0.0, "it takes its ten seconds")
+	_tap_art(c, Cockpit.JUMP_HIT)
+	check(main.charging <= 0.0 and e.fuel == Economy.TANK, "a second tap stops it and costs nothing")
+	_tap_art(c, Cockpit.JUMP_HIT)
+	main.flight.basis = Basis(main.flight.basis.y.normalized(), 0.6) * main.flight.basis
+	main._physics_process(1.0 / 60.0)
+	check(main.charging <= 0.0 and main.jumping <= 0.0, "turning off the star stops it")
+	_free_at(main, from_here, from_here + c.jump_aim * 100.0)
+	_tap_art(c, Cockpit.JUMP_HIT)
+	for i in int(Main.CHARGE_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.jumping > 0.0 and e.fuel < Economy.TANK, "the drive fires, burns fuel and goes")
 	for i in int(Main.JUMP_TIME * 60) + 2:
 		main._physics_process(1.0 / 60.0)
 	var system: StarSystem = main.docking.system
@@ -2782,8 +2822,262 @@ func _test_fixed_stars() -> void:
 	for seed in range(7, 12):
 		moved = moved or homes.call(Atlas.new(seed, Atlas.STARS)) != homes.call(a)
 	check(moved, "but the other powers change places")
-	var old := Atlas.new(11)
-	check(old.star_seed == 11 and old.stars[100].pos == Atlas.new(11, 11).stars[100].pos, "an older save keeps its own stars")
+	var lone := Atlas.new(11)
+	check(lone.star_seed == 11 and lone.stars[100].pos == a.stars[100].pos, "the stars are the real ones, whatever the seed")
+	var sirius: Array = a.stars.filter(func(s: GalaxyMap.Star) -> bool: return s.name == "Sirius")
+	check(sirius.size() == 1 and absf(a.at(sirius[0].id).length() - 8.6) < 0.2, "Sirius is 8.6 light years from Sol")
+
+
+func _test_milky_way(main: Node, c: Controls) -> void:
+	var galaxy := MilkyWay.new()
+	var here := MilkyWay.density(Vector3.ZERO)
+	check(here > 0.0035 and here < 0.0047, "stars round Sol are as thick as they really are")
+	# Count the whole disc, bulge and bar, in rings.
+	var total := 0.0
+	for i in 100:
+		var r := 250.0 + i * 500.0
+		for j in 32:
+			var a := TAU * j / 32.0
+			var at := MilkyWay.CENTRE + Vector3(cos(a) * r, 0, sin(a) * r)
+			var up := 0.0
+			for k in 40:
+				up += MilkyWay.density(at + Vector3(0, 100.0 + k * 200.0, 0)) * 200.0 * 2.0
+			total += up * TAU / 32.0 * r * 500.0
+	check(total > 5.0e10 and total < 4.0e11, "the galaxy holds %d thousand million stars" % roundi(total / 1.0e9))
+	check(MilkyWay.density(MilkyWay.CENTRE) > 20.0 * here, "they crowd into the middle")
+	check(MilkyWay.density(Vector3(-30000, 0, 0)) < 1.0e-12, "and end at the rim")
+	var key := Vector3i(500, 0, -200)
+	var ids := galaxy.cube(key)
+	var other := MilkyWay.new()
+	check(not ids.is_empty() and other.cube(key) == ids and other.star(ids[0]).name == galaxy.star(ids[0]).name
+		and MilkyWay.new().star(ids[-1]).pos == galaxy.star(ids[-1]).pos, "a star is the same whenever it is made")
+	var names := {}
+	var placed := true
+	for id: int in ids:
+		var s := galaxy.star(id)
+		names[s.name] = true
+		placed = placed and MilkyWay.cube_of(Vector3(s.pos.x, s.height, s.pos.y)) == key
+	check(placed and names.size() == ids.size(), "each in its own place with its own number")
+
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var e: Economy = main.economy
+	var home: int = e.system
+	var betelgeuse := -1
+	for id: int in atlas.near(Vector3(-463, -78, -167), 3.0):
+		if atlas.star(id).name == "Betelgeuse":
+			betelgeuse = id
+	check(betelgeuse >= 0 and absf(atlas.at(betelgeuse).length() - 498.0) < 40.0 and atlas.look(betelgeuse)["class"] == "RED DWARF",
+		"Betelgeuse is where it really is")
+	# Three jumps and more out from the settled systems, one after another.
+	var far: int = main.debug.far_star(Vector3(230, 0, 40))
+	var path := atlas.plot(home, far)
+	check(not path.is_empty() and path[-1] == far, "a course out into the Milky Way (%d legs)" % path.size())
+	var from := home
+	var fair := true
+	for to: int in path:
+		fair = fair and (atlas.gates(from).has(to) or atlas.distance(from, to) <= Atlas.JUMP_MAX)
+		from = to
+	check(fair, "by gates and jumps a ship can make")
+	main.set_course(far)
+	var legs := 0
+	while e.system != far and legs < 60:
+		e.fuel = Economy.TANK
+		_jump(main, e.by_gate)
+		main.combat.leave()
+		legs += 1
+	check(e.system == far and e.wild, "and flying it gets there")
+	var system: StarSystem = main.docking.system
+	check(system.places.has("sun") and system.places.has("planet") and system.gates().is_empty(), "with worlds round its sun and no gates")
+	check(e.market.systems.keys().filter(func(id: int) -> bool: return id >= atlas.stars.size()) == [far] and e.elsewhere.keys().filter(func(id: int) -> bool: return id >= atlas.stars.size()).is_empty(),
+		"nothing is kept about the stars passed through")
+	main.star_map.open(e.system, e.course)
+	await process_frame
+	check(main.star_map.wild().size() > 20 and main.star_map.pick(main.star_map.project(atlas.at(far))) == far, "the star map shows the stars round you")
+	main.star_map.close()
+	main.save()
+	var again := Economy.new(2)
+	again.load_save(main.save_path)
+	check(again.system == far, "where you are is saved")
+	await main._begin(Economy.new())
+	check(main.economy.system == far and main.atlas.star(far).name == atlas.star(far).name, "and it is the same star when you come back")
+	var centre: int = main.debug.far_star(Vector3(26590, 0, 0))
+	main.debug.teleport(centre)
+	check(main.economy.system == centre and main.economy.wild, "all the way to the centre")
+	var next: Array = main.atlas.near(main.atlas.at(centre), 8.0)
+	main.set_course(next[0] if next[0] != centre else next[1])
+	check(not main.atlas.plot(centre, main.economy.course).is_empty(), "and a course from there")
+	main.debug.teleport(main.atlas.home())
+	await main.restart()
+
+
+func _test_nebulae() -> void:
+	var listed := Landmarks.ROWS.filter(func(r: Array) -> bool: return r[1] == "NEBULA")
+	check(listed.size() == Nebulae.LOOKS.size() and listed.all(func(r: Array) -> bool: return Nebulae.LOOKS.has(r[0])), "every nebula on the map has a look")
+	var orion := Landmarks.at("ORION NEBULA")
+	var found := func(from: float) -> Dictionary:
+		for n: Dictionary in Nebulae.seen(orion * (1.0 - from / orion.length())):
+			if n.name == "ORION NEBULA":
+				return n
+		return {}
+	var far: Dictionary = found.call(1000.0)
+	var near: Dictionary = found.call(60.0)
+	var inside: Dictionary = found.call(5.0)
+	check(not far.is_empty() and far.wide < 0.03 and far.strength < 0.3, "from far off a nebula is small and faint")
+	check(near.wide > far.wide * 10.0 and near.strength > far.strength, "it grows and brightens as you close in")
+	check(inside.wide > PI / 2.0, "and inside it is all round you")
+	check(far.way.dot(orion.normalized()) > 0.999, "it lies where it really is")
+	check(Nebulae.seen(Vector3.ZERO).size() <= Nebulae.MOST, "only so many are painted at once")
+
+
+func _test_black_holes(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var e: Economy = main.economy
+	var listed := Landmarks.ROWS.filter(func(r: Array) -> bool: return r[1] == "BLACK HOLE")
+	check(listed.size() == BlackHoles.ROWS.size(), "every black hole is on the map")
+	var id := BlackHoles.id_of("CYGNUS X-1")
+	var mapped := Landmarks.at("CYGNUS X-1")
+	check(atlas.at(id).distance_to(mapped) < 1.0 and atlas.nearest(mapped) == id, "and is a place where the map says")
+	check(atlas.nearest(MilkyWay.CENTRE) == BlackHoles.id_of("SAGITTARIUS A*"), "the big one sits at the centre")
+	check(not atlas.fuel_star(id), "a black hole gives no fuel")
+	main.debug.teleport(id)
+	var system: StarSystem = main.docking.system
+	check(e.system == id and system.hole and e.wild, "you can get there")
+	var sun: Vector3 = system.local("sun")
+	check(is_equal_approx(main.cruise.lock_of("sun"), system.radius("sun") * BlackHoles.LOCK), "cruise stops well short of it")
+	var wrecks := system.sites.keys().filter(func(n: String) -> bool: return n.begins_with("wreck"))
+	check(wrecks.size() == BlackHoles.WRECKS.size() and wrecks.all(func(n: String) -> bool:
+		return system.local(n).distance_to(system.local("sun")) > system.radius("sun") * BlackHoles.LOCK),
+		"wrecks hang where cruise can reach them")
+	var at := func(radii: float) -> void:
+		var hole: Vector3 = main.docking.system.local("sun")
+		var out := Vector3(0.4, 0.2, 0.9).normalized()
+		_free_at(main, hole + out * main.docking.system.radius("sun") * radii, hole)
+		main.flight.throttle = 0.0
+	at.call(40.0)
+	var before: float = main.hole_distance()
+	main._black_hole(1.0)
+	check(is_equal_approx(main.hole_distance(), before), "far out there is no pull")
+	at.call(20.0)
+	main._black_hole(1.0)
+	check(main.hole_distance() < 19.99 and main.combat.hull == 100.0, "closer in it drags you, without harm yet")
+	at.call(5.0)
+	main._black_hole(1.0)
+	check(main.combat.hull + main.combat.shield < 200.0, "and very close it tears at the ship")
+	main.combat.hull = 100.0
+	main.combat.shield = 100.0
+	e.loot.clear()
+	at.call(14.0)
+	for i in int(BlackHoles.SCAN_TIME) + 1:
+		at.call(14.0)
+		main._black_hole(1.0)
+	check(e.scanned.has(id) and e.loot == ["CYGNUS X-1 DATA"], "holding your nose on it reads it, once")
+	check(Economy.loot_price("CYGNUS X-1 DATA") > Economy.loot_price("GAIA BH1 DATA"), "data from further out is worth more")
+	var wreck: Vector3 = system.local("wreck0")
+	_free_at(main, wreck + Vector3(0, 0, 420), wreck)
+	main._black_hole(1.0 / 60.0)
+	check(e.loot.size() == 2 and not system.sites.has("wreck0"), "a wreck gives up a rare find")
+	main.debug.teleport(atlas.home())
+	main.debug.teleport(id)
+	check(not main.docking.system.sites.has("wreck0") and main.docking.system.sites.has("wreck1"), "and stays stripped")
+	main.set_course(atlas.home())
+	at.call(14.0)
+	main.controls.hole_at = main.hole_distance()
+	check(c.slinging() and c.sling_ly > 200.0, "deep in its pull the drive offers a slingshot")
+	var left: float = atlas.at(id).length()
+	var fuel := e.fuel
+	main._jump(false, main.sling_to(), true)
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(left - atlas.at(e.system).length() > 250.0 and is_equal_approx(e.fuel, fuel - Atlas.JUMP_MAX),
+		"which throws you much further than a jump")
+	main.debug.teleport(atlas.home())
+
+
+func _test_star_map(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	var map: StarMap = main.star_map
+	var atlas: Atlas = main.atlas
+	var e: Economy = main.economy
+	map.open(e.system, -1)
+	var press := func(r: Rect2) -> void:
+		map.touch(5, r.get_center())
+		map.lift(5)
+	for i in StarMap.LEVELS.size():
+		press.call(map.level_rect(i))
+		check(map.level() == i, "the ladder goes to %s" % StarMap.LEVELS[i][0])
+		for n in 90:
+			map._process(1.0 / 30.0)
+		map.queue_redraw()
+		await process_frame
+	# The whole galaxy: a tap anywhere on it picks a star there.
+	press.call(map.level_rect(0))
+	for n in 90:
+		map._process(1.0 / 30.0)
+	var out := Vector3(30000, 0, 8000)
+	check(map.unproject(map.project(out)).distance_to(out) < 100.0, "a point of the glass is a place in the galaxy")
+	map.touch(5, map.project(out))
+	map.lift(5)
+	check(atlas.at(map.selected).distance_to(out) < 1500.0 and map.selected >= atlas.stars.size(), "a tap far out picks a star there")
+	check(map.can_set() and map._way().contains("REFUELS"), "and a long course can be set to it: %s" % map._way())
+	press.call(map.course_rect())
+	var goal: int = map.selected
+	check(e.course == goal, "SET COURSE")
+	var path := atlas.plot(e.system, goal)
+	check(not path.is_empty() and atlas.distance(path[-1], goal) < atlas.distance(e.system, goal) - 60.0, "the first stretch of it leads that way (%d legs)" % path.size())
+	var before := atlas.distance(e.system, goal)
+	map.close()
+	var hops := 0
+	while hops < 40 and atlas.distance(e.system, goal) > before - 200.0:
+		e.fuel = Economy.TANK
+		_jump(main, e.by_gate)
+		main.combat.leave()
+		hops += 1
+	check(atlas.distance(e.system, goal) <= before - 200.0 and e.course == goal, "jumping on carries it further (%d jumps)" % hops)
+	main.debug.teleport(atlas.home())
+	main.set_course(-1)
+	# Search.
+	map.open(e.system, -1)
+	press.call(map.search_rect())
+	for key: String in ["O", "R", "I"]:
+		for row in StarMap.KEYS.size():
+			var at: int = (StarMap.KEYS[row] as String).find(key)
+			if at >= 0:
+				press.call(map.key_rect(row, at))
+	var names: Array = map.found.map(func(f: Array) -> String: return f[2])
+	check(map.query == "ORI" and names.has("ORION NEBULA") and names.has("ORION ARM"), "typing finds places: %s" % str(names))
+	map.queue_redraw()
+	await process_frame
+	press.call(map.row_rect(names.find("ORION NEBULA")))
+	check(map.page == "" and map.mark == "ORION NEBULA" and atlas.at(map.selected).distance_to(Landmarks.at("ORION NEBULA")) < 60.0, "a result takes you there")
+	var far: int = map.selected
+	press.call(map.keep_rect())
+	check(e.bookmarks.size() == 1 and map.kept() == 0, "and can be kept")
+	map.search("RIGEL")
+	check(not map.found.is_empty() and atlas.star(map.found[0][0]).name == "Rigel", "real stars are found by name")
+	map.search(atlas.star(far).name.to_upper())
+	check(atlas.star(far).name.begins_with("NG ") == false or (not map.found.is_empty() and map.found[0][0] == far), "a catalogue number finds its star")
+	main.save()
+	var again := Economy.new(2)
+	again.load_save(main.save_path)
+	check(again.bookmarks == e.bookmarks, "bookmarks are saved")
+	map.close()
+	map.open(e.system, -1)
+	press.call(map.marks_rect())
+	check(map.page == "MARKS" and map.bookmarks().size() == 4, "HOME, SOL, the centre and yours")
+	map.queue_redraw()
+	await process_frame
+	press.call(map.mark_rect(3))
+	check(map.selected == far and map.mark == "ORION NEBULA", "a bookmark takes you back")
+	press.call(map.marks_rect())
+	press.call(map.drop_rect(3))
+	check(e.bookmarks.is_empty(), "and can be dropped")
+	map.close()
+	await main.restart()
 
 
 func _test_history(main: Node, c: Controls) -> void:

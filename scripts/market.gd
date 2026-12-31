@@ -153,7 +153,7 @@ var _yards_turn := -2
 var _yard_wait := 0.0
 var _numbers := 0
 var _reach := {}                 ## system -> Array of [system, gates]
-var _paths := {}                 ## Vector2i(from, to) -> the systems passed through
+var _paths := {}                 ## [from, to] -> the systems passed through
 var _belts := {}                 ## system -> whether it has an asteroid belt
 var _rng := RandomNumberGenerator.new()
 var _order: Array = []
@@ -478,7 +478,7 @@ func _construct(sys: Sys, at: Place, seconds: float) -> void:
 
 
 func _finish(sys: Sys, at: Place, what: Dictionary) -> void:
-	var here: String = "" if atlas == null else atlas.stars[sys.id].name.to_upper()
+	var here: String = "" if atlas == null else atlas.star(sys.id).name.to_upper()
 	match what.kind:
 		"station":
 			if at.owned:
@@ -519,7 +519,7 @@ func _look_after(sys: Sys, at: Place, minutes: float) -> void:
 		at.raid_at = clock + _rng.randf_range(Industry.RAID_EVERY[0], Industry.RAID_EVERY[1])
 		at.raid_told = false
 		return
-	var here: String = "" if atlas == null else atlas.stars[sys.id].name.to_upper()
+	var here: String = "" if atlas == null else atlas.star(sys.id).name.to_upper()
 	if not at.raid_told and clock >= at.raid_at - Industry.RAID_WARNING:
 		at.raid_told = true
 		at.raid_at = maxf(at.raid_at, clock + Industry.RAID_WARNING)
@@ -589,6 +589,17 @@ func _open_system(system: int) -> Sys:
 	return out
 
 
+## Drops what was noted about a star out in the Milky Way that the player left as it
+## was, so that a long voyage leaves nothing behind it. True if it did.
+func forget(system: int) -> bool:
+	if atlas == null or system < atlas.stars.size() or _order.has(system) or atlas.extra.has(system) \
+			or founded.has(system) or not (_by_system.get(system, {}) as Dictionary).is_empty():
+		return false
+	systems.erase(system)
+	_reach.clear()
+	return true
+
+
 ## A station with no works and nothing on its shelves, to be built at.
 func found(system: int, port: String, owned: bool) -> Place:
 	var at := place(system, port)
@@ -623,7 +634,7 @@ func _send_settlers() -> void:
 ## works the ground allows, and ships ordered for them.
 func colonise(system: int) -> void:
 	var sys := _open_system(system)
-	var works := Industry.colony_works(atlas.stars[system].food, atlas.stars[system].ore)
+	var works := Industry.colony_works(atlas.star(system).food, atlas.star(system).ore)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d works %d" % [atlas.seed_value, system])
 	var had := sys.places.duplicate()
@@ -845,7 +856,7 @@ func build_short(b: Build) -> int:
 
 ## How one of the player's orders stands, in words.
 func building(b: Build) -> String:
-	var where: String = atlas.stars[b.yard].name.to_upper()
+	var where: String = atlas.star(b.yard).name.to_upper()
 	if b.done >= 0.0:
 		var left := ceili(maxf(b.done - clock, 0.0))
 		return "BUILDING AT %s, %d:%02d" % [where, left / 60, left % 60]
@@ -1000,7 +1011,7 @@ func _provide(f: Faction) -> void:
 	f.money -= Industry.WORKS_PRICE
 	add_site(at, best.id, site("works", Industry.MODULE_NEEDS, Industry.FACTION_SITE_TIME, {"works": number}))
 	history.sim._log(2, "works", "%s start%s building a %s at %s." % [history.sim._the(f), history.sim._s(f),
-		(Industry.WORKS[number].name as String).to_lower(), atlas.stars[at].name], at)
+		(Industry.WORKS[number].name as String).to_lower(), atlas.star(at).name], at)
 
 
 ## Every port it has is full: a power puts up a new station by one of its systems.
@@ -1012,7 +1023,7 @@ func _new_station(f: Faction) -> Array:
 		return []
 	for id: int in _order:
 		if atlas.holder(id) == f.id and not founded.has(id):
-			var port := {"id": "picket%d" % (20 + count), "name": "%s DEPOT" % atlas.stars[id].name.to_upper(),
+			var port := {"id": "picket%d" % (20 + count), "name": "%s DEPOT" % atlas.star(id).name.to_upper(),
 				"hub": false, "den": false}
 			founded[id] = [port]
 			atlas.founded = founded
@@ -1145,7 +1156,7 @@ func _park(ship: Ship, system: int, port: String) -> void:
 
 ## The systems a run goes through, gate by gate, ending where it is bound.
 func path(from: int, to: int) -> Array:
-	var key := Vector2i(from, to)
+	var key := [from, to]
 	if not _paths.has(key):
 		_paths[key] = [to] if atlas == null else atlas.route(from, to)
 		if _paths[key].is_empty():
@@ -1741,7 +1752,7 @@ func whereabouts(ship: Ship) -> int:
 
 ## What one of the player's ships is at, in words.
 func doing(ship: Ship) -> String:
-	var here: String = atlas.stars[whereabouts(ship)].name.to_upper()
+	var here: String = atlas.star(whereabouts(ship)).name.to_upper()
 	match ship.order:
 		Order.FOLLOW:
 			return "IN YOUR WING" if ship.state == Trade.State.PORT and ship.sys == player_at else "COMING TO YOU, AT %s" % here
@@ -1756,7 +1767,7 @@ func doing(ship: Ship) -> String:
 			return "LOADING AT %s" % here
 		return "%s %s %s" % ["NO BUYERS" if ship.job == Job.MINER else "NOTHING TO HAUL", "AT" if ship.order == Order.ROUTE else "NEAR", here]
 	var load := ("%d %s" % [ship.load, Economy.GOODS[ship.good][0]]) if ship.load > 0 else "EMPTY"
-	return "%s FOR %s" % [load, atlas.stars[ship.dest].name.to_upper()]
+	return "%s FOR %s" % [load, atlas.star(ship.dest).name.to_upper()]
 
 
 ## Forgets the ships of everywhere else. For tools that only look at one neighbourhood.

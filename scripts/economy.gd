@@ -4,7 +4,7 @@ class_name Economy
 extends RefCounted
 
 const SAVE_PATH := "user://save.cfg"
-const SHAPE := 2                 ## raised when the galaxy is laid out anew
+const SHAPE := 3                 ## raised when the galaxy is laid out anew
 ## The places you can dock at in the system you are in, and their names.
 static var PORTS: Array = ["kestrel", "picket"]
 static var HUB := ""             ## the port that is a great hub, if this system has one
@@ -167,6 +167,9 @@ var scoopable := false           ## this sun gives fuel
 var by_gate := false             ## the course goes on through a gate here
 var next_gate := ""              ## which one
 var picked := ""                 ## a place in this system chosen from the list
+var bookmarks: Array = []       ## [system, landmark name or ""] kept on the star map
+var scanned := {}               ## black hole id -> true once its readings are taken
+var stripped := {}              ## "id:n" -> true once a black hole's wreck is picked clean
 var goal_system := -1            ## the system of the place last chosen for the GPS
 var goal_place := ""             ## and the place
 var follow := -1                 ## the ship of yours the GPS is keeping up with
@@ -652,7 +655,7 @@ func _find_band(job: Job) -> bool:
 	job.band = band.id
 	job.gates = pick[1]
 	job.system = band.at
-	job.place = PORT_SHORT.get(job.from, "") if job.gates == 0 else market.atlas.stars[band.at].name.to_upper()
+	job.place = PORT_SHORT.get(job.from, "") if job.gates == 0 else market.atlas.star(band.at).name.to_upper()
 	job.size = band.ships.size()
 	job.pay = job.size * _rng.randi_range(75, 112)
 	return true
@@ -879,6 +882,8 @@ func complete(job: Job) -> Array[String]:
 
 
 static func loot_price(thing: String) -> int:
+	if thing.ends_with(" DATA"):
+		return BlackHoles.worth(thing.trim_suffix(" DATA"))
 	for row: Array in LOOT:
 		if row[0] == thing:
 			return row[1]
@@ -944,6 +949,8 @@ func usual_course() -> String:
 	if picked != "":
 		return picked
 	if wild:
+		if BlackHoles.is_hole(system):
+			return "sun"
 		return "sun" if scoopable and fuel < TANK - 1.0 else "planet"
 	if by_gate:
 		return next_gate
@@ -1082,7 +1089,10 @@ static func _job(row: Array) -> Job:
 ## Names and owners must already be those of the new system.
 func travel(to: int) -> void:
 	market.move_wing(system, to)
-	elsewhere[system] = _pack()
+	if market.forget(system):
+		elsewhere.erase(system)
+	else:
+		elsewhere[system] = _pack()
 	system = to
 	seen = {}
 	boards = {}
@@ -1136,6 +1146,9 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "system", system)
 	cfg.set_value("galaxy", "course", course)
 	cfg.set_value("galaxy", "goal_system", goal_system)
+	cfg.set_value("galaxy", "bookmarks", bookmarks)
+	cfg.set_value("galaxy", "scanned", scanned)
+	cfg.set_value("galaxy", "stripped", stripped)
 	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "follow", follow)
 	cfg.set_value("ship", "wing_order", wing_order)
@@ -1169,6 +1182,9 @@ func load_save(path := SAVE_PATH) -> bool:
 	system = cfg.get_value("galaxy", "system", system)
 	course = cfg.get_value("galaxy", "course", -1)
 	goal_system = cfg.get_value("galaxy", "goal_system", -1)
+	bookmarks = cfg.get_value("galaxy", "bookmarks", [])
+	scanned = cfg.get_value("galaxy", "scanned", {})
+	stripped = cfg.get_value("galaxy", "stripped", {})
 	goal_place = cfg.get_value("galaxy", "goal_place", "")
 	follow = cfg.get_value("galaxy", "follow", -1)
 	wing_order = cfg.get_value("ship", "wing_order", 1)
@@ -1196,7 +1212,11 @@ func load_save(path := SAVE_PATH) -> bool:
 
 ## The galaxy has been laid out anew: keep the pilot and the ship, start again at home.
 func _move_house() -> void:
+	bookmarks = []
+	scanned = {}
+	stripped = {}
 	system = -1
+	star_seed = 0
 	course = -1
 	last_settled = -1
 	elsewhere = {}

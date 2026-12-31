@@ -1,5 +1,7 @@
-## The whole galaxy as a tilted hologram over the cockpit. Drag to turn it, pinch to
-## come closer, tap a star and set a course for it. The ship flies on meanwhile.
+## The whole Milky Way as a tilted hologram over the cockpit, from the entire galaxy
+## down to single stars. Drag to turn it, pinch to come closer, drag with two fingers to
+## move across it, tap a star and set a course for it. Search and bookmarks find places
+## far off. The ship flies on meanwhile.
 class_name StarMap
 extends Control
 
@@ -13,9 +15,19 @@ signal star_picked(system: int)    ## while picking a star for somebody
 
 const COLOURS := [Color("#ffb340"), Color("#58b8ff"), Color("#6eeb5a"), Color("#ff5a5c"), Color("#b58aff")]
 const DARK := Color("#6a7296")
-const ZOOM_MIN := 1.4
+const ZOOM_MIN := 360.0 / 110000.0   ## art pixels per light year: the whole galaxy
 const ZOOM_MAX := 16.0
+const ZOOM_STEP := 2.4
+## The steps of the ladder at the side: a name and how many light years fill the screen.
+const LEVELS := [["GALAXY", 101000.0], ["REGION", 15000.0], ["BUBBLE", 330.0], ["STARS", 55.0]]
+const DUST := [40000.0, 12000.0, 4000.0, 1300.0, 450.0, 150.0]   ## sizes of the cells of faint stars
+const DUST_MOST := 70        ## in each cell
+const ROWS := 7              ## search results shown
+const KEEP := 8              ## bookmarks you may keep
+const KEYS := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM<"]
 const TAP_SLOP := 8.0
+const WILD_REACH := 20.0     ## light years round the middle that unnamed stars are shown
+const WILD_MOST := 250       ## and no more of them than this
 
 var atlas: Atlas
 var history: History
@@ -28,8 +40,9 @@ var stranded := false           ## no fuel to be had here: a tug can be called
 var shown := false              ## the map is open
 var teleporting := false        ## opened from the debug menu
 var selected := -1
-var yaw := 0.3
-var pitch := 0.85               ## 0 is edge on, a right angle is straight down
+var economy: Economy            ## where the bookmarks are kept
+var yaw := -PI / 2.0            ## the galaxy's centre up the screen
+var pitch := 0.95               ## 0 is edge on, a right angle is straight down
 var zoom := 3.2                 ## art pixels per light year
 var focus := Vector3.ZERO
 var top_row: Callable           ## highest art row clear of the notch
@@ -38,11 +51,29 @@ var gps: Callable               ## the system the GPS leads to, or -1
 var _fingers := {}              ## index -> where it is, in art pixels
 var _start := Vector2.ZERO
 var _moved := 0.0
+var mark := ""                  ## the landmark picked, the star being the one nearest it
+var page := ""                  ## "", "SEARCH" or "MARKS"
+var query := ""
+var found: Array = []           ## [system, landmark or "", name]
+var _pan := Vector3.ZERO        ## how far two fingers have moved the view off what is picked
+var _dust := {}                 ## [size, x, z] -> [places, colours]
+var _index: Array = []
+var _index_of: Atlas
+var _art: Texture2D
+var _sky := Control.new()       ## behind the map: the dark and the painted galaxy, smoothed
+var _wild: Array = []          ## the Milky Way's stars round the middle of the view
+var _wild_at := Vector3.INF
+var _wild_of: Atlas
 
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sky.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sky.show_behind_parent = true
+	_sky.draw.connect(_draw_sky)
+	add_child(_sky)
 
 
 func art_scale() -> float:
@@ -101,12 +132,61 @@ func open(at: int, set_to: int) -> void:
 	here = at
 	course = set_to
 	selected = set_to if set_to >= 0 else at
-	focus = atlas.at(selected)
+	mark = ""
+	page = ""
+	_pan = Vector3.ZERO
+	focus = _aim()
 	shown = true
 	teleporting = false
 	_fingers.clear()
 	opened.emit()
 	queue_redraw()
+
+
+func search_rect() -> Rect2:
+	return Rect2(12, _top() + 36, 32, 28)
+
+
+func marks_rect() -> Rect2:
+	return Rect2(316, _top() + 36, 32, 28)
+
+
+## On the card: keep this place.
+func keep_rect() -> Rect2:
+	return Rect2(204, 603, 24, 24)
+
+
+func level_rect(i: int) -> Rect2:
+	return Rect2(284, 484 + i * 17, 64, 16)
+
+
+func query_rect() -> Rect2:
+	return Rect2(14, _top() + 30, 332, 32)
+
+
+func row_rect(i: int) -> Rect2:
+	return Rect2(14, _top() + 68 + i * 49, 332, 44)
+
+
+func mark_rect(i: int) -> Rect2:
+	return Rect2(14, _top() + 40 + i * 50, 332, 44)
+
+
+func drop_rect(i: int) -> Rect2:
+	return Rect2(mark_rect(i).end.x - 34, mark_rect(i).position.y + 10, 26, 24)
+
+
+func key_rect(row: int, i: int) -> Rect2:
+	var keys: String = KEYS[row]
+	return Rect2((360.0 - keys.length() * 34.0) / 2.0 + i * 34 + 1, 506 + row * 42, 32, 38)
+
+
+func space_rect() -> Rect2:
+	return Rect2(60, 678, 190, 30)
+
+
+func dash_rect() -> Rect2:
+	return Rect2(256, 678, 44, 30)
 
 
 ## Opens the map to have a system chosen for `what`.
@@ -127,35 +207,252 @@ func close() -> void:
 ## Turns the map to a system and picks it.
 func show_star(id: int) -> void:
 	selected = id
-	focus = atlas.at(id)
+	mark = ""
+	page = ""
+	_pan = Vector3.ZERO
+	# Close enough to see it.
+	zoom = maxf(zoom, 3.2)
+	focus = _aim()
 	queue_redraw()
 
 
 ## Who you believe holds a star: what you have heard, not what is so.
 func holder(id: int) -> int:
-	return history.known[id]
+	return history.known[id] if id < history.known.size() else -1
 
 
-## Where a place in space lands on the glass.
+## The stars near the middle of the view that the simulation does not know.
+func wild() -> Array:
+	if atlas != _wild_of or focus.distance_to(_wild_at) > 2.0:
+		_wild_of = atlas
+		_wild_at = focus
+		_wild = atlas.galaxy.near(focus, WILD_REACH)
+		if _wild.size() > WILD_MOST:
+			_wild.sort_custom(func(a: int, b: int) -> bool:
+				return atlas.at(a).distance_squared_to(focus) < atlas.at(b).distance_squared_to(focus))
+			_wild.resize(WILD_MOST)
+	return _wild
+
+
+## Every star the map is showing, wherever on the glass it falls.
+func _listed() -> Array:
+	var out: Array = range(atlas.stars.size())
+	out.append_array(wild())
+	for id: int in [selected, here, course, target()]:
+		if id >= atlas.stars.size() and not out.has(id):
+			out.append(id)
+	return out
+
+
+## Where a place in space lands on the glass. Seen from above the galaxy: with the
+## centre up the screen, longitude 90 is to the left.
 func project(at: Vector3) -> Vector2:
 	var p := at - focus
-	var x := p.x * cos(yaw) - p.z * sin(yaw)
-	var z := p.x * sin(yaw) + p.z * cos(yaw)
+	var x := p.x * cos(yaw) + p.z * sin(yaw)
+	var z := p.x * sin(yaw) - p.z * cos(yaw)
 	return view_rect().get_center() + Vector2(x, z * sin(pitch) - p.y * cos(pitch)) * zoom
+
+
+## The place in the galaxy's plane under a point of the glass.
+func unproject(art: Vector2) -> Vector3:
+	var d := (art - view_rect().get_center()) / zoom
+	var z := (d.y - focus.y * cos(pitch)) / sin(pitch)
+	return Vector3(focus.x + d.x * cos(yaw) + z * sin(yaw), 0.0, focus.z + d.x * sin(yaw) - z * cos(yaw))
+
+
+## Light years across the screen.
+func across() -> float:
+	return 360.0 / zoom
+
+
+## Which step of the ladder the view is at.
+func level() -> int:
+	var w := across()
+	return 0 if w > 40000.0 else 1 if w > 2000.0 else 2 if w > 90.0 else 3
+
+
+## What the view is centred on: what is picked, drawing towards the middle of the
+## galaxy as all of it comes into sight.
+func _aim() -> Vector3:
+	var at := atlas.at(selected) if selected >= 0 else atlas.at(here)
+	return (at + _pan).lerp(MilkyWay.CENTRE, _ramp(across(), 20000.0, 90000.0))
+
+
+## 0 at a, 1 at b, smooth on a log scale.
+static func _ramp(v: float, a: float, b: float) -> float:
+	var t := clampf((log(v) - log(a)) / (log(b) - log(a)), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
 
 
 func pick(art: Vector2) -> int:
 	var best := -1
 	var near := 16.0
-	for s in atlas.stars:
-		var d := project(atlas.at(s.id)).distance_to(art)
+	for id: int in _listed():
+		if across() > 2000.0 and id != here and id != course and id != selected:
+			continue
+		var d := project(atlas.at(id)).distance_to(art)
 		# A settled system wins over a dim one beside it.
-		if not atlas.settled(s.id):
+		if not atlas.settled(id):
 			d += 3.0
 		if d < near:
 			near = d
-			best = s.id
+			best = id
 	return best
+
+
+## The landmark under a point of the glass, or "".
+func pick_mark(art: Vector2) -> String:
+	if across() < 500.0 or across() > 50000.0:
+		return ""
+	var best := ""
+	var near := 14.0
+	for r: Array in Landmarks.ROWS:
+		if r[1] == "SPIRAL ARM":
+			continue
+		var d := project(Landmarks.at(r[0])).distance_to(art)
+		if d < near:
+			near = d
+			best = r[0]
+	return best
+
+
+## A tap on the map: a landmark, a star, or far out whichever star is there.
+func _tap(art: Vector2) -> void:
+	var landmark := pick_mark(art)
+	var star := atlas.nearest(Landmarks.at(landmark)) if landmark != "" else pick(art)
+	if star < 0 and across() > 2000.0:
+		star = atlas.nearest(unproject(art))
+	if star < 0:
+		return
+	selected = star
+	mark = landmark
+	_pan = Vector3.ZERO
+
+
+func zoom_by(factor: float) -> void:
+	zoom = clampf(zoom * factor, ZOOM_MIN, ZOOM_MAX)
+
+
+## Takes the view to a place found by name or kept.
+func go(id: int, landmark := "") -> void:
+	page = ""
+	selected = id
+	mark = landmark
+	_pan = Vector3.ZERO
+	if landmark != "":
+		var kind := Landmarks.kind(landmark)
+		zoom = 360.0 / (101000.0 if landmark == "THE CENTRE" else maxf(Landmarks.at(landmark).distance_to(atlas.at(here)) * 2.5, 3000.0))
+		zoom = clampf(zoom, ZOOM_MIN, ZOOM_MAX)
+	else:
+		zoom = 360.0 / 110.0
+	focus = _aim()
+
+
+# --- search ---
+
+## Everything with a name: [name in capitals, system, landmark].
+func _names() -> Array:
+	if _index_of != atlas:
+		_index_of = atlas
+		_index = []
+		for s in atlas.stars:
+			_index.append([s.name.to_upper(), s.id, ""])
+		for i in StarCatalogue.STARS.size():
+			_index.append([(StarCatalogue.STARS[i][0] as String).to_upper(), MilkyWay.REAL + i, ""])
+		for r: Array in Landmarks.ROWS:
+			_index.append([r[0], -1, r[0]])
+	return _index
+
+
+func _where(entry_id: int, landmark: String) -> float:
+	var at := Landmarks.at(landmark) if landmark != "" else atlas.at(entry_id)
+	return at.distance_to(atlas.at(here))
+
+
+func search(text: String) -> void:
+	query = text
+	found = []
+	if text == "":
+		return
+	var hits: Array = _names().filter(func(e: Array) -> bool: return (e[0] as String).contains(text))
+	var order := func(e: Array) -> float:
+		return _where(e[1], e[2]) + (0.0 if (e[0] as String).begins_with(text) else 1.0e7)
+	var ranked: Array = hits.map(func(e: Array) -> Array: return [order.call(e), e])
+	ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for row: Array in ranked.slice(0, ROWS):
+		var e: Array = row[1]
+		found.append([e[1] if e[2] == "" else atlas.nearest(Landmarks.at(e[2])), e[2], e[0]])
+	# A catalogue number says where its star is.
+	var number := atlas.galaxy.find(text)
+	if number >= 0:
+		found.push_front([number, "", atlas.star(number).name.to_upper()])
+
+
+func _press_key(key: String) -> void:
+	if key == "<":
+		search(query.left(-1))
+	elif query.length() < 24:
+		search(query + key)
+
+
+# --- bookmarks ---
+
+## The places always listed, then the ones you have kept: [system, landmark, title].
+func bookmarks() -> Array:
+	var out: Array = [[atlas.home(), "", "HOME"], [atlas.nearest(Vector3.ZERO), "", "SOL"],
+		[atlas.nearest(MilkyWay.CENTRE), "THE CENTRE", "THE CENTRE"]]
+	for row: Array in economy.bookmarks:
+		out.append([row[0], row[1], row[1] if row[1] != "" else atlas.star(row[0]).name.to_upper()])
+	return out
+
+
+func kept() -> int:
+	for i in economy.bookmarks.size():
+		var row: Array = economy.bookmarks[i]
+		if (mark != "" and row[1] == mark) or (mark == "" and row[1] == "" and row[0] == selected):
+			return i
+	return -1
+
+
+## Keeps the picked place, or forgets it.
+func toggle_keep() -> void:
+	var at := kept()
+	if at >= 0:
+		economy.bookmarks.remove_at(at)
+	elif economy.bookmarks.size() < KEEP:
+		economy.bookmarks.append([selected, mark])
+
+
+# --- touching ---
+
+func _press_page(art: Vector2) -> void:
+	if close_rect().grow(6).has_point(art):
+		page = ""
+		return
+	if page == "SEARCH":
+		for row in KEYS.size():
+			for i in (KEYS[row] as String).length():
+				if key_rect(row, i).grow(1).has_point(art):
+					_press_key((KEYS[row] as String)[i])
+					return
+		if space_rect().grow(4).has_point(art):
+			_press_key(" ")
+		elif dash_rect().grow(4).has_point(art):
+			_press_key("-")
+		else:
+			for i in found.size():
+				if row_rect(i).has_point(art):
+					go(found[i][0], found[i][1])
+					return
+		return
+	var list := bookmarks()
+	for i in list.size():
+		if i >= 3 and drop_rect(i).grow(4).has_point(art):
+			economy.bookmarks.remove_at(i - 3)
+			return
+		if mark_rect(i).has_point(art):
+			go(list[i][0], list[i][1])
+			return
 
 
 func _input(event: InputEvent) -> void:
@@ -180,12 +477,27 @@ func touch(finger: int, art: Vector2) -> void:
 			open(here, course)
 			get_viewport().set_input_as_handled()
 		return
+	if page != "":
+		_press_page(art)
+		queue_redraw()
+		return
+	var step := -1
+	for i in LEVELS.size():
+		if level_rect(i).has_point(art):
+			step = i
 	if close_rect().grow(6).has_point(art):
 		close()
+	elif search_rect().grow(5).has_point(art):
+		page = "SEARCH"
+		search("")
+	elif marks_rect().grow(5).has_point(art) and economy != null:
+		page = "MARKS"
 	elif zoom_in_rect().grow(5).has_point(art):
-		zoom = clampf(zoom * 1.4, ZOOM_MIN, ZOOM_MAX)
+		zoom_by(ZOOM_STEP)
 	elif zoom_out_rect().grow(5).has_point(art):
-		zoom = clampf(zoom / 1.4, ZOOM_MIN, ZOOM_MAX)
+		zoom_by(1.0 / ZOOM_STEP)
+	elif step >= 0:
+		zoom = clampf(360.0 / float(LEVELS[step][1]), ZOOM_MIN, ZOOM_MAX)
 	elif info_rect().has_point(art):
 		if picking != "":
 			if course_rect().grow(4).has_point(art) and selected >= 0 and (pick_anywhere or atlas.settled(selected)):
@@ -193,7 +505,9 @@ func touch(finger: int, art: Vector2) -> void:
 				close()
 				star_picked.emit(id)
 			return
-		if selected >= 0 and system_rect().grow(4).has_point(art):
+		if selected >= 0 and economy != null and keep_rect().grow(3).has_point(art):
+			toggle_keep()
+		elif selected >= 0 and system_rect().grow(4).has_point(art):
 			system_asked.emit(selected)
 		elif teleporting:
 			if course_rect().grow(4).has_point(art):
@@ -224,7 +538,10 @@ func slide(finger: int, art: Vector2) -> void:
 			if other != finger:
 				var before: float = was.distance_to(_fingers[other])
 				if before > 4.0:
-					zoom = clampf(zoom * art.distance_to(_fingers[other]) / before, ZOOM_MIN, ZOOM_MAX)
+					zoom_by(art.distance_to(_fingers[other]) / before)
+				# Both fingers going the same way move across the galaxy.
+				var moved := (art - was) / 2.0
+				_pan += unproject(view_rect().get_center() - moved) - unproject(view_rect().get_center())
 				break
 	_fingers[finger] = art
 	queue_redraw()
@@ -234,9 +551,7 @@ func lift(finger: int) -> void:
 	if not _fingers.has(finger):
 		return
 	if _fingers.size() == 1 and _moved < TAP_SLOP:
-		var star := pick(_fingers[finger])
-		if star >= 0:
-			selected = star
+		_tap(_fingers[finger])
 	_fingers.erase(finger)
 	queue_redraw()
 
@@ -247,8 +562,10 @@ func can_set() -> bool:
 
 func _process(delta: float) -> void:
 	if shown:
-		if selected >= 0 and _fingers.is_empty():
-			focus = focus.lerp(atlas.at(selected), 1.0 - exp(-4.0 * delta))
+		if _fingers.is_empty():
+			focus = focus.lerp(_aim(), 1.0 - exp(-4.0 * delta))
+		else:
+			focus = _aim()
 		queue_redraw()
 
 
@@ -258,8 +575,10 @@ func _rank(id: int) -> int:
 		return 0
 	if id == here or id == course or id == target():
 		return 1
-	if Atlas.REAL_SUNS.has((atlas.stars[id] as GalaxyMap.Star).name):
+	if Atlas.REAL_SUNS.has((atlas.star(id) as GalaxyMap.Star).name):
 		return 3
+	if id >= MilkyWay.REAL:
+		return 4
 	return 4 if atlas.settled(id) else 5
 
 
@@ -287,51 +606,181 @@ func _button(r: Rect2, text: String, on: bool, scale := 1) -> void:
 func _draw() -> void:
 	if atlas == null:
 		return
+	_sky.queue_redraw()
 	var s := art_scale()
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	if not shown:
 		_button(button_rect(), "MAP", true)
 		return
+	if page == "SEARCH":
+		_draw_search()
+		return
+	if page == "MARKS":
+		_draw_marks()
+		return
+	var w := across()
+	_draw_dust(w)
+	_draw_stars(w)
+	_draw_landmarks(w)
+	_draw_ends(w)
+
+	Pixel.centred(self, Vector2(180, _top() + 18), _title(), 2, Holo.LIGHT)
+	Pixel.centred(self, Vector2(180, _top() + 46), "FUEL %d/%d LY" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
+	Pixel.centred(self, Vector2(180, _top() + 58), "%d LY FROM SOL" % roundi(focus.length()), 1, DARK)
+	_icon_search(search_rect())
+	_icon_marks(marks_rect())
+	for i in LEVELS.size():
+		var y := 486.0 + i * 17
+		var on := i == level()
+		draw_rect(Rect2(339, y, 5, 5), Holo.ORANGE if on else DARK)
+		if i < LEVELS.size() - 1:
+			draw_line(Vector2(341.5, y + 6), Vector2(341.5, y + 16), DARK, 1)
+		if on:
+			Pixel.text(self, Vector2(334 - Pixel.width(LEVELS[i][0], 1), y - 1), LEVELS[i][0], 1, Holo.ORANGE)
+	_button(zoom_out_rect(), "-", true, 2)
+	_button(zoom_in_rect(), "+", true, 2)
+	_draw_info()
+	_button(close_rect(), "CLOSE", true, 2)
+
+
+func _title() -> String:
+	if teleporting:
+		return "TELEPORT"
+	match level():
+		0:
+			return "MILKY WAY"
+		1:
+			var arm := MilkyWay.arm_name(focus)
+			return arm if arm != "" else "BETWEEN ARMS"
+		2:
+			return "THE BUBBLE" if focus.length() < 300.0 else "DEEP SPACE"
+	if focus.length() < 100.0:
+		return "NEAR SOL"
+	return "STAR MAP" if focus.length() < 300.0 else "DEEP SPACE"
+
+
+## The dark behind the map and, on it, the painted galaxy lying in its plane.
+func _draw_sky() -> void:
+	if not shown or atlas == null:
+		return
+	var s := art_scale()
+	_sky.draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	var top := -art_origin().y / s
-	draw_rect(Rect2(0, minf(top, 0.0), 360, 780 - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 0.97))
-	var view := view_rect()
+	_sky.draw_rect(Rect2(0, minf(top, 0.0), 360, 780 - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 0.98))
+	var w := across()
+	# Only a faint glow once inside it, where the stars themselves take over.
+	var shade := _ramp(w, 1500.0, 6000.0) * lerpf(0.3, 1.0, _ramp(w, 12000.0, 60000.0))
+	if page != "" or shade <= 0.01:
+		return
+	if _art == null:
+		_art = load("res://art/map/galaxy.png")
+	var across_x := Vector2(cos(yaw), sin(yaw) * sin(pitch)) * zoom
+	var down_z := Vector2(sin(yaw), -cos(yaw) * sin(pitch)) * zoom
+	var origin := view_rect().get_center() + Vector2(0, focus.y * cos(pitch) * zoom) - across_x * focus.x - down_z * focus.z
+	_sky.draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, art_origin()) * Transform2D(across_x, down_z, origin))
+	_sky.draw_texture_rect(_art, Rect2(MilkyWay.CENTRE.x - 55000.0, -55000.0, 110000.0, 110000.0), false, Color(1, 1, 1, shade))
+
+
+func _dust_cell(size: float, x: int, z: int) -> Array:
+	var key := [size, x, z]
+	if not _dust.has(key):
+		if _dust.size() > 300:
+			_dust.clear()
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash("dust %d %d %d" % [size, x, z])
+		var places := PackedVector3Array()
+		var colours := PackedInt32Array()
+		var middle := Vector3((x + 0.5) * size, 0, (z + 0.5) * size)
+		# Fewer where there are fewer stars.
+		var thick := clampf(sqrt(MilkyWay.density(middle) / MilkyWay.AT_SOL), 0.0, 1.0)
+		for i in roundi(DUST_MOST * 2 * thick):
+			var at := Vector3((x + rng.randf()) * size, rng.randfn(0.0, minf(size * 0.12, 400.0)), (z + rng.randf()) * size)
+			# Fainter stars crowd into the arms, so those still show from inside.
+			var arm := MilkyWay.arm(at) if size >= 1000.0 else 0.5
+			if rng.randf() > 0.3 + 0.7 * arm:
+				continue
+			places.append(at)
+			# The arms shine with young blue stars.
+			colours.append(4 if arm > 0.6 and rng.randf() < 0.4 else rng.randi() % Atlas.SUNS.size())
+		_dust[key] = [places, colours]
+	return _dust[key]
+
+
+## Faint stars that come into sight as you come closer, so that there is never nothing.
+func _draw_dust(w: float) -> void:
+	for size: float in DUST:
+		var shade := _ramp(w, size * 0.12, size * 0.6) * (1.0 - _ramp(w, size * 1.2, size * 3.0))
+		if shade <= 0.03:
+			continue
+		var at := Vector2i(floori(focus.x / size), floori(focus.z / size))
+		for x in range(at.x - 1, at.x + 2):
+			for z in range(at.y - 1, at.y + 2):
+				var cell := _dust_cell(size, x, z)
+				var places: PackedVector3Array = cell[0]
+				for i in places.size():
+					var p := project(places[i])
+					if p.x >= 0 and p.x < 360 and p.y > _top() and p.y < 700:
+						draw_rect(Rect2(p.floor(), Vector2.ONE), Color(Atlas.SUNS[cell[1][i]][1], 0.55 * shade))
+
+
+## The systems, gates and stars, once near enough to tell them apart.
+func _draw_stars(w: float) -> void:
+	var shade := 1.0 - _ramp(w, 900.0, 4000.0)
+	if shade <= 0.03:
+		# From this far the whole bubble is one small ring.
+		if w < 40000.0:
+			var ring := PackedVector2Array()
+			for i in 25:
+				ring.append(project(Vector3(cos(TAU * i / 24.0), 0, sin(TAU * i / 24.0)) * GalaxyMap.RADIUS))
+			draw_polyline(ring, Holo.BLUE, 1)
+		return
+	var view := Rect2(0, _top() + 30, 360, 560 - _top())
 	var places := {}
-	for star in atlas.stars:
-		var p := project(atlas.at(star.id))
+	for id: int in _listed():
+		if id >= atlas.stars.size() and w > 150.0 and id != selected and id != here and id != course:
+			continue
+		var p := project(atlas.at(id))
 		if view.has_point(p):
-			places[star.id] = p
-	# The gates, and the way you have set.
+			places[id] = p
+	# The gates.
 	for id: int in places:
 		for other: int in atlas.gates(id):
 			if other > id and places.has(other):
-				draw_line(places[id], places[other], Color(0.35, 0.55, 0.9, 0.22), 1)
-	if course >= 0:
-		var from := here
-		for to: int in atlas.plot(here, course):
-			draw_line(project(atlas.at(from)), project(atlas.at(to)), Holo.CYAN, 2)
-			from = to
+				draw_line(places[id], places[other], Color(0.35, 0.55, 0.9, 0.22 * shade), 1)
 	for id: int in places:
 		var p: Vector2 = places[id]
 		var at := atlas.at(id)
+		# The Milky Way's own are a faint dust of their suns' colours.
+		if BlackHoles.is_hole(id):
+			draw_circle(p, 3.0, Color.BLACK)
+			draw_arc(p, 4.0, 0, TAU, 12, Holo.ORANGE, 1)
+			continue
+		if id >= atlas.stars.size():
+			var sun: int = atlas.star(id).sun
+			draw_rect(Rect2((p - Vector2.ONE).round(), Vector2.ONE * 2), Color(Atlas.SUNS[sun][1], 0.55))
+			continue
 		var colour: Color = history.colour(holder(id)) if atlas.settled(id) else DARK
+		colour.a = shade
 		# A square in the old holder's colour marks a system that changed hands lately.
 		var was := history.lately(id)
-		if not was.is_empty():
+		if not was.is_empty() and w < 620.0:
 			draw_rect(Rect2((p - Vector2.ONE * 4.0).round(), Vector2.ONE * 8), history.colour(was.from), false, 1.0)
 		# A stem down to the plane shows how high or low it sits.
-		var foot := project(Vector3(at.x, 0, at.z))
-		if view.has_point(foot):
-			draw_line(p, foot, Color(colour, 0.3), 1)
-			draw_rect(Rect2(foot - Vector2(1, 0), Vector2(3, 1)), Color(colour, 0.45))
-		var big := 4.0 if atlas.settled(id) else 2.0
+		if w < 620.0:
+			var foot := project(Vector3(at.x, 0, at.z))
+			if view.has_point(foot):
+				draw_line(p, foot, Color(colour, 0.3 * shade), 1)
+				draw_rect(Rect2(foot - Vector2(1, 0), Vector2(3, 1)), Color(colour, 0.45 * shade))
+		var big := (4.0 if atlas.settled(id) else 2.0) if w < 200.0 else (2.0 if w < 620.0 else 1.0)
 		draw_rect(Rect2((p - Vector2.ONE * big / 2.0).round(), Vector2.ONE * big), colour)
-	_draw_reach()
+	if w > 620.0:
+		return
 	# Names, the ones that matter first; one that would cover another is left off.
 	var names: Array = places.keys()
 	names.sort_custom(func(x: int, y: int) -> bool: return _rank(x) < _rank(y))
 	var taken: Array[Rect2] = []
 	for id: int in names:
-		var star: GalaxyMap.Star = atlas.stars[id]
+		var star: GalaxyMap.Star = atlas.star(id)
 		var rank := _rank(id)
 		if rank >= 3 and not (rank == 3 and zoom > 2.6) and not (rank == 4 and zoom > 6.0):
 			continue
@@ -344,26 +793,133 @@ func _draw() -> void:
 		taken.append(box)
 		var colour: Color = Holo.CREAM if id == selected else (history.colour(holder(id)) if atlas.settled(id) else DARK)
 		Pixel.centred(self, at, text, 1, colour)
-	if places.has(here):
-		draw_arc(places[here], 7, 0, TAU, 16, Holo.GREEN, 1)
-	if places.has(course):
-		draw_arc(places[course], 9, 0, TAU, 16, Holo.CYAN, 1)
-	if places.has(selected):
-		var p: Vector2 = places[selected]
+
+
+func _draw_landmarks(w: float) -> void:
+	var shade := _ramp(w, 500.0, 2000.0) * (1.0 - _ramp(w, 24000.0, 50000.0))
+	if shade <= 0.03:
+		return
+	var taken: Array[Rect2] = []
+	for r: Array in Landmarks.ROWS:
+		if r[1] == "SPIRAL ARM" or r[1] == "BLACK HOLE":
+			continue
+		var at := Landmarks.at(r[0])
+		var p := project(at)
+		if p.x < 8 or p.x > 352 or p.y < _top() + 70 or p.y > 560:
+			continue
+		var colour := Color(Landmarks.COLOURS[r[1]], shade)
+		var foot := project(Vector3(at.x, 0, at.z))
+		if absf(foot.y - p.y) > 3.0:
+			draw_line(p, foot.clamp(p - Vector2(0, 60), p + Vector2(0, 60)), Color(colour, 0.4 * shade), 1)
+		draw_colored_polygon(PackedVector2Array([p + Vector2(0, -4), p + Vector2(4, 0), p + Vector2(0, 4), p + Vector2(-4, 0)]), colour)
+		var wide := Pixel.width(r[0], 1)
+		var middle := Vector2(clampf(p.x, wide / 2.0 + 4, 356 - wide / 2.0), p.y + 10)
+		var box := Rect2(middle - Vector2(wide / 2.0 + 1, 5), Vector2(wide + 2, 10))
+		if shade > 0.5 and (mark == r[0] or not taken.any(func(o: Rect2) -> bool: return o.intersects(box))):
+			taken.append(box)
+			Pixel.centred(self, middle, r[0], 1, Color(Holo.CREAM, shade))
+
+
+## You, the centre, the way you have set and what you have picked.
+func _draw_ends(w: float) -> void:
+	var me := project(atlas.at(here))
+	if course >= 0:
+		var from := here
+		for to: int in atlas.plot(here, course):
+			draw_line(project(atlas.at(from)), project(atlas.at(to)), Holo.CYAN, 2)
+			from = to
+		# The rest of a long way is worked out as you go.
+		if from != course:
+			draw_dashed_line(project(atlas.at(from)), project(atlas.at(course)), Holo.ORANGE, 1.0, 4.0)
+	if zoom > 1.0:
+		_draw_reach()
+	draw_arc(me, 7 if w < 700.0 else 5, 0, TAU, 16, Holo.GREEN, 1)
+	if w > 700.0:
+		Pixel.centred(self, me + Vector2(0, -13), "YOU", 1, Holo.GREEN)
+	if w > 15000.0:
+		var middle := project(MilkyWay.CENTRE)
+		draw_circle(middle, 3, Color.BLACK)
+		draw_arc(middle, 3, 0, TAU, 12, Color("#ffd68c"), 1)
+		draw_rect(Rect2(middle + Vector2(-20, -16), Vector2(40, 10)), Color(0.015, 0.025, 0.07, 0.85))
+		Pixel.centred(self, middle + Vector2(0, -11), "CENTRE", 1, Holo.CREAM)
+	if course >= 0:
+		draw_arc(project(atlas.at(course)), 9, 0, TAU, 16, Holo.CYAN, 1)
+	if selected >= 0:
+		var p := project(Landmarks.at(mark) if mark != "" and w > 500.0 else atlas.at(selected))
 		for x in [-1.0, 1.0]:
 			for y in [-1.0, 1.0]:
 				draw_line(p + Vector2(x * 9, y * 9), p + Vector2(x * 4, y * 9), Holo.CREAM, 1)
 				draw_line(p + Vector2(x * 9, y * 9), p + Vector2(x * 9, y * 4), Holo.CREAM, 1)
+	if target() >= 0:
+		var p := project(atlas.at(target()))
+		if view_rect().has_point(p):
+			_draw_target(p)
 
-	if places.has(target()):
-		_draw_target(places[target()])
 
-	Pixel.centred(self, Vector2(180, _top() + 20), "TELEPORT" if teleporting else "STAR MAP", 2, Holo.LIGHT)
-	Pixel.centred(self, Vector2(180, _top() + 48), "FUEL %d/%d LY" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
-	_button(zoom_out_rect(), "-", true, 2)
-	_button(zoom_in_rect(), "+", true, 2)
-	_draw_info()
-	_button(close_rect(), "CLOSE", true, 2)
+func _icon_search(r: Rect2) -> void:
+	Pixel.plate(self, r, Holo.GLASS, Holo.BLUE, Holo.DIM)
+	var c := r.position + Vector2(14, 12)
+	draw_arc(c, 6, 0, TAU, 12, Holo.LIGHT, 2)
+	draw_line(c + Vector2(4, 4), c + Vector2(10, 10), Holo.LIGHT, 2)
+
+
+func _bookmark(at: Vector2, colour: Color, full: bool) -> void:
+	var shape := PackedVector2Array([at, at + Vector2(12, 0), at + Vector2(12, 17), at + Vector2(6, 12), at + Vector2(0, 17)])
+	if full:
+		draw_colored_polygon(shape, colour)
+	shape.append(at)
+	draw_polyline(shape, colour, 1)
+
+
+func _icon_marks(r: Rect2) -> void:
+	Pixel.plate(self, r, Holo.GLASS, Holo.BLUE, Holo.DIM)
+	_bookmark(r.position + Vector2(10, 5), Holo.CREAM, false)
+
+
+func _place_line(id: int, landmark: String) -> Array:
+	if landmark != "":
+		return [Landmarks.kind(landmark), Landmarks.COLOURS[Landmarks.kind(landmark)]]
+	if atlas.settled(id) and holder(id) >= 0:
+		return [history.power_name(holder(id)).to_upper(), history.colour(holder(id))]
+	return ["STAR  UNSETTLED", DARK]
+
+
+func _draw_row(r: Rect2, title: String, id: int, landmark: String, room: float) -> void:
+	Pixel.plate(self, r, Holo.INK, Holo.BLUE, Holo.DIM)
+	var line := _place_line(id, landmark)
+	Pixel.text(self, r.position + Vector2(10, 9), title, 2 if Pixel.width(title, 2) < r.size.x - room else 1, Holo.CREAM)
+	Pixel.text(self, r.position + Vector2(10, 30), line[0], 1, line[1])
+	var far := "%d LY" % roundi(_where(id, landmark))
+	Pixel.text(self, Vector2(r.end.x - room - Pixel.width(far, 1), r.position.y + 30), far, 1, Holo.ORANGE)
+
+
+func _draw_search() -> void:
+	Pixel.centred(self, Vector2(180, _top() + 16), "SEARCH", 2, Holo.LIGHT)
+	var box := query_rect()
+	Pixel.plate(self, box, Holo.INK, Holo.BLUE, Holo.DIM)
+	Pixel.text(self, box.position + Vector2(12, 9), query, 2, Holo.CREAM)
+	draw_rect(Rect2(box.position.x + 14 + query.length() * 12, box.position.y + 8, 3, 16), Holo.ORANGE)
+	if query != "" and found.is_empty():
+		Pixel.centred(self, row_rect(0).get_center(), "NOTHING BY THAT NAME", 1, DARK)
+	for i in found.size():
+		_draw_row(row_rect(i), found[i][2], found[i][0], found[i][1], 10.0)
+	for row in KEYS.size():
+		for i in (KEYS[row] as String).length():
+			_button(key_rect(row, i), (KEYS[row] as String)[i], true, 2)
+	_button(space_rect(), "SPACE", true)
+	_button(dash_rect(), "-", true, 2)
+	_button(close_rect(), "BACK", true, 2)
+
+
+func _draw_marks() -> void:
+	Pixel.centred(self, Vector2(180, _top() + 18), "BOOKMARKS", 2, Holo.LIGHT)
+	var list := bookmarks()
+	for i in list.size():
+		var r := mark_rect(i)
+		_draw_row(r, list[i][2], list[i][0], list[i][1], 44.0)
+		if i >= 3:
+			_button(drop_rect(i), "X", true)
+	_button(close_rect(), "BACK", true, 2)
 
 
 func _draw_info() -> void:
@@ -371,11 +927,17 @@ func _draw_info() -> void:
 	Pixel.plate(self, r, Color(Holo.INK, 0.95), Holo.BLUE, Holo.DIM)
 	if selected < 0:
 		return
-	var star: GalaxyMap.Star = atlas.stars[selected]
-	Pixel.text(self, r.position + Vector2(8, 8), star.name.to_upper(), 2, Holo.CREAM)
+	var title: String = mark if mark != "" else atlas.star(selected).name.to_upper()
+	var scale := 2 if Pixel.width(title, 2) <= 176 else 1
+	Pixel.text(self, r.position + Vector2(8, 8), title, scale, Holo.CREAM)
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
+	if BlackHoles.is_hole(selected):
+		owner = "BLACK HOLE, %s. NO FUEL." % ("FEEDING" if BlackHoles.glows(selected) else "QUIET")
 	var colour := DARK
-	if atlas.settled(selected) and holder(selected) >= 0:
+	if mark != "":
+		owner = Landmarks.kind(mark)
+		colour = Landmarks.COLOURS[Landmarks.kind(mark)]
+	elif atlas.settled(selected) and holder(selected) >= 0:
 		var power := holder(selected)
 		owner = history.power_name(power).to_upper()
 		colour = history.colour(power)
@@ -388,6 +950,8 @@ func _draw_info() -> void:
 			Pixel.text(self, Vector2(r.end.x - 8 - Pixel.width(war, 1), r.position.y + 42), war, 1, Holo.RED)
 	Pixel.text(self, r.position + Vector2(8, 28), owner, 1, colour)
 	Pixel.text(self, r.position + Vector2(8, 42), _way(), 1, Holo.ORANGE)
+	if economy != null:
+		_bookmark(keep_rect().position + Vector2(6, 3), Holo.CREAM, kept() >= 0)
 	if picking != "":
 		_button(course_rect(), picking, pick_anywhere or atlas.settled(selected))
 		return
@@ -405,6 +969,9 @@ func _draw_info() -> void:
 func _way() -> String:
 	if selected == here:
 		return "YOU ARE HERE."
+	if atlas.long_way(here, selected):
+		var far := atlas.distance(here, selected)
+		return "%d LY. ABOUT %d JUMPS, %d REFUELS" % [roundi(far), atlas.jumps_about(here, selected), ceili(far / Economy.TANK)]
 	var path := atlas.plot(here, selected)
 	if path.is_empty():
 		return "OUT OF REACH."

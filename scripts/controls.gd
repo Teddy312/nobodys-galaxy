@@ -11,6 +11,8 @@ const AIM_TIME := 0.45      ## the same two for a tap out of the window, where t
 const AIM_SLOP := 54.0      ## thumb also steers and is rarely quite still
 const PLACE_REACH := 30.0   ## art pixels round a small or far off thing that still hit it
 const EDGE := 16            ## art pixels of picture mirrored past its edges, for when it moves
+const LINE_UP := 0.1         ## radians off the star the drive will still start at
+const HOLD := 0.2            ## and how far the nose may wander while it winds up
 
 var flight: Flight
 var tuning: Tuning
@@ -47,6 +49,11 @@ var jumping := 0.0          ## seconds left in a gate tunnel
 var course_text := ""
 var jump_ly := 0.0          ## how long the next jump is, or zero when there is none
 var fuel := 0.0
+var jump_aim := Vector3.ZERO ## the way to the star the drive would jump to
+var jump_name := ""
+var sling_ly := 0.0       ## how far a slingshot from here would throw you, or zero
+var hole_at := 1.0e12     ## radii out from a black hole
+var charging := 0.0       ## seconds before the drive fires
 var jump: Callable
 var _swipe_y := 0.0
 var _swipe_time := 0.0
@@ -168,7 +175,7 @@ func press(finger: int, at: Vector2) -> void:
 		return
 	if jump_shown() and Cockpit.JUMP_HIT.grow(3).has_point(art):
 		var no := jump_blocked()
-		if no == "":
+		if no == "" or charging > 0.0:
 			jump.call()
 		else:
 			combat.say(no)
@@ -257,13 +264,26 @@ func jump_shown() -> bool:
 	return jump_ly > 0.0 and cruise_shown() and not cruise.active() and not docking.can_hail(flight)
 
 
-func jump_blocked() -> String:
+## Deep enough by a black hole that the jump would be thrown further.
+func slinging() -> bool:
+	return sling_ly > 0.0 and hole_at < BlackHoles.SLING
+
+
+## How far the nose is off the star, in radians.
+func off_star() -> float:
+	return 0.0 if jump_aim == Vector3.ZERO else flight.forward().angle_to(jump_aim)
+
+
+## Why the drive will not fire here, or "". `slack` is how far off the star it allows.
+func jump_blocked(slack := LINE_UP) -> String:
 	if combat.fighting() or combat.countdown >= 0.0:
 		return "NOT UNDER FIRE"
-	if jump_ly > fuel:
+	if (Atlas.JUMP_MAX if slinging() else jump_ly) > fuel:
 		return "NOT ENOUGH FUEL"
 	if flight.position.distance_to(docking.mouth()) < 1500.0 or flight.position.distance_to(docking.picket()) < 800.0:
 		return "TOO CLOSE TO THE STATION"
+	if off_star() > slack:
+		return "LINE UP WITH THE STAR" if charging <= 0.0 else "OFF THE STAR: DRIVE STOPPED"
 	return ""
 
 
@@ -727,7 +747,16 @@ func _draw_hud() -> void:
 			draw_rect(Rect2(144, top_row() + 179, 72, 13), Color(Holo.INK, 0.75))
 			Pixel.centred(self, Vector2(180, top_row() + 186), "FUEL %d/%d" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
 	if jump_shown():
-		_button(Cockpit.JUMP_HIT, "JUMP %d LY" % ceili(jump_ly), Holo.CYAN if jump_blocked() == "" else Holo.DIM)
+		if charging > 0.0:
+			Pixel.centred(self, Vector2(180, top_row() + 132), "JUMP DRIVE CHARGING %d" % ceili(charging), 1, Holo.GREEN)
+			draw_rect(Rect2(120, top_row() + 139, 120, 5), Color(Holo.GREEN, 0.18))
+			draw_rect(Rect2(120, top_row() + 139, roundf(120.0 * (1.0 - charging / Main.CHARGE_TIME)), 5), Holo.GREEN)
+			_button(Cockpit.JUMP_HIT, "STOP DRIVE", Holo.ORANGE)
+		else:
+			if jump_blocked() == "LINE UP WITH THE STAR":
+				Pixel.centred(self, Vector2(180, top_row() + 162), "LINE UP WITH THE STAR", 1, Holo.CYAN)
+			var text := "SLING %d LY" % ceili(sling_ly) if slinging() else "JUMP %d LY" % ceili(jump_ly)
+			_button(Cockpit.JUMP_HIT, text, Holo.DIM if jump_blocked() != "" else Holo.ORANGE if slinging() else Holo.CYAN)
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
 		Pixel.centred(self, Vector2(180, top_row() + 158), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
@@ -816,6 +845,29 @@ func _mark_range(place: String) -> float:
 	if place == "front":
 		return 1500.0
 	return 40.0 if docking.system.sites.has(place) else Docking.HAIL_RANGE
+
+
+## The star the drive is to jump to: a point of light in brackets, or an arrow to it.
+func _draw_star_mark() -> void:
+	var color := Holo.GREEN if off_star() <= (HOLD if charging > 0.0 else LINE_UP) else Holo.CYAN
+	var far := flight.position + jump_aim * 10000.0
+	var seen: Variant = _project(far)
+	if seen == null or not sight_rect().has_point(seen):
+		_pointer(far, color)
+		return
+	_art_space()
+	var p := (to_art(seen) - sway.offset).round()
+	# The star itself brightens as the drive winds up.
+	var glow := 0.0 if charging <= 0.0 else 1.0 - charging / Main.CHARGE_TIME
+	draw_circle(p, 2.5 + glow * 5.0, Color(1.0, 0.97, 0.88, 0.35))
+	draw_rect(Rect2(p - Vector2(1, 1), Vector2(3, 3)), Color(1.0, 0.98, 0.92))
+	for ray in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		draw_line(p + ray * 2, p + ray * (6.0 + glow * 14.0), Color(1.0, 0.95, 0.85, 0.7), 1)
+	var out := 13.0 - glow * 4.0
+	for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		draw_line(p + corner * out, p + corner * out - Vector2(corner.x * 5, 0), color, 1)
+		draw_line(p + corner * out, p + corner * out - Vector2(0, corner.y * 5), color, 1)
+	Pixel.centred(self, p + Vector2(0, out + 8), jump_name, 1, color)
 
 
 ## A diamond on the place you are heading for, since it is too far to see.
@@ -1036,6 +1088,8 @@ func _draw_window_marks() -> void:
 			_draw_course_mark(heading)
 		if docking.system.marked and heading != "distress":
 			_draw_course_mark("distress", Holo.RED)
+	if jump_shown() and not docking.leaving and not docking.cleared and not combat.fighting():
+		_draw_star_mark()
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_art_space()
 	damage.draw_glass(self, combat, firing)

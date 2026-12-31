@@ -23,6 +23,9 @@ func _process(_delta: float) -> void:
 
 func _draw() -> void:
 	var camera := space.camera
+	# A black hole throws no flare.
+	if space.docking.system.hole:
+		return
 	var sun := space.docking.system.local("sun") - camera.position
 	var dir := sun.normalized()
 	var facing := -camera.global_basis.z.dot(dir)

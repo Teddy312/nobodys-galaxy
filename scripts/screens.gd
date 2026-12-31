@@ -83,7 +83,11 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy, cruise: Cruise) -> void:
 	clear(on, size)
 	var to: String = cruise.target if cruise.active() else economy.usual_course()
-	Pixel.centred(on, Vector2(size.x / 2.0, 22), StarSystem.NAMES[to], 1, Holo.LIGHT)
+	var title: String = StarSystem.NAMES[to]
+	# A star with only a number has a long one: its worlds keep just their own.
+	if Pixel.width(title, 1) > size.x - 4.0 and title.begins_with("NG "):
+		title = "WORLD %s" % title.get_slice(" ", 2)
+	Pixel.centred(on, Vector2(size.x / 2.0, 22), title, 1, Holo.LIGHT)
 	var c := Vector2(size.x / 2.0, 46)
 	on.draw_arc(c, 15, 0, TAU, 24, Holo.ORANGE, 2)
 	on.draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Holo.ORANGE)
@@ -257,7 +261,7 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			for ship: Market.Ship in economy.market.own_ships():
 				var doing := "WAITING"
 				if ship.state != Trade.State.PORT:
-					doing = "TO %s" % economy.market.atlas.stars[ship.dest].name.to_upper()
+					doing = "TO %s" % economy.market.atlas.star(ship.dest).name.to_upper()
 				rows.append([ship.name.left(14), Holo.CREAM])
 				rows.append([" " + doing.left(13), Holo.BLUE])
 			_lines(on, rows.slice(0, 8))
