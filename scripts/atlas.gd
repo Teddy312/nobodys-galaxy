@@ -190,7 +190,7 @@ func gates(id: int) -> Array:
 func _link_gates() -> void:
 	var all := stars.filter(func(s: GalaxyMap.Star) -> bool: return s.owner >= 0)
 	for s: GalaxyMap.Star in all:
-		_gates[s.id] = s.links.filter(func(other: int) -> bool: return settled(other))
+		_gates[s.id] = s.links.filter(func(other: int) -> bool: return stars[other].owner >= 0)
 	# Every settled system must be reachable: join any island to its nearest neighbour.
 	while true:
 		var seen := _spread(all[0].id)
