@@ -38,6 +38,12 @@ const WARSHIP := {HULL: 20.0, WEAPONS: 8.0, FUEL: 8.0, ELECTRONICS: 3.0}
 ## Units all the navies ask of their yards in a minute, for sizing the works.
 const NAVY_PER_MINUTE := 0.6
 
+const WORKS_PRICE := 150.0    ## what a power pays to put up new works
+const WORKS_AT_A_PORT := 3
+const SHORT_ENOUGH := 0.12    ## share of a good its people go without before it acts
+const REPAIR_HULL := 80.0     ## hull parts to rebuild a wrecked station
+const REPAIR_UNAIDED := 3000.0  ## minutes it takes survivors to do it with nothing
+
 ## How full a shelf is kept. A price is normal at Economy.USUAL, so much is cheap.
 const MADE_HERE := 115.0
 const PUT_IN := 65.0        ## something the works here are fed with

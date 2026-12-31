@@ -210,8 +210,8 @@ func _begin(fresh: Economy) -> void:
 	_name_places(economy.system)
 	var market := Market.new(atlas)
 	market.history = history
-	history.yards = true
 	economy.join(market)
+	market.attach(history)
 	economy.open_ports()
 	# The freighters did not stop while the game was closed.
 	if not economy.history.is_empty():
@@ -396,6 +396,14 @@ func _read_war() -> void:
 		if f.star == economy.system:
 			here = f
 	front = here
+	# Raiders about make their presence felt on the lanes.
+	var raider: int = history.raided().get(economy.system, -1)
+	var name := "" if raider < 0 else side_name(raider)
+	if name != economy.trade.raiders:
+		economy.trade.raiders = name
+		if name != "":
+			economy.trade.raid_in = minf(economy.trade.raid_in, 40.0)
+			combat.say("%s RAIDERS ARE HUNTING SHIPPING HERE" % name, 5.0)
 	var holder := atlas.holder(economy.system)
 	economy.war = 1.0 if not front.is_empty() else 0.5 if holder >= 0 and not history.sim.factions[holder].wars.is_empty() else 0.0
 

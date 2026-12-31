@@ -299,10 +299,18 @@ func _guard(f: Faction) -> Array:
 	return Warship.count(f.navy).map(func(n: int) -> int: return ceili(n * 0.7 / maxi(1, f.wars.size())))
 
 
+## The raiding parties out just now: star -> the power they belong to.
+func raided() -> Dictionary:
+	var out := {}
+	for raid in sim.raids:
+		out[raid.target] = raid.faction
+	return out
+
+
 ## Every warship a power has, at home and away: [corvettes, frigates, capital ships].
 func navy(power: int) -> Array:
 	var all: Array = sim.factions[power].navy.duplicate()
-	for fleet in sim.fleets:
+	for fleet in sim.fleets + sim.raids:
 		if fleet.faction == power:
 			all.append_array(fleet.hulls)
 	return Warship.count(all)
