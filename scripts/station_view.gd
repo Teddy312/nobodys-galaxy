@@ -22,6 +22,7 @@ var _drivers: Array = []
 var _engines: Array[Node3D] = []
 var _trails: Array[Node3D] = []
 var _looks: Array[String] = []   ## what each ship is drawn as
+var _shadows: Array[MeshInstance3D] = []
 var _design: Port
 var _outside: Node3D             ## the model
 var _wheel: Node3D
@@ -56,6 +57,7 @@ func _build(design: Port) -> void:
 	_trails.clear()
 	_states.clear()
 	_looks.clear()
+	_shadows.clear()
 	_jumps.clear()
 	ship_nodes.clear()
 	_drum = null
@@ -117,20 +119,21 @@ func _repaint(sign: MeshInstance3D, words: String, color: Color) -> void:
 
 ## Rows of little windows painted on a wall.
 func _windows(wall: Color, lit: Array, share: float, size: int = 64) -> ImageTexture:
-	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
+	# See-through marks which dots are lit, and so take no shade.
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	for y in size:
 		for x in size:
-			img.set_pixel(x, y, wall * _rng.randf_range(0.86, 1.06))
+			img.set_pixel(x, y, Color(wall * _rng.randf_range(0.86, 1.06), 0.0))
 	for y in range(3, size - 2, 8):
 		for x in range(2, size - 2, 5):
-			var color: Color = lit[_rng.randi() % lit.size()] if _rng.randf() < share else wall.darkened(0.55)
+			var color: Color = lit[_rng.randi() % lit.size()] if _rng.randf() < share else Color(wall.darkened(0.55), 0.0)
 			for dx in 3:
 				for dy in 2:
 					img.set_pixel(x + dx, y + dy, color)
 	# Plate seams.
 	for i in size:
-		img.set_pixel(i, 0, wall.darkened(0.45))
-		img.set_pixel(0, i, wall.darkened(0.45))
+		img.set_pixel(i, 0, Color(wall.darkened(0.45), 0.0))
+		img.set_pixel(0, i, Color(wall.darkened(0.45), 0.0))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -162,11 +165,13 @@ func _holed(kit: MeshKit, z: float, low: Vector2, high: Vector2, hole: Vector2, 
 func _build_hangar() -> void:
 	# Small stations are slimmer than their hangar, so its walls stick out of the
 	# hull and are drawn from everywhere. What is in it is not.
-	var walls := MeshKit.new(34.0)
-	var deck := MeshKit.new(16.0)
-	var ceiling := MeshKit.new(20.0)
-	var town := MeshKit.new(34.0)
-	var trim := MeshKit.new(20.0)
+	var lamplight := HangarLight.station.bind(_design.tunnel)
+	var walls := MeshKit.new(34.0, lamplight, 17.0)
+	var outer := MeshKit.new(34.0)
+	var deck := MeshKit.new(16.0, lamplight, 14.0)
+	var ceiling := MeshKit.new(20.0, lamplight, 40.0)
+	var town := MeshKit.new(34.0, lamplight, 24.0)
+	var trim := MeshKit.new(20.0, lamplight, 40.0)
 	var glow := MeshKit.new()
 	var wall := Color("#aab4cc")
 	var half := Port.HALL_HALF
@@ -199,10 +204,23 @@ func _build_hangar() -> void:
 	ceiling.quad(Vector3(-half, top, start), Vector3(half, top, start), Vector3(half, top, end), Vector3(-half, top, end),
 		Color("#707c9c"), Vector3.DOWN)
 
-	# Where the box shows outside, its roof and belly are windowed like its sides.
-	for y in [floor - 0.6, top + 0.6]:
-		walls.quad(Vector3(-half, y, start), Vector3(half, y, start), Vector3(half, y, end), Vector3(-half, y, end),
+	# Where the box shows outside, it is windowed all round and lit from space,
+	# just outside the faces the hangar lights.
+	var skin := 0.6
+	for y in [floor - skin, top + skin]:
+		outer.quad(Vector3(-half, y, start), Vector3(half, y, start), Vector3(half, y, end), Vector3(-half, y, end),
 			wall, Vector3.UP if y > 0.0 else Vector3.DOWN)
+	for x in [-half - skin, half + skin]:
+		outer.quad(Vector3(x, floor, start), Vector3(x, top, start), Vector3(x, top, end), Vector3(x, floor, end),
+			wall, Vector3(signf(x), 0, 0))
+	outer.quad(Vector3(-half, floor, end + skin), Vector3(half, floor, end + skin), Vector3(half, top, end + skin),
+		Vector3(-half, top, end + skin), wall, Vector3.BACK)
+	_holed(outer, start - skin, Vector2(-half, floor), Vector2(half, top), door, wall, Vector3.FORWARD)
+	# The floodlamps the light on the deck comes from.
+	for x: float in HangarLight.LAMPS_X:
+		for z: float in HangarLight.LAMPS_Z:
+			glow.box(Vector3(x, top - 6.0, z), Vector3(13, 1.0, 13), Color("#fff0cc"))
+			Glow.add(interior, Color(1.0, 0.85, 0.6, 0.35), 34.0, Vector3(x, top - 8.0, z))
 
 	# Decks of galleries round the walls, where the people of the station look out.
 	var length := end - start
@@ -234,10 +252,6 @@ func _build_hangar() -> void:
 				town.box(Vector3(x, floor + tall / 2.0, z + into), Vector3(18, tall, deep), Color("#c0c6dc"))
 				glow.box(Vector3(x, floor + tall + 0.6, z + into), Vector3(18.4, 1.0, deep + 0.4),
 					Color("#ffb340") if i % 2 else Color("#58d6ff"))
-	# Pools of light on the deck.
-	for z in [215.0, 365.0, 515.0, 665.0]:
-		for x in [-91.0, 0.0, 91.0]:
-			_pool(Vector3(x, floor + 0.9, z), 66.0)
 	# Stacked cargo along both sides.
 	var paints := [Color("#c8702c"), Color("#3f7fb8"), Color("#8a9a52"), Color("#b0483c"), Color("#9aa0ac")]
 	for x in [-half + 18.0, half - 18.0]:
@@ -253,9 +267,10 @@ func _build_hangar() -> void:
 			trim.box(Vector3(x, top - 22.0, z), Vector3(1, 20, 1), Color("#5c6478"))
 			trim.box(Vector3(x, top - 34.0, z), Vector3(9, 5.8, 13), paints[_rng.randi() % paints.size()])
 
-	var lit := MeshKit.material(_windows(Color("#3d4566"), [Color("#ffd58a"), Color("#fff0c8"), Color("#9fe8ff"), Color("#ffa060")], 0.55))
+	var lit := HangarLight.windows(_windows(Color("#3d4566"), [Color("#ffd58a"), Color("#fff0c8"), Color("#9fe8ff"), Color("#ffa060")], 0.55))
 	var metal := MeshKit.material(_plates(Color("#e0e4ee")))
 	walls.add_to(shell, lit)
+	outer.add_to(shell, lit)
 	deck.add_to(shell, MeshKit.material(_plates(Color("#9aa0b0"))))
 	ceiling.add_to(shell, metal)
 	town.add_to(interior, lit)
@@ -280,22 +295,8 @@ func _build_hangar() -> void:
 			Glow.add(interior, Color(1.0, 0.82, 0.55, 0.16), 60.0, Vector3(x, top - 10.0, z))
 
 
-## A warm circle of light lying on the deck.
-func _pool(at: Vector3, across: float) -> void:
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * across
-	quad.orientation = PlaneMesh.FACE_Y
-	var mi := MeshInstance3D.new()
-	mi.mesh = quad
-	var m := Glow.material(Color(1.0, 0.82, 0.55, 0.2)).duplicate() as StandardMaterial3D
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
-	mi.material_override = m
-	mi.position = at
-	interior.add_child(mi)
-
-
 func _build_pads() -> void:
-	var paint := MeshKit.new()
+	var paint := MeshKit.new(1.0, HangarLight.station.bind(_design.tunnel), 14.0)
 	var glow := MeshKit.new()
 	for i in _design.pad_count():
 		var at := _design.pad_at(i)
@@ -333,7 +334,7 @@ func _build_drum() -> void:
 
 	var door := _design.door
 	var deep := _design.tunnel
-	var walls := MeshKit.new(34.0)
+	var walls := MeshKit.new(34.0, _drum_light, 40.0)
 	var glow := MeshKit.new()
 	for x in [-door.x, door.x]:
 		walls.quad(Vector3(x, -door.y, 0), Vector3(x, door.y, 0), Vector3(x, door.y, deep), Vector3(x, -door.y, deep),
@@ -359,6 +360,11 @@ func _build_drum() -> void:
 	welcome.rotation.y = PI
 
 
+## The drum's light, on the still parts round its way in.
+func _drum_light(p: Vector3, n: Vector3) -> Color:
+	return HangarLight.drum(p - Vector3(0, 0, Port.HUB_DOOR), n)
+
+
 ## The drum's front wall has a round opening far bigger than the way in. This still
 ## wall fills the rest of it.
 func _build_hub_wall() -> void:
@@ -370,7 +376,7 @@ func _build_hub_wall() -> void:
 	for i in 48:
 		turns.append(TAU * i / 48.0)
 	turns.sort()
-	var plates := MeshKit.new(90.0)
+	var plates := MeshKit.new(90.0, _drum_light, 30.0)
 	var frame := MeshKit.new()
 	for i in turns.size():
 		var a := Vector2.from_angle(turns[i])
@@ -438,6 +444,11 @@ func _build_ships() -> void:
 		_engines.append(Glow.add(node, Color(1.0, 0.7, 0.3, 0.7), 7.0 if ship.kind < 2 else 12.0))
 		_trails.append(Trail.add(node, Color(1.0, 0.6, 0.25), 2.4 if ship.kind < 2 else 4.0, 110.0))
 		ship_nodes.append(node)
+		if not _design.hub():
+			var under := HangarLight.shadow()
+			under.visible = false
+			interior.add_child(under)
+			_shadows.append(under)
 		_states.append(ship.state)
 		_looks.append("")
 	if _design.hub():
@@ -450,6 +461,29 @@ func _build_ships() -> void:
 		interior.add_child(giant)
 		giant.position = Vector3(-90.0 if i == 0 else 90.0, 14, Port.HALL_END - 36.0)
 		giant.rotation.y = PI / 2.0
+		var under := HangarLight.shadow()
+		var size: Vector3 = giant.basis * (baked.mesh as Mesh).get_aabb().size
+		under.position = Vector3(giant.position.x, Port.FLOOR + 0.9, giant.position.z)
+		under.scale = Vector3(absf(size.x) * 1.2, 1.0, absf(size.z) * 1.6)
+		interior.add_child(under)
+
+
+## The dark patch under a ship in the hall, fainter and wider the higher it is.
+func _shade(i: int, node: Node3D) -> void:
+	var under := _shadows[i]
+	var at := node.position
+	var height := at.y - Port.FLOOR
+	under.visible = node.visible and at.z > _design.tunnel and height < 45.0 \
+		and absf(at.x) < Port.HALL_HALF and height > 0.0
+	if not under.visible:
+		return
+	var mesh := (node as MeshInstance3D).mesh
+	var size: Vector3 = mesh.get_aabb().size if mesh != null else Vector3(20, 8, 20)
+	var wide := 1.0 + height / 40.0
+	under.position = Vector3(at.x, Port.FLOOR + 0.95, at.z)
+	under.rotation.y = node.basis.get_euler().y
+	under.scale = Vector3(size.x * 1.25 * wide, 1.0, size.z * 1.25 * wide)
+	under.transparency = clampf((height - 10.0) / 35.0, 0.0, 1.0)
 
 
 ## Another caller, or another system's: draw it as what it now is.
@@ -549,6 +583,8 @@ func update(delta: float) -> void:
 		node.visible = ship.state != Traffic.State.AWAY and (interior.visible or ship.at.z < _design.tunnel)
 		node.position = ship.position
 		node.basis = ship.basis
+		if not _design.hub():
+			_shade(i, node)
 		var engine := _engines[i]
 		engine.visible = ship.state != Traffic.State.PARKED
 		_trails[i].visible = engine.visible and ship.at.z < -40.0

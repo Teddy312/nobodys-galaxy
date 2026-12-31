@@ -15,29 +15,61 @@ const FACES := 12
 const HOLE := 222.0             ## the round opening in the front cap
 const PAD_Z := [-1840.0, -1570.0, -1300.0, -1030.0]
 
+const FINE := 48.0               ## longest side of a floor face, to hold its light
+const COARSE := 140.0            ## and of anything else
+
+static var _built := {}          ## drums already put together, by which pads are empty
+
 var _rng := RandomNumberGenerator.new()
 
 
-## Lit from the axis, so every side of the drum looks the same as it turns.
+## Lit by the hangar's lamps, each face cut small enough to hold their pools.
 func tri(a: Vector3, b: Vector3, c: Vector3, color: Color, inside: Vector3, kind := "panel") -> void:
 	var n := (b - a).cross(c - a)
 	if n.length() < 0.00001:
 		return
 	n = n.normalized()
-	var mid := (a + b + c) / 3.0
-	if n.dot(mid - inside) < 0.0:
+	if n.dot((a + b + c) / 3.0 - inside) < 0.0:
 		n = -n
-	var lit := 1.0
-	if kind != "glow":
-		var inward := -Vector3(mid.x, mid.y, 0).normalized()
-		lit = 0.55 + 0.5 * maxf(n.dot(inward), 0.0) + 0.22 * maxf(-n.z, 0.0) + 0.08 * maxf(n.z, 0.0)
 	var st := _tool(kind)
 	var axis := n.abs().max_axis_index()
-	for v: Vector3 in [a, b, c]:
-		var uv := Vector2(v.x, v.z) if axis == 1 else (Vector2(v.z, v.y) if axis == 0 else Vector2(v.x, v.y))
-		st.set_color(Color(color.r * lit, color.g * lit, color.b * lit))
-		st.set_uv(uv / uv_scale)
-		st.add_vertex(v)
+	if kind == "glow":
+		for v: Vector3 in [a, b, c]:
+			_corner_of(st, v, color, axis)
+		return
+	var mid := (a + b + c) / 3.0
+	var floorish := Vector2(mid.x, mid.y).length() > RADIUS - 12.0
+	_cut(st, a, b, c, n, color, axis, FINE if floorish else COARSE)
+
+
+func _corner_of(st: SurfaceTool, v: Vector3, color: Color, axis: int) -> void:
+	var uv := Vector2(v.x, v.z) if axis == 1 else (Vector2(v.z, v.y) if axis == 0 else Vector2(v.x, v.y))
+	st.set_color(color)
+	st.set_uv(uv / uv_scale)
+	st.add_vertex(v)
+
+
+## Halves the longest side until all are short, then lights the corners.
+func _cut(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3, color: Color, axis: int, limit: float) -> void:
+	var ab := a.distance_squared_to(b)
+	var bc := b.distance_squared_to(c)
+	var ca := c.distance_squared_to(a)
+	if maxf(ab, maxf(bc, ca)) <= limit * limit:
+		for v: Vector3 in [a, b, c]:
+			var light := HangarLight.drum(v, n)
+			_corner_of(st, v, Color(color.r * light.r, color.g * light.g, color.b * light.b).clamp(), axis)
+	elif ab >= bc and ab >= ca:
+		var m := (a + b) / 2.0
+		_cut(st, a, m, c, n, color, axis, limit)
+		_cut(st, m, b, c, n, color, axis, limit)
+	elif bc >= ca:
+		var m := (b + c) / 2.0
+		_cut(st, a, b, m, n, color, axis, limit)
+		_cut(st, a, m, c, n, color, axis, limit)
+	else:
+		var m := (c + a) / 2.0
+		_cut(st, a, b, m, n, color, axis, limit)
+		_cut(st, m, b, c, n, color, axis, limit)
 
 
 ## A spot on floor strip k: u across it, height above it, z along the drum.
@@ -78,6 +110,10 @@ func _pad(k: int, z: float, number: int) -> void:
 	for s in [-1.0, 1.0]:
 		_mark(k, s * 14, z, 4.0, 46.0, HULL, 2.5)
 	_mark(k, 0, z, 28.0, 4.0, HULL, 2.5)
+	# Lamp masts at two corners, for the pool of light the pad stands in.
+	for s in [-1.0, 1.0]:
+		_block(k, s * (half.x + 2), z - s * (half.y - 4), Vector3(2.5, 30, 2.5), DARK)
+		_block(k, s * (half.x - 1), z - s * (half.y - 4), Vector3(10, 4, 7), WARM, 30.0, "glow")
 
 
 func _shell() -> void:
@@ -149,6 +185,9 @@ func _ends() -> void:
 
 ## The whole drum. "empty" pads are left free, as [strip, row].
 func build(empty := []) -> Node3D:
+	var key := str(empty)
+	if _built.has(key):
+		return _built[key].duplicate()
 	_rng.seed = 5
 	sunlit = false
 	uv_scale = 90.0
@@ -161,6 +200,7 @@ func build(empty := []) -> Node3D:
 	drum.name = "Hangar"
 	var small := Starter.new().build()
 	var big := Heavy.new().build()
+	var shadows: Array[Transform3D] = []
 	for k in FACES:
 		for i in PAD_Z.size():
 			# The same pattern every quarter turn.
@@ -174,6 +214,20 @@ func build(empty := []) -> Node3D:
 			var basis := Basis(up.cross(-nose), up, -nose)
 			ship.transform = Transform3D(basis, _at(k, 0, 24.0 if heavy else 6.0, PAD_Z[i]))
 			drum.add_child(ship)
+			var size := Vector3(58, 1, 70) if heavy else Vector3(34, 1, 44)
+			shadows.append(Transform3D(Basis(up.cross(Vector3.BACK), up, Vector3.BACK).scaled_local(size),
+				_at(k, 0, 2.8, PAD_Z[i])))
 	small.free()
 	big.free()
-	return drum
+	var many := MultiMesh.new()
+	many.transform_format = MultiMesh.TRANSFORM_3D
+	many.mesh = HangarLight.shadow_mesh()
+	many.instance_count = shadows.size()
+	for i in shadows.size():
+		many.set_instance_transform(i, shadows[i])
+	var under := MultiMeshInstance3D.new()
+	under.multimesh = many
+	under.material_override = HangarLight.shadow_material()
+	drum.add_child(under)
+	_built[key] = drum
+	return drum.duplicate()
