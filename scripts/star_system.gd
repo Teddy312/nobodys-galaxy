@@ -39,6 +39,7 @@ var marked := false             ## someone is there
 var wild := false               ## nobody has settled here: no stations and no gates
 var places := {}                ## name -> what it is and where, round its parent
 var sites := {}                 ## things adrift: name -> {"by": world, "offset"}
+var belt := 0.0                 ## how far out the asteroid belt runs, 0 for none
 
 
 func _init() -> void:
@@ -157,12 +158,30 @@ func _round_parent(p: Dictionary) -> PackedFloat64Array:
 		u * sin(p.node) + v * cos(p.tilt) * cos(p.node)])
 
 
-## Which way a world is turned just now. Moons keep one face to what they circle.
+## A place in the asteroid belt to make for.
+func set_belt(number: int) -> void:
+	if belt <= 0.0:
+		return
+	var angle := (number % 3600) / 3600.0 * TAU
+	sites["belt"] = {"by": "sun", "offset": PackedFloat64Array([cos(angle) * belt, 0.0, sin(angle) * belt])}
+	NAMES["belt"] = "ASTEROID BELT"
+
+
+## Whether somewhere, measured as the ship is, lies among the rocks of the belt.
+func in_belt(at: Vector3) -> bool:
+	if belt <= 0.0:
+		return false
+	var from := at - local("sun")
+	return absf(Vector2(from.x, from.z).length() - belt) < 0.06 * AU and absf(from.y) < 0.02 * AU
+
+
+## Which way a world is turned just now. Moons keep one face to what they circle, and
+## so does a world marked "locked".
 func turn(name: String) -> Basis:
 	if not places.has(name):
 		return Basis.IDENTITY
 	var p: Dictionary = places[name]
-	if p.kind == "moon":
+	if p.kind == "moon" or p.has("locked"):
 		var face := offset_between(p.parent, name).normalized()
 		var up := Vector3(sin(p.node) * sin(p.tilt), cos(p.tilt), -cos(p.node) * sin(p.tilt))
 		var side := face.cross(up).normalized()

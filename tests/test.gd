@@ -17,6 +17,15 @@ func run(f: Flight, seconds: float) -> void:
 		f.step(1.0 / 60.0)
 
 
+var _maps := {}
+
+
+func check_map(name: String) -> void:
+	if not _maps.has(name):
+		_maps[name] = true
+		check(load("res://art/worlds/%s.png" % name) != null, "there is a map of %s" % name)
+
+
 func _initialize() -> void:
 	_run_all.call_deferred()
 
@@ -1557,6 +1566,30 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	check(hubs == Atlas.HUBS and stations > 450 and stations < 560 and rocks > 360 and rocks < 440,
 		"eight hubs, about five hundred stations and four hundred outposts (%d, %d, %d)" % [hubs, stations, rocks])
 	check(apart, "every one of them is in its system, clear of the ground")
+	var bare := []
+	var kinds := {}
+	for star in atlas.stars:
+		for p: Dictionary in atlas.layout(star.id):
+			if p.radius > 0.0 and p.kind != "star":
+				if not p.has("look") or (p.kind == "moon") != (p.look in [Worlds.ICE_MOON, Worlds.VOLCANIC, Worlds.CRATERED, Worlds.LUMP]) and not p.has("map"):
+					bare.append("%s %s" % [star.name, p.label])
+				else:
+					kinds[p.look] = true
+				if p.has("map"):
+					check_map(p.map)
+		if star.name == "Sol":
+			var ours := StarSystem.new()
+			ours.build(atlas.layout(star.id))
+			ours.belt = atlas.belt(star.id)
+			ours.set_belt(77)
+			check(ours.belt > 2.0 * StarSystem.AU and ours.sites.has("belt"), "Sol has its asteroid belt to fly to")
+			ours.reframe("belt")
+			check(ours.in_belt(Vector3.ZERO) and not ours.in_belt(Vector3(0, 0.1 * StarSystem.AU, 0)), "and you know when you are in it")
+	check(bare.is_empty(), "every planet and moon has a look that suits it %s" % [bare.slice(0, 5)])
+	for kind in range(Worlds.LUMP + 1):
+		if not kinds.has(kind):
+			check(false, "no world anywhere has look %d" % kind)
+	StarSystem.NAMES = named
 	check(main.economy.system == home and Economy.PORT_SHORT.kestrel == "KESTREL", "a new pilot starts at Kestrel")
 	var sol: GalaxyMap.Star
 	var sirius: GalaxyMap.Star

@@ -356,7 +356,22 @@ func layout(id: int) -> Array:
 		var way := at(other) - at(id)
 		out.append(StarSystem.place("gate:%d" % other, "gate", "sun", mild * rng.randf_range(1.15, 1.7),
 			atan2(way.z, way.x), 0.0, "%s GATE" % stars[other].name.to_upper(), asin(way.y / way.length()) * 0.3))
+	Worlds.dress(out, hash("%d looks %d" % [seed_value, id]), look["class"], mild, settled(id),
+		id == home(), stars[id].name == "Sol" and id != home())
 	return out
+
+
+## How far from its sun a system's asteroid belt runs, or 0 if it has none.
+func belt(id: int) -> float:
+	var sun := 0
+	for i in SUNS.size():
+		if SUNS[i][0] == look(id)["class"]:
+			sun = i
+	var mild: float = [0.3, 0.7, 1.0, 1.7, 3.0][sun] * StarSystem.AU
+	if id == home():
+		mild = 0.92 * StarSystem.AU
+	return Worlds.belt(layout(id), hash("%d belt %d" % [seed_value, id]), mild,
+		stars[id].name == "Sol" and id != home())
 
 
 ## Our own system, with the planets where they are on the calendar's day: NASA's figures
