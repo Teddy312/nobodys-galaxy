@@ -15,6 +15,7 @@ var throttle := 0.5
 var stick := Vector2.ZERO    ## x: right is positive, y: nose up is positive
 var drifting := false
 var boost := 1.0             ## engine power: scales speed and turning
+var level_up := Vector3.UP   ## what the ship levels itself to: a ring's flat face in one
 
 var _turn := Vector2.ZERO
 
@@ -31,8 +32,8 @@ func step(delta: float) -> void:
 	basis = Basis(basis.x.normalized(), _turn.y * rate * delta) * basis
 
 	# Gently roll back to level, except when pointing nearly straight up or down.
-	var level := 1.0 - absf(forward().dot(Vector3.UP))
-	var tilt := asin(clampf(basis.x.dot(Vector3.UP), -1.0, 1.0))
+	var level := 1.0 - absf(forward().dot(level_up))
+	var tilt := asin(clampf(basis.x.dot(level_up), -1.0, 1.0))
 	basis = Basis(basis.z.normalized(), -tilt * level * minf(1.5 * delta, 1.0)) * basis
 	basis = basis.orthonormalized()
 

@@ -78,15 +78,15 @@ func shift(by: Vector3) -> void:
 
 
 ## A dented ball with flat faces, its light in the vertex colours.
-static func rock(shape: int, tint: Color) -> ArrayMesh:
+static func rock(shape: int, tint: Color, around := 14, down := 8) -> ArrayMesh:
 	var noise := FastNoiseLite.new()
 	noise.seed = shape
 	noise.frequency = 0.9
 	var ball := SphereMesh.new()
 	ball.radius = 1.0
 	ball.height = 2.0
-	ball.radial_segments = 14
-	ball.rings = 8
+	ball.radial_segments = around
+	ball.rings = down
 	var arrays := ball.get_mesh_arrays()
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]

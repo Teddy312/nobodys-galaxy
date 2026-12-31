@@ -249,11 +249,15 @@ func _world_of(place: String) -> String:
 	return ""
 
 
-## "CARGO POD OVER " or "WAR FLEETS AT ", when the GPS is after something adrift.
+## "CARGO POD OVER ", "WAR FLEETS AT " and so on, when the GPS is after something adrift.
 func _adrift() -> String:
 	var to := _gps_place()
 	if nodes.has(to) or _world_of(to) == "":
 		return ""
+	if to == "belt":
+		return "ASTEROID BELT, BY "
+	if to.begins_with("ring:"):
+		return "THE RINGS OF "
 	return "WAR FLEETS AT " if to == "front" else "CARGO POD OVER "
 
 

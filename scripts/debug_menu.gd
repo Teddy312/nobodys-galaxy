@@ -295,7 +295,10 @@ func teleport_to(place: String) -> void:
 	var cruise := game.cruise
 	game._shift(system.reframe(place))
 	var from: Vector3
-	if StarSystem.hangar(place):
+	if place.begins_with("ring:"):
+		# Right into it, just over the rocks, looking along the ring toward its planet.
+		from = cruise.centre(place)
+	elif StarSystem.hangar(place):
 		from = cruise.approach(place, Vector3.ZERO)
 	elif system.is_body(place):
 		# Far enough to see all of it, on the side the sun lights.
@@ -306,9 +309,18 @@ func teleport_to(place: String) -> void:
 	else:
 		from = cruise.centre(place) + system.offset_between("sun", place).normalized() * cruise.lock_of(place)
 	var aim := cruise.centre(place) - from
+	if place.begins_with("ring:"):
+		var world: String = system.sites[place].by
+		var inward := system.offset_between(world, place).normalized()
+		var round_it: Vector3 = system.ring_frame(world).y.cross(inward)
+		aim = (round_it * 0.75 + inward * 0.66).normalized() - system.ring_frame(world).y * 0.1
 	game._shift(system.reframe(place, from))
 	game.flight.position = Vector3.ZERO
-	game.flight.basis = Basis.looking_at(aim, Vector3.UP if absf(aim.normalized().y) < 0.98 else Vector3.RIGHT)
+	var upright := Vector3.UP if absf(aim.normalized().y) < 0.98 else Vector3.RIGHT
+	if place.begins_with("ring:"):
+		upright = system.ring_frame(system.sites[place].by).y
+		upright *= 1.0 if upright.y >= 0.0 else -1.0
+	game.flight.basis = Basis.looking_at(aim, upright)
 	game.flight.throttle = 0.0
 	game.flight.velocity = Vector3.ZERO
 	game.combat.say("TELEPORTED TO %s" % StarSystem.NAMES[place])
