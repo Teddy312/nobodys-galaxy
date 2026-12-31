@@ -29,6 +29,7 @@ var _towing := false
 const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0, "gate": 1500.0}
 const GATE_CATCH := 70.0         ## fly this close to the middle of the ring to go through
 const SCOOP_RATE := 4.0          ## light years of fuel a second
+const CHARGE_TIME := 10.0   ## seconds the jump drive takes to spool up
 const JUMP_TIME := 6.0           ## seconds in the tunnel
 const PATROL_REACH := 3500.0     ## Kestrel's patrol does not go further than this to fetch you
 const PATROL_AFTER := 6.0        ## seconds from the crime to the patrol's arrival
@@ -62,6 +63,7 @@ var company_list := CompanyList.new()
 var _port_wait := 0.0
 var port_real := true            ## tests of the station alone turn the market's ships off
 var jumping := 0.0               ## seconds left in the gate tunnel
+var charging := 0.0              ## seconds left before the jump drive fires
 var jump_to := -1
 var _by_gate := true             ## how the jump under way is made
 var patrol_due := -1.0
@@ -840,6 +842,7 @@ func set_course(to: int) -> void:
 		_forget_goal()
 	if to >= 0:
 		economy.picked = ""
+	stop_charging()
 	economy.course = to
 	star_map.course = to
 	_show_course()
@@ -857,6 +860,8 @@ func _show_course() -> void:
 	var path: Array = atlas.plot(economy.system, economy.course) if economy.course >= 0 else []
 	economy.by_gate = not path.is_empty() and atlas.gates(economy.system).has(path[0])
 	controls.jump_ly = 0.0
+	controls.jump_aim = Vector3.ZERO
+	controls.jump_name = ""
 	controls.course_text = ""
 	economy.next_gate = "gate:%d" % path[0] if economy.by_gate else ""
 	if path.is_empty():
@@ -867,26 +872,83 @@ func _show_course() -> void:
 		controls.course_text = "GATE TO %s  (%d)" % [name, legs]
 	else:
 		controls.jump_ly = atlas.distance(economy.system, path[0])
+		# A star is too far off to move as you fly: its direction is the galaxy's own.
+		controls.jump_aim = (atlas.at(path[0]) - atlas.at(economy.system)).normalized()
+		controls.jump_name = name
 		controls.course_text = "JUMP TO %s  (%d)" % [name, legs]
 
 
-## Into a ring, or the jump drive: the tunnel plays while the other side is got ready.
-## A ring leads where it leads; `through` says which. The drive follows the course.
+## Into a ring, or the jump drive. A ring leads where it leads; `through` says which.
+## The drive follows the course: line up with the star, and it spools up before it fires.
 func start_jump(by_gate := true, through := -1) -> void:
 	var path := atlas.plot(economy.system, economy.course) if economy.course >= 0 else []
 	if through >= 0:
 		path = [through]
 	if path.is_empty() or jumping > 0.0:
 		return
+	if by_gate:
+		_jump(true, path[0])
+		return
+	if charging > 0.0:
+		stop_charging("JUMP DRIVE STOPPED")
+		return
+	controls.fuel = economy.fuel
+	var no := controls.jump_blocked()
+	if no != "":
+		combat.say(no)
+		sound.play("deny")
+		return
+	charging = CHARGE_TIME
+	controls.charging = charging
+	sound.play("arm")
+
+
+func stop_charging(why := "") -> void:
+	if charging <= 0.0:
+		return
+	charging = 0.0
+	controls.charging = 0.0
+	if why != "":
+		combat.say(why)
+		sound.play("disarm")
+
+
+## The drive winds up while the nose stays on the star, then fires.
+func _charge(delta: float) -> void:
+	if charging <= 0.0:
+		return
+	if cruise.active() or docking.inside or docking.cleared:
+		stop_charging("JUMP DRIVE STOPPED")
+		return
+	var no := controls.jump_blocked(Controls.HOLD)
+	if no != "":
+		stop_charging(no)
+		return
+	var before := ceili(charging)
+	charging = maxf(charging - delta, 0.0)
+	controls.charging = charging
+	if charging > 0.0:
+		if ceili(charging) != before:
+			sound.play("click", 0.8, 1.0 + (CHARGE_TIME - charging) * 0.12)
+			Input.vibrate_handheld(30)
+		return
+	var path := atlas.plot(economy.system, economy.course) if economy.course >= 0 else []
+	if not path.is_empty() and not atlas.gates(economy.system).has(path[0]):
+		_jump(false, path[0])
+
+
+## The tunnel plays while the other side is got ready.
+func _jump(by_gate: bool, to: int) -> void:
+	stop_charging()
 	if not by_gate:
-		var ly := atlas.distance(economy.system, path[0])
+		var ly := atlas.distance(economy.system, to)
 		if ly > economy.fuel:
 			combat.say("NOT ENOUGH FUEL")
 			sound.play("deny")
 			return
 		economy.fuel -= ly
 	_by_gate = by_gate
-	jump_to = path[0]
+	jump_to = to
 	jumping = JUMP_TIME
 	controls.jumping = jumping
 	cruise.stop()
@@ -1197,6 +1259,7 @@ func _physics_process(delta: float) -> void:
 		economy.notes.clear()
 	controls.active = docking.phase == Docking.Phase.FREE
 	if docking.phase != Docking.Phase.FREE:
+		stop_charging()
 		_station_step(delta)
 		# Coming in and leaving, the station turns the ship; parked, all is still.
 		if docking.phase == Docking.Phase.PARKED:
@@ -1275,6 +1338,7 @@ func _physics_process(delta: float) -> void:
 		_gate()
 		_scoop(delta)
 		_jobs_step(delta)
+		_charge(delta)
 	_finished_jobs()
 	_follow_step()
 	_wing_step()
