@@ -252,6 +252,7 @@ func _run_all() -> void:
 	_test_economy()
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
+	await _test_job_list(main, c)
 	await _test_cruise(main, c)
 	await _test_debug(main, c)
 	await _test_history(main, c)
@@ -832,6 +833,8 @@ func _test_jobs(main: Node, c: Controls) -> void:
 	check(named.all(func(j: Economy.Job) -> bool: return j.target_name == StarSystem.NAMES[j.target]), "jobs name real worlds")
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("JOB BOARD")))
 	var headings := h.job_rows().filter(func(r: Dictionary) -> bool: return r.has("heading")).map(func(r: Dictionary) -> String: return r.heading)
+	# A war near the new galaxy's home adds the fleets' own offers above.
+	headings.erase("WAR FLEETS")
 	check(headings == ["COURIER", "HUNTING", "SCANNING", "RETRIEVAL"], "jobs are listed by sort")
 	var from := h.to_canvas(StationMenu.LIST.get_center())
 	h.press(from)
@@ -893,6 +896,75 @@ func _test_jobs(main: Node, c: Controls) -> void:
 	check(e.jobs.is_empty() and e.credits == money + scan.pay + fetch.pay, "both pay when handed in")
 	main.restart()
 	await process_frame
+
+
+## The list of jobs taken, and the GPS marked on the maps.
+func _test_job_list(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var atlas: Atlas = main.atlas
+	var list: JobList = main.job_list
+	var view: SystemMap = main.system_map
+	var home: int = e.system
+	var by_kind := {}
+	for i in e.boards["kestrel"].size():
+		by_kind[(e.boards["kestrel"][i] as Economy.Job).kind] = i
+	e.take(by_kind["HAUL"])
+	e.take(by_kind["FETCH"])
+	var haul: Economy.Job = e.jobs[0]
+	var fetch: Economy.Job = e.jobs[1]
+	main._place_pods()
+	main.launch()
+	for i in int(Docking.LIFT_TIME * 60) + 5:
+		main._physics_process(1.0 / 60.0)
+	main.docking.phase = Docking.Phase.FREE
+	main.docking.inside = false
+	main.docking.leaving = false
+	list.press(list.button_rect().get_center())
+	check(list.shown and c.map_open, "JOBS opens out in space")
+	list.press(list.gps_rect(1).get_center())
+	check(e.gps_on(fetch) and e.picked == fetch.pod() and list.note == "GPS SET.", "SET GPS leads to the job")
+	list.press(list.close_rect().get_center())
+	check(not list.shown and not c.map_open, "CLOSE goes back to the cockpit")
+	check(Screens.gps(main.space, e) == fetch.pod(), "the cockpit map marks it")
+	view.open(home)
+	check(view.gps() == fetch.target and view._adrift() == "CARGO POD OVER ", "the system map marks the world a pod hangs over")
+	view.close()
+
+	# The same job, but waiting in the next system.
+	var next: int = atlas.gates(home)[0]
+	fetch.system = next
+	list.press(list.button_rect().get_center())
+	list.press(list.gps_rect(1).get_center())
+	list.press(list.close_rect().get_center())
+	check(e.gps_on(fetch) and e.course == next, "a job far off sets the course")
+	check(main.star_map.target() == next, "the galaxy map marks its system")
+	check(Screens.gps(main.space, e) == "gate:%d" % next, "and the cockpit map marks the gate there")
+	view.open(next)
+	check(view.gps() == fetch.target, "its own system map marks the world")
+	view.close()
+	var war := Economy.Job.new()
+	war.kind = "WAR"
+	war.system = next
+	war.target = "front"
+	war.serial = 7
+	e.jobs.append(war)
+	e.goal_place = "front"
+	view.open(next)
+	var worlds := atlas.layout(next).filter(func(p: Dictionary) -> bool: return p.radius > 0.0 and p.kind != "star")
+	check(view.gps() == worlds[7 % worlds.size()].name and view._adrift() == "WAR FLEETS AT ", "and where far war fleets gather")
+	view.close()
+
+	# A course by drive has nothing here to mark.
+	e.picked = ""
+	e.by_gate = false
+	check(Screens.gps(main.space, e) == "" and main.star_map.target() == next, "a jump by drive marks only the star")
+	e.jobs.clear()
+	list.press(list.button_rect().get_center())
+	await process_frame
+	list.press(list.close_rect().get_center())
+	await main.restart()
 
 
 func _tap_art(c: Controls, r: Rect2) -> void:
