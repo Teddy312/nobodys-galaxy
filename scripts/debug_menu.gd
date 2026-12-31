@@ -249,7 +249,7 @@ func fill_up() -> void:
 
 
 ## Day one again: the save is wiped, and with it the ship, the money, the jobs and
-## everything the galaxy has done since. The stars stay where they are.
+## everything the galaxy has done since. The stars stay; their history is new.
 func reset_galaxy() -> void:
 	close()
 	_free_ship()

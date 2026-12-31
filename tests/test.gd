@@ -275,6 +275,7 @@ func _run_all() -> void:
 	await _test_cruise(main, c)
 	await _test_debug(main, c)
 	await _test_history(main, c)
+	_test_fixed_stars()
 	_test_sway(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
@@ -2380,7 +2381,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	main.dock("picket")
 	check(main.docking.picket() == Vector3.ZERO and main.flight.position.length() < 500.0, "a game saved at the outpost comes back on its deck")
 	await main.restart()
-	check(main.economy.system == home, "a restart begins at home")
+	check(main.economy.system == main.atlas.home(), "a restart begins at home")
 
 
 func _test_system_map(main: Node, c: Controls) -> void:
@@ -2690,9 +2691,10 @@ func _test_debug(main: Node, c: Controls) -> void:
 	menu.press(DebugMenu.reset_rect().get_center())
 	menu.press(DebugMenu.confirm_rect().get_center())
 	main._physics_process(1.0 / 60.0)
-	check(not menu.shown and not c.map_open and main.docked and main.economy.system == home, "YES starts again, parked at home")
+	check(not menu.shown and not c.map_open and main.docked and main.economy.system == main.atlas.home(), "YES starts again, parked at home")
 	check(main.economy.credits == Economy.START_CREDITS and main.economy.jobs.is_empty() and main.economy.levels["HOLD"] == 0, "with a new pilot's ship and money")
-	check(main.atlas.sim.month == History.PRELUDE + 1 and main.economy.galaxy_seed == seed_was, "the same stars, with the history a new game starts with")
+	check(main.atlas.sim.month == 1 and main.economy.galaxy_seed != seed_was and main.economy.star_seed == Atlas.STARS and main.atlas.star_seed == Atlas.STARS,
+		"the same stars, with a new history just begun")
 	check(main.sky_rate == 1.0 and Engine.time_scale == 1.0 and not main.combat.invulnerable, "and every test switch off")
 	var saved := Economy.new(5)
 	saved.load_save(main.save_path)
@@ -2701,6 +2703,25 @@ func _test_debug(main: Node, c: Controls) -> void:
 
 
 ## Borders move, wars are fought, and the news of it has to travel to you.
+func _test_fixed_stars() -> void:
+	var a := Atlas.new(5, Atlas.STARS)
+	var b := Atlas.new(6, Atlas.STARS)
+	var same := true
+	for i in a.stars.size():
+		same = same and a.stars[i].name == b.stars[i].name and a.stars[i].pos == b.stars[i].pos \
+				and a.gates(i) == b.gates(i) if a.settled(i) else same
+	check(same and a.stars.size() == b.stars.size(), "every game has the same stars")
+	check(str(a.look(0)) == str(b.look(0)), "and the same worlds round them")
+	var homes := func(x: Atlas) -> Array: return x.sim.factions.map(func(f: Faction) -> int: return f.capital)
+	check(a.home() == b.home(), "a new pilot starts at the same home")
+	var moved := false
+	for seed in range(7, 12):
+		moved = moved or homes.call(Atlas.new(seed, Atlas.STARS)) != homes.call(a)
+	check(moved, "but the other powers change places")
+	var old := Atlas.new(11)
+	check(old.star_seed == 11 and old.stars[100].pos == Atlas.new(11, 11).stars[100].pos, "an older save keeps its own stars")
+
+
 func _test_history(main: Node, c: Controls) -> void:
 	await main.restart()
 	await process_frame
@@ -2709,7 +2730,11 @@ func _test_history(main: Node, c: Controls) -> void:
 	var e: Economy = main.economy
 	var sim := atlas.sim
 	var home: int = atlas.home()
-	check(sim.month == History.PRELUDE + 1 and not sim.expands, "a new game finds the galaxy already at it")
+	check(sim.month == 1 and not sim.expands, "a new game starts at the first turn")
+	h.hear(home, e.clock)
+	check(h.news.is_empty() and h.war_pairs().is_empty() and h.taken.is_empty() and h.known == h.held
+		and sim.factions.all(func(f: Faction) -> bool: return f.wars.is_empty() and f.truce.is_empty()),
+		"with no wars, no news and no system taken")
 	var settled := sim.map.stars.filter(func(s: GalaxyMap.Star) -> bool: return s.owner >= 0).map(
 		func(s: GalaxyMap.Star) -> int: return s.id)
 	var stations := str(atlas.ports(home))
@@ -2768,7 +2793,7 @@ func _test_history(main: Node, c: Controls) -> void:
 
 	# Saved and loaded, the galaxy carries on exactly as it would have.
 	main.save()
-	var again := Atlas.new(e.galaxy_seed)
+	var again := Atlas.new(e.galaxy_seed, e.star_seed)
 	var copy := History.new(again)
 	var loaded := Economy.new(3)
 	loaded.load_save(main.save_path)
@@ -2848,7 +2873,7 @@ func _test_history(main: Node, c: Controls) -> void:
 	main._galaxy_step()
 	check(Law.LAWGIVER == atlas.owner(home) and atlas.home() == home, "the law is the new holder's")
 	await main.restart()
-	check(main.history.sim.month == History.PRELUDE + 1, "starting over starts the galaxy over")
+	check(main.history.sim.month == 1 and main.history.news.is_empty() and main.history.war_pairs().is_empty(), "starting over starts the galaxy over")
 
 
 ## War fleets: find them, pick a side, win, get paid.

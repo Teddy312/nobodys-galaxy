@@ -218,9 +218,12 @@ func _begin(fresh: Economy) -> void:
 	economy.load_save(save_path)
 	if economy.galaxy_seed == 0:
 		economy.galaxy_seed = randi() % 1000000 + 1
+	if economy.star_seed == 0:
+		economy.star_seed = Atlas.STARS
 	# A galaxy that has already moved on is made afresh for another game.
-	if atlas == null or atlas.seed_value != economy.galaxy_seed or atlas.sim.month > 0:
-		atlas = Atlas.new(economy.galaxy_seed)
+	if atlas == null or atlas.seed_value != economy.galaxy_seed or atlas.star_seed != economy.star_seed \
+			or atlas.sim.month > 0:
+		atlas = Atlas.new(economy.galaxy_seed, economy.star_seed)
 	history = History.new(atlas)
 	if debug != null:
 		history.month_length = debug.month_length
@@ -275,12 +278,13 @@ func _begin(fresh: Economy) -> void:
 	docking.system.marked = false
 
 
+## Starting over: a new pilot, and the galaxy with a new history, never the last one again.
 func restart() -> void:
 	DirAccess.remove_absolute(save_path)
-	var galaxy := economy.galaxy_seed
 	Economy.PORTS = ["kestrel", "picket"]
 	var fresh := Economy.new()
-	fresh.galaxy_seed = galaxy
+	while fresh.galaxy_seed == 0 or fresh.galaxy_seed == economy.galaxy_seed:
+		fresh.galaxy_seed = randi() % 1000000 + 1
 	star_map.close()
 	system_map.close()
 	place_list.close()
@@ -671,7 +675,7 @@ func _salvage() -> void:
 ## The cargo pods you have been asked to bring back from this system.
 func _place_pods() -> void:
 	docking.system.sites = {}
-	docking.system.set_belt(hash("%d belt at %d" % [atlas.seed_value, economy.system]))
+	docking.system.set_belt(hash("%d belt at %d" % [atlas.star_seed, economy.system]))
 	docking.system.set_rings()
 	_place_front()
 	for job in economy.jobs:
