@@ -21,7 +21,7 @@ void fragment() {
 	vec3 up = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	float facing = max(dot(n, sun), 0.0);
 	// Outside: hard sunlight and a faint cool fill. Inside: the soft hangar light.
-	vec3 hard = vec3(1.22, 1.15, 1.04) * pow(facing, 0.7) + vec3(0.34, 0.37, 0.48)
+	vec3 hard = vec3(0.90, 0.85, 0.77) * pow(facing, 0.7) + vec3(0.50, 0.53, 0.66)
 		+ vec3(0.05, 0.07, 0.13) * max(-dot(n, up), 0.0);
 	vec3 soft = vec3(0.36 + 0.74 * facing + 0.10 * max(dot(n, up), 0.0) + 0.16);
 	vec3 light = mix(hard, soft, indoors);

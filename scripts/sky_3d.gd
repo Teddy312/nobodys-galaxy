@@ -202,9 +202,6 @@ void sky() {
 		color = mix(color, mix(sun_tint, ball, near), disc);
 		color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * mix(0.5, 0.22, 1.0 - smoothstep(3.0, 14.0, sun_far));
 		color += sun_tint * (0.22 * pow(max(sun, 0.0), 40.0) + 0.05 * pow(max(sun, 0.0), 6.0));
-		if (battle > 0.0) {
-			color += far_battle(ray);
-		}
 		for (int i = 0; i < dot_count; i++) {
 			color += vec3(0.85, 0.8, 0.95) * smoothstep(0.999990, 0.999996, dot(ray, dots[i]));
 		}
@@ -214,6 +211,9 @@ void sky() {
 		color = body(ray, color, planet_dir, planet_far, planet_kind, planet_turn, planet_hue, planet_map, ringed);
 		if (moon_in_front) {
 			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0);
+		}
+		if (battle > 0.0) {
+			color += far_battle(ray);
 		}
 		COLOR = color;
 	}

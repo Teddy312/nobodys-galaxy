@@ -540,11 +540,19 @@ func war_join(side: int) -> void:
 func _far_battle() -> void:
 	var toward := _battle_beyond
 	var strength := 0.5 if toward != Vector3.ZERO else 0.0
+	var reach := INF
 	if not front.is_empty() and docking.system.sites.has("front"):
 		var to := docking.system.local("front") - flight.position
 		toward = to.normalized()
+		reach = to.length()
 		# Close in, the ships themselves are there to see.
 		strength = smoothstep(MEET, MEET * 3.0, to.length())
+	for body: String in docking.system.bodies():
+		var to := docking.system.local(body) - flight.position
+		var along := to.dot(toward)
+		# A world between hides it.
+		if along > 0.0 and along < reach and (to - toward * along).length() < docking.system.radius(body):
+			strength = 0.0
 	space.sky.material.set_shader_parameter("battle", strength)
 	if strength > 0.0:
 		space.sky.material.set_shader_parameter("battle_dir", toward)
