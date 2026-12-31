@@ -1,0 +1,44 @@
+## Places in the Milky Way worth finding on the map that are not star systems: nebulae,
+## clusters, the spiral arms and the middle. Real ones, where they really are.
+class_name Landmarks
+extends RefCounted
+
+## name, kind, light years from Sol, galactic longitude and latitude
+const ROWS := [
+	["ORION NEBULA", "NEBULA", 1344.0, 209.0, -19.4], ["HORSEHEAD NEBULA", "NEBULA", 1375.0, 206.9, -16.6],
+	["HELIX NEBULA", "NEBULA", 650.0, 36.2, -57.1], ["RING NEBULA", "NEBULA", 2300.0, 63.2, 14.0],
+	["NORTH AMERICA NEBULA", "NEBULA", 2600.0, 85.6, -0.7], ["CAT'S EYE NEBULA", "NEBULA", 3300.0, 96.5, 29.9],
+	["LAGOON NEBULA", "NEBULA", 4100.0, 6.0, -1.2], ["TRIFID NEBULA", "NEBULA", 4100.0, 7.0, -0.3],
+	["ROSETTE NEBULA", "NEBULA", 5000.0, 206.3, -2.1], ["OMEGA NEBULA", "NEBULA", 5500.0, 15.1, -0.7],
+	["EAGLE NEBULA", "NEBULA", 5700.0, 17.0, 0.8], ["CRAB NEBULA", "NEBULA", 6500.0, 184.6, -5.8],
+	["HEART NEBULA", "NEBULA", 7500.0, 134.7, 0.9], ["CARINA NEBULA", "NEBULA", 8500.0, 287.6, -0.6],
+	["HYADES", "CLUSTER", 153.0, 180.1, -22.3], ["PLEIADES", "CLUSTER", 444.0, 166.6, -23.5],
+	["ORION ARM", "SPIRAL ARM", 0.0, 0.0, 0.0], ["SAGITTARIUS ARM", "SPIRAL ARM", 5200.0, 0.0, 0.0],
+	["SCUTUM ARM", "SPIRAL ARM", 10500.0, 0.0, 0.0], ["NORMA ARM", "SPIRAL ARM", 14500.0, 0.0, 0.0],
+	["PERSEUS ARM", "SPIRAL ARM", 6500.0, 180.0, 0.0], ["OUTER ARM", "SPIRAL ARM", 14000.0, 180.0, 0.0],
+	["THE CENTRE", "BLACK HOLE", 26600.0, 0.0, 0.0],
+]
+const COLOURS := {"NEBULA": Color("#ff82be"), "CLUSTER": Color("#96c8ff"), "SPIRAL ARM": Color("#5a96ff"),
+	"BLACK HOLE": Color("#ffd68c")}
+
+
+static func row(name: String) -> Array:
+	for r: Array in ROWS:
+		if r[0] == name:
+			return r
+	return []
+
+
+## Where it is, as Atlas.at() measures.
+static func at(name: String) -> Vector3:
+	var r := row(name)
+	if r.is_empty():
+		return Vector3.ZERO
+	var l := deg_to_rad(r[3])
+	var b := deg_to_rad(r[4])
+	return Vector3(cos(b) * cos(l), sin(b), cos(b) * sin(l)) * float(r[2])
+
+
+static func kind(name: String) -> String:
+	var r := row(name)
+	return "" if r.is_empty() else r[1]

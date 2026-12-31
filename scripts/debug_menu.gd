@@ -296,17 +296,7 @@ func _free_ship() -> void:
 func far_star(at: Vector3) -> int:
 	if at == Vector3.ZERO:
 		return game.atlas.home()
-	var best := -1
-	var near := INF
-	var reach := 20.0
-	while best < 0:
-		for id: int in game.atlas.near(at, reach):
-			var d := game.atlas.at(id).distance_to(at)
-			if d < near:
-				near = d
-				best = id
-		reach *= 2.0
-	return best
+	return game.atlas.nearest(at)
 
 
 ## To another system: in front of its main station, or beside its sun if it has none.
