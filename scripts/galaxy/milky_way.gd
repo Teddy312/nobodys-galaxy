@@ -32,6 +32,8 @@ const ARMS := [
 	[8.26, 9.0, 11.4, 11.4, -8.0, 34.0, 11.4, 11.4],     # Local
 ]
 
+const ARM_NAMES := ["SCUTUM ARM", "PERSEUS ARM", "SAGITTARIUS ARM", "NORMA ARM", "OUTER ARM", "ORION ARM"]
+
 var _cubes := {}                ## Vector3i -> Array[int] of ids
 var _made := {}                 ## made-up id -> GalaxyMap.Star
 var _catalogue := {}            ## id -> GalaxyMap.Star, for the real ones
@@ -165,6 +167,45 @@ static func _base36(number: int, places: int) -> String:
 ## A catalogue number that says where the star is: "NG 3KF-E8-35S-4".
 static func _name(key: Vector3i, number: int) -> String:
 	return "NG %s-%s-%s-%d" % [_base36(key.x + 4096, 3), _base36(key.y + 512, 2), _base36(key.z + 4096, 3), number]
+
+
+## The id a made-up star's catalogue number says, or -1 if there is no such star.
+func find(name: String) -> int:
+	var parts := name.to_upper().trim_prefix("NG ").split("-")
+	if not name.to_upper().begins_with("NG ") or parts.size() != 4 or not parts[3].is_valid_int():
+		return -1
+	var numbers: Array = []
+	for part: String in [parts[0], parts[1], parts[2]]:
+		var n := 0
+		for c in part:
+			var digit := "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".find(c)
+			if digit < 0:
+				return -1
+			n = n * 36 + digit
+		numbers.append(n)
+	var key := Vector3i(numbers[0] - 4096, numbers[1] - 512, numbers[2] - 4096)
+	var id := _id(key, parts[3].to_int())
+	return id if parts[3].to_int() < CROWDED and cube(key).has(id) else -1
+
+
+## Which spiral arm a place is in, or "".
+static func arm_name(at: Vector3) -> String:
+	var out := Vector2(at.x - CENTRE.x, at.z - CENTRE.z)
+	var r := out.length() / KPC
+	var beta := rad_to_deg(atan2(out.y, -out.x))
+	var width := 0.2 + 0.035 * maxf(r - 4.0, 0.0)
+	var best := ""
+	var close := 1.3
+	for i in ARMS.size():
+		var a: Array = ARMS[i]
+		for turn in [-360.0, 0.0, 360.0]:
+			if beta + turn < a[4] - 200.0 or beta + turn > a[5] + 160.0:
+				continue
+			var off := absf(r - _arm_radius(a, beta + turn)) / width
+			if off < close and r > 3.0 and r < EDGE / KPC:
+				close = off
+				best = ARM_NAMES[i]
+	return best
 
 
 ## A star by its id, or null if there is none with it.

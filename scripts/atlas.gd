@@ -20,6 +20,8 @@ const JUMP_MAX := 17.0   ## light years in one jump
 const MOONS_MOST := 16
 const PLOT_FAR := 600.0    ## furthest a course can be plotted out in the wild
 const PLOT_TRIES := 700    ## stars looked out from before giving up
+const LEG := 150.0         ## how much of a long way is worked out at a time
+const DRY := 12.0          ## added to the cost of a jump to a star with no fuel
 const HUBS := 8          ## great stations: the five capitals, Sol and the busiest crossroads
 
 ## The one galaxy every game is played in: the same stars, worlds and places each time.
@@ -253,6 +255,49 @@ func _spread(from: int) -> Dictionary:
 	return came
 
 
+## The star nearest a place in the galaxy, with `fuel` the nearest to draw fuel from.
+func nearest(place: Vector3, fuel := false) -> int:
+	var best := -1
+	var least := INF
+	var reach := 20.0
+	while best < 0 and reach <= 2560.0:
+		for id: int in near(place, reach):
+			var d := at(id).distance_to(place)
+			if d < least and (not fuel or fuel_star(id)):
+				least = d
+				best = id
+		reach *= 2.0
+	return best
+
+
+## As scoopable(), but without working out what the system looks like.
+func fuel_star(id: int) -> bool:
+	var sun := star(id).sun
+	return sun >= 1 and sun <= 3
+
+
+## Whether somewhere is too far to plot all the way: the course is then worked out a
+## stretch at a time, as you go.
+func long_way(from: int, to: int) -> bool:
+	return (from >= stars.size() or to >= stars.size()) and distance(from, to) > PLOT_FAR
+
+
+## Roughly how many jumps a long way is.
+func jumps_about(from: int, to: int) -> int:
+	return ceili(distance(from, to) / (JUMP_MAX * 0.85))
+
+
+## The first stretch of a long way: to a star a good distance towards the goal.
+func _plot_leg(from: int, to: int) -> Array:
+	for stretch: float in [LEG, LEG / 3.0]:
+		var waypoint := nearest(at(from).move_toward(at(to), stretch), true)
+		if waypoint >= 0 and waypoint != from and distance(waypoint, to) < distance(from, to):
+			var path := _plot_wild(from, waypoint)
+			if not path.is_empty():
+				return path
+	return []
+
+
 ## The systems to pass through to get there, ending with it; empty if no gates lead there.
 func route(from: int, to: int) -> Array:
 	var came := _spread(from)
@@ -282,7 +327,7 @@ func plot(from: int, to: int) -> Array:
 	if _plots.has(key):
 		return _plots[key]
 	if from >= stars.size() or to >= stars.size():
-		_plots[key] = _plot_wild(from, to)
+		_plots[key] = _plot_leg(from, to) if long_way(from, to) else _plot_wild(from, to)
 		return _plots[key]
 	var cost := {from: 0.0}
 	var came := {}
@@ -321,7 +366,7 @@ func plot(from: int, to: int) -> Array:
 ## seems closest to the goal. Empty if it is too far to work out.
 func _plot_wild(from: int, to: int) -> Array:
 	var goal := at(to)
-	if from == to or at(from).distance_to(goal) > PLOT_FAR:
+	if from == to:
 		return []
 	var cost := {from: 0.0}
 	var came := {}
@@ -351,7 +396,7 @@ func _plot_wild(from: int, to: int) -> Array:
 		var steps := {}
 		for next: int in around:
 			if next != here:
-				steps[next] = 5.0 + middle.distance_to(at(next))
+				steps[next] = 5.0 + middle.distance_to(at(next)) + (0.0 if next == to or fuel_star(next) else DRY)
 		for next: int in gates(here):
 			steps[next] = 1.0
 		for next: int in steps:

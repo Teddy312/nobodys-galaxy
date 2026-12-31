@@ -28,8 +28,13 @@ paid, upgrade.
 - The settled systems are real stars near Sol, and beyond them lies the whole galaxy:
   about a hundred thousand million stars, the same in every game, made as you come
   near them (`scripts/galaxy/milky_way.gd`), thicker in the spiral arms and the middle.
-- Jump from star to star to go out there. The star map shows the stars round wherever
-  you are looking; a course can be plotted up to 600 light years at a time.
+- The star map zooms from the whole galaxy through a region and the bubble down to
+  single stars (the ladder at the side, `-` and `+`, or pinch). Drag to turn it, drag
+  with two fingers to move across it. Search (top left) finds stars, nebulae and
+  catalogue numbers; bookmarks (top right) keep places.
+- Jump from star to star to go out there. A course can be set to any star: far ones
+  are worked out a stretch at a time as you go.
+- The painted galaxy is `art/map/galaxy.png`, made by `tools/stars/galaxy_art.py`.
 - DEBUG, TELEPORT FAR: Betelgeuse, 7,000 light years in, the centre, the far rim, home.
 - Real star data: the [HYG database](https://github.com/astronexus/HYG-Database),
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), turned into

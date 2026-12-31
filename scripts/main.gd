@@ -254,6 +254,7 @@ func _begin(fresh: Economy) -> void:
 	_dress_system()
 	star_map.atlas = atlas
 	star_map.history = history
+	star_map.economy = economy
 	system_map.atlas = atlas
 	system_map.history = history
 	hangar.atlas = atlas
@@ -861,11 +862,12 @@ func _show_course() -> void:
 	if path.is_empty():
 		return
 	var name: String = atlas.star(path[0]).name.to_upper()
+	var legs := atlas.jumps_about(economy.system, economy.course) if atlas.long_way(economy.system, economy.course) else path.size()
 	if economy.by_gate:
-		controls.course_text = "GATE TO %s  (%d)" % [name, path.size()]
+		controls.course_text = "GATE TO %s  (%d)" % [name, legs]
 	else:
 		controls.jump_ly = atlas.distance(economy.system, path[0])
-		controls.course_text = "JUMP TO %s  (%d)" % [name, path.size()]
+		controls.course_text = "JUMP TO %s  (%d)" % [name, legs]
 
 
 ## Into a ring, or the jump drive: the tunnel plays while the other side is got ready.

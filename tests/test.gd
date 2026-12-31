@@ -279,6 +279,7 @@ func _run_all() -> void:
 	await _test_history(main, c)
 	_test_fixed_stars()
 	await _test_milky_way(main, c)
+	await _test_star_map(main)
 	_test_sway(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
@@ -2874,6 +2875,91 @@ func _test_milky_way(main: Node, c: Controls) -> void:
 	main.set_course(next[0] if next[0] != centre else next[1])
 	check(not main.atlas.plot(centre, main.economy.course).is_empty(), "and a course from there")
 	main.debug.teleport(main.atlas.home())
+	await main.restart()
+
+
+func _test_star_map(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	var map: StarMap = main.star_map
+	var atlas: Atlas = main.atlas
+	var e: Economy = main.economy
+	map.open(e.system, -1)
+	var press := func(r: Rect2) -> void:
+		map.touch(5, r.get_center())
+		map.lift(5)
+	for i in StarMap.LEVELS.size():
+		press.call(map.level_rect(i))
+		check(map.level() == i, "the ladder goes to %s" % StarMap.LEVELS[i][0])
+		for n in 90:
+			map._process(1.0 / 30.0)
+		map.queue_redraw()
+		await process_frame
+	# The whole galaxy: a tap anywhere on it picks a star there.
+	press.call(map.level_rect(0))
+	for n in 90:
+		map._process(1.0 / 30.0)
+	var out := Vector3(30000, 0, 8000)
+	check(map.unproject(map.project(out)).distance_to(out) < 100.0, "a point of the glass is a place in the galaxy")
+	map.touch(5, map.project(out))
+	map.lift(5)
+	check(atlas.at(map.selected).distance_to(out) < 1500.0 and map.selected >= atlas.stars.size(), "a tap far out picks a star there")
+	check(map.can_set() and map._way().contains("REFUELS"), "and a long course can be set to it: %s" % map._way())
+	press.call(map.course_rect())
+	var goal: int = map.selected
+	check(e.course == goal, "SET COURSE")
+	var path := atlas.plot(e.system, goal)
+	check(not path.is_empty() and atlas.distance(path[-1], goal) < atlas.distance(e.system, goal) - 60.0, "the first stretch of it leads that way (%d legs)" % path.size())
+	var before := atlas.distance(e.system, goal)
+	map.close()
+	var hops := 0
+	while hops < 40 and atlas.distance(e.system, goal) > before - 200.0:
+		e.fuel = Economy.TANK
+		main.start_jump(e.by_gate)
+		for i in int(Main.JUMP_TIME * 60) + 2:
+			main._physics_process(1.0 / 60.0)
+		main.combat.leave()
+		hops += 1
+	check(atlas.distance(e.system, goal) <= before - 200.0 and e.course == goal, "jumping on carries it further (%d jumps)" % hops)
+	main.debug.teleport(atlas.home())
+	main.set_course(-1)
+	# Search.
+	map.open(e.system, -1)
+	press.call(map.search_rect())
+	for key: String in ["O", "R", "I"]:
+		for row in StarMap.KEYS.size():
+			var at: int = (StarMap.KEYS[row] as String).find(key)
+			if at >= 0:
+				press.call(map.key_rect(row, at))
+	var names: Array = map.found.map(func(f: Array) -> String: return f[2])
+	check(map.query == "ORI" and names.has("ORION NEBULA") and names.has("ORION ARM"), "typing finds places: %s" % str(names))
+	map.queue_redraw()
+	await process_frame
+	press.call(map.row_rect(names.find("ORION NEBULA")))
+	check(map.page == "" and map.mark == "ORION NEBULA" and atlas.at(map.selected).distance_to(Landmarks.at("ORION NEBULA")) < 60.0, "a result takes you there")
+	var far: int = map.selected
+	press.call(map.keep_rect())
+	check(e.bookmarks.size() == 1 and map.kept() == 0, "and can be kept")
+	map.search("RIGEL")
+	check(not map.found.is_empty() and atlas.star(map.found[0][0]).name == "Rigel", "real stars are found by name")
+	map.search(atlas.star(far).name.to_upper())
+	check(atlas.star(far).name.begins_with("NG ") == false or (not map.found.is_empty() and map.found[0][0] == far), "a catalogue number finds its star")
+	main.save()
+	var again := Economy.new(2)
+	again.load_save(main.save_path)
+	check(again.bookmarks == e.bookmarks, "bookmarks are saved")
+	map.close()
+	map.open(e.system, -1)
+	press.call(map.marks_rect())
+	check(map.page == "MARKS" and map.bookmarks().size() == 4, "HOME, SOL, the centre and yours")
+	map.queue_redraw()
+	await process_frame
+	press.call(map.mark_rect(3))
+	check(map.selected == far and map.mark == "ORION NEBULA", "a bookmark takes you back")
+	press.call(map.marks_rect())
+	press.call(map.drop_rect(3))
+	check(e.bookmarks.is_empty(), "and can be dropped")
+	map.close()
 	await main.restart()
 
 
