@@ -18,6 +18,7 @@ class Hauler:
 	var to := "picket"
 	var good := 0
 	var load := 0
+	var pirate := false          ## crewed by whoever took the cargo, and running it to be sold
 	var state := State.PORT
 	var wait := 0.0              ## attacked: until it is over
 	var progress := 0.0          ## along the way, 0 to 1
@@ -71,6 +72,7 @@ func tick(delta: float, economy: Economy) -> void:
 		h.wait -= delta
 		if h.wait <= 0.0:
 			if _rng.randf() < LOSS_CHANCE:
+				economy.market.take_cargo(h)
 				lose(h, economy)
 				events.append(["lost", h])
 			else:

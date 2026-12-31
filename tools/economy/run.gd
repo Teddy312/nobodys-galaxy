@@ -17,6 +17,7 @@ func _initialize() -> void:
 		bare.append([])
 	var wars := 0.0
 	var ships := 0.0
+	var stolen := 0.0
 	var lost := 0.0
 	var waiting := 0.0
 	for n in runs:
@@ -31,6 +32,7 @@ func _initialize() -> void:
 		for f in history.sim.factions:
 			wars += f.wars.size() / 2.0
 		ships += market.ships.size()
+		stolen += market.stolen
 		lost += market.lost
 		waiting += market.builds.size()
 		for good in Industry.COUNT:
@@ -51,6 +53,7 @@ func _initialize() -> void:
 			bare[good].append(empty / maxf(needing, 1.0))
 	print("%d galaxies, %d hours, %.1f wars going at the end" % [runs, hours, wars / runs])
 	print("%d civilian ships, %d lost along the way" % [roundi(ships / runs), roundi(lost / runs)])
+	print("%d crates taken by raiders" % roundi(stolen / runs))
 	print("%.1f ships on order at the end" % (waiting / runs))
 	for good in Industry.COUNT:
 		print("%-12s unmet %s   shelves full %s   empty %s" % [Economy.GOODS[good][0],

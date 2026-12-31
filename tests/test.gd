@@ -1056,6 +1056,7 @@ func _test_company() -> void:
 	check(left.size() >= 38 and paid >= 30, "miners set out from any station and get paid (%d left, %d paid, of 40)" % [left.size(), paid])
 
 	_test_building()
+	_test_stealing()
 	# Sink enough of somebody's shipping and they come for you.
 	check(not e.offend(2) and not e.offend(2) and e.offend(2) and e.hunted_by(2), "three of their ships and you are hunted")
 	e.tick(Economy.FORGET * 2.0)
@@ -1128,6 +1129,55 @@ func _test_building() -> void:
 	var again := Market.new(atlas)
 	again.unpack(market.pack())
 	check(made.is_empty() or again.place(made[0], made[1].id) != null, "which is saved")
+
+
+func _test_stealing() -> void:
+	var atlas := Atlas.new(11)
+	var h := History.new(atlas)
+	h.begin(0.0)
+	var market := Market.new(atlas)
+	market.attach(h)
+	var loaded: Market.Ship = null
+	for i in 600:
+		market.tick(2.0, atlas.home())
+		for ship: Market.Ship in market.ships.values():
+			if loaded == null and ship.load > 0 and ship.state == Trade.State.ROUTE and not ship.pirate:
+				loaded = ship
+		if loaded != null and i > 30:
+			break
+	var load := loaded.load
+	var prize := market.take_cargo(loaded)
+	market.lose(loaded)
+	check(prize != null and prize.pirate and prize.load == load and market.ships.has(prize.id),
+		"raiders run off with the cargo, in a ship of its own")
+	var kept := Market.new(atlas)
+	kept.unpack(market.pack())
+	check(kept.ships.values().any(func(s: Market.Ship) -> bool: return s.pirate and s.load == load), "which is saved")
+	var there := market.place(prize.dest, prize.port)
+	var had: float = there.stock[prize.good]
+	var row: int = market._new_ships.size()
+	for i in 3000:
+		market.tick(2.0, atlas.home())
+		if prize.gone:
+			break
+	check(prize.gone and not market.ships.has(prize.id) and market._new_ships.size() >= row,
+		"and sells it, then is heard of no more")
+
+	# The powers live on what they trade.
+	for i in 400:
+		market.tick(2.0, atlas.home())
+	market.plan()
+	var shares: Array = h.sim.factions.map(func(f: Faction) -> float: return f.trade)
+	var all: float = shares.reduce(func(a: float, b: float) -> float: return a + maxf(b, 0.0), 0.0)
+	check(absf(all - 1.0) < 0.01, "each power has its share of the trade (%.2f)" % all)
+	var f: Faction = h.sim.factions[0]
+	var own: Array = atlas.stars.filter(func(s: GalaxyMap.Star) -> bool: return s.owner == f.id)
+	var earn := func(share: float) -> float:
+		f.trade = share
+		f.money = 500.0
+		h.sim._economy(f, own)
+		return f.money
+	check(earn.call(0.3) > earn.call(0.0) + 1.0, "and the more of it, the richer")
 
 
 func _test_loop(main: Node, c: Controls) -> void:

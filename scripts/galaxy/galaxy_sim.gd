@@ -17,6 +17,7 @@ const MAX_POWERS := 12         ## breakaways stop founding new states past this
 const TRUCE_MONTHS := 72
 const THARN_WARNING := 22.0    ## clues can be found this close to the nest
 const THARN_WAKES := 5.0       ## and this close they wake
+const TAX := 0.03              ## a month's income from a head of population, where trade pays the rest
 const CLOSED_BUY := 0.02
 ## With nowhere new to settle, the middle of the bubble needs harder walls and the
 ## Combine cannot be allowed to buy everything.
@@ -208,7 +209,16 @@ func _economy(f: Faction, own: Array) -> void:
 		people += s.pop
 	var eaten := people * 0.9
 	f.hunger = clampf(1.0 - grown / maxf(eaten, 1.0), 0.0, 1.0)
-	f.money += people * 0.12 * (1.05 if f.culture == C.COMBINE else 1.0)
+	# A power lives off what it trades, and only a little off its people. Where nothing
+	# counts the trade (no market running), it is all reckoned from people.
+	var income := people * 0.12
+	if f.trade >= 0.0:
+		var everyone := 0.0
+		for star in map.stars:
+			if star.owner >= 0:
+				everyone += star.pop
+		income = people * TAX + (0.12 - TAX) * everyone * f.trade
+	f.money += income * (1.05 if f.culture == C.COMBINE else 1.0)
 
 	# Room to grow shrinks as a system fills, and hunger kills.
 	var growth := f.trait_of("growth") * 0.006
@@ -1194,7 +1204,7 @@ func top_share() -> float:
 ## -- putting it away ----------------------------------------------------------
 
 const FACTION_KEYS := ["id", "name", "culture", "capital", "money", "ships", "hired", "away",
-	"hunger", "alive", "parent", "founded", "peak", "supply", "points", "built", "lost"]
+	"hunger", "alive", "parent", "founded", "peak", "supply", "points", "built", "lost", "trade"]
 const WAR_KEYS := ["a", "b", "since", "taken_by_a", "taken_by_b", "cause", "prize"]
 const FLEET_KEYS := ["faction", "target", "from", "left", "arrives", "ships", "id", "aid_att", "aid_def"]
 

@@ -193,6 +193,9 @@ The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
   to it. Raiders warn you before they come, and never while the game is closed.
 - The powers build in their own time too, and found new stations when theirs are
   full.
+- Raiders take a loaded ship's cargo and run it to a den to sell (or, in a war
+  raid, to their own capital). Catch that ship and the cargo is yours.
+- The powers live on what they trade, and only a little on their people.
 - Sink three of a power's ships and its patrols hunt you until you pay.
 
 ## Jobs
