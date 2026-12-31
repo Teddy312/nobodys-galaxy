@@ -933,6 +933,31 @@ func _field(system: int, good: int) -> String:
 	return "moon"
 
 
+## The system a ship is in this moment: where it set out, on the way, or where it is bound.
+func whereabouts(ship: Ship) -> int:
+	if ship.state == Trade.State.PORT or ship.sys == ship.dest or atlas == null:
+		return ship.sys
+	var gates := _gates_between(ship.sys, ship.dest)
+	var leg := maxf((ship.duration - HOP * gates) / 2.0, 1.0)
+	var gone := clock - ship.started
+	if gone < leg:
+		return ship.sys
+	var path: Array = atlas.route(ship.sys, ship.dest)
+	var hop := int((gone - leg) / HOP)
+	return ship.dest if gone > ship.duration - leg or hop >= path.size() else path[hop]
+
+
+## What one of the player's ships is at, in words.
+func doing(ship: Ship) -> String:
+	var here: String = atlas.stars[whereabouts(ship)].name.to_upper()
+	if ship.state == Trade.State.PORT:
+		if not ship.idle:
+			return "LOADING AT %s" % here
+		return "%s NEAR %s" % ["NO BUYERS" if ship.job == Job.MINER else "NOTHING TO HAUL", here]
+	var load := ("%d %s" % [ship.load, Economy.GOODS[ship.good][0]]) if ship.load > 0 else "EMPTY"
+	return "%s FOR %s" % [load, atlas.stars[ship.dest].name.to_upper()]
+
+
 ## Forgets the ships of everywhere else. For tools that only look at one neighbourhood.
 func keep_only(near: Dictionary) -> void:
 	_order = near.keys()

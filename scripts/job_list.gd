@@ -51,7 +51,7 @@ func close_rect() -> Rect2:
 
 ## The button keeps out of the way while another screen is up.
 func _button_shown() -> bool:
-	return not (game.star_map.shown or game.system_map.shown or game.place_list.shown
+	return not (game.star_map.shown or game.system_map.shown or game.place_list.shown or game.company_list.shown
 		or game.controls.tuning_open or (game.debug != null and game.debug.shown))
 
 

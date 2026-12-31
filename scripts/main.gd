@@ -57,6 +57,7 @@ var star_map := StarMap.new()
 var place_list := PlaceList.new()
 var system_map := SystemMap.new()
 var job_list := JobList.new()
+var company_list := CompanyList.new()
 var jumping := 0.0               ## seconds left in the gate tunnel
 var jump_to := -1
 var _by_gate := true             ## how the jump under way is made
@@ -164,6 +165,20 @@ func _ready() -> void:
 		controls.map_open = false
 		hangar.map_open = false)
 	layer.add_child(job_list)
+	company_list.game = self
+	company_list.top_row = controls.top_row
+	company_list.gps_asked.connect(lead_to)
+	company_list.map_asked.connect(func(id: int) -> void:
+		star_map.open(economy.system, economy.course)
+		star_map.show_star(id))
+	company_list.opened.connect(func() -> void:
+		controls.release_all()
+		controls.map_open = true
+		hangar.map_open = true)
+	company_list.closed.connect(func() -> void:
+		controls.map_open = false
+		hangar.map_open = false)
+	layer.add_child(company_list)
 	if DebugMenu.ENABLED:
 		debug = DebugMenu.new()
 		debug.game = self
@@ -256,6 +271,7 @@ func restart() -> void:
 	system_map.close()
 	place_list.close()
 	job_list.close()
+	company_list.close()
 	_begin(fresh)
 	combat.wave = 0
 	dock("kestrel")
@@ -263,6 +279,7 @@ func restart() -> void:
 
 ## A place chosen from the list: the drive and the autopilot make for it.
 func pick_place(place: String) -> void:
+	economy.follow = -1
 	economy.picked = place
 	economy.goal_system = economy.system
 	economy.goal_place = place
@@ -593,6 +610,51 @@ func set_job_gps(job: Economy.Job) -> void:
 	set_gps(job.system, economy.heading(job))
 
 
+## SET GPS on one of your own ships or stations. A ship is kept up with as it moves.
+func lead_to(thing: Dictionary) -> void:
+	var path: Array = [] if thing.system == economy.system else atlas.plot(economy.system, thing.system)
+	if thing.system != economy.system and path.is_empty():
+		company_list.note = "OUT OF REACH FROM HERE."
+		sound.play("deny")
+		return
+	company_list.note = ""
+	var known: bool = docking.system.places.has(thing.place)
+	if thing.system != economy.system:
+		set_course(thing.system)
+		economy.goal_system = thing.system
+		economy.goal_place = thing.place
+	elif known:
+		pick_place(thing.place)
+	elif thing.ship < 0:
+		company_list.note = "IT WILL BE THERE WHEN YOU NEXT COME IN."
+		sound.play("deny")
+		return
+	else:
+		set_course(-1)
+		economy.picked = ""
+		_forget_goal()
+	economy.follow = thing.ship
+	sound.play("target")
+	save()
+
+
+## Moves the GPS on when the ship it is keeping up with has moved on.
+func _follow_step() -> void:
+	if economy.follow < 0:
+		return
+	for thing: Dictionary in company_list.things():
+		if thing.ship != economy.follow:
+			continue
+		var there: bool = thing.system == economy.system
+		if there and docking.system.places.has(thing.place):
+			if economy.picked != thing.place:
+				lead_to(thing)
+		elif not there and (economy.goal_system != thing.system or economy.goal_place != thing.place):
+			lead_to(thing)
+		return
+	economy.follow = -1      ## lost, or no longer yours
+
+
 ## Scanning a world, or picking up a pod, while flying by hand.
 func _jobs_step(delta: float) -> void:
 	if cruise.cruising() or combat.lost > 0.0:
@@ -632,6 +694,7 @@ func _finished_jobs() -> void:
 
 ## Sets where the gates are to take you; -1 for nowhere.
 func set_course(to: int) -> void:
+	economy.follow = -1
 	# A new course takes over from a place picked earlier.
 	if economy.goal_system != to and (to >= 0 or economy.goal_system != economy.system):
 		_forget_goal()
@@ -923,6 +986,7 @@ func _layout() -> void:
 	system_map.size = size
 	place_list.size = size
 	job_list.size = size
+	company_list.size = size
 	if debug != null:
 		debug.size = size
 	var view := controls.view_rect()
@@ -1055,6 +1119,7 @@ func _physics_process(delta: float) -> void:
 		_scoop(delta)
 		_jobs_step(delta)
 	_finished_jobs()
+	_follow_step()
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
@@ -1086,6 +1151,7 @@ func _shift(by: Vector3) -> void:
 func _reached(place: String) -> void:
 	if place != economy.picked:
 		return
+	economy.follow = -1
 	economy.picked = ""
 	if economy.goal_system == economy.system:
 		_forget_goal()
