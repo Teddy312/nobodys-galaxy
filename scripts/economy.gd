@@ -152,6 +152,7 @@ var picked := ""                 ## a place in this system chosen from the list
 var goal_system := -1            ## the system of the place last chosen for the GPS
 var goal_place := ""             ## and the place
 var follow := -1                 ## the ship of yours the GPS is keeping up with
+var wing_order := 1              ## what your wing does: 0 attack, 1 defend, 2 hold
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
 var war := 0.0                  ## 1 where war fleets are, 0.5 where the owner is at war
@@ -405,6 +406,7 @@ func tick(delta: float) -> void:
 		if hunted[culture] <= 0.0:
 			hunted.erase(culture)
 	clock += delta
+	market.player_at = system
 	market.tick(delta, system)
 	if not wild:
 		trade.tick(delta, self)
@@ -857,6 +859,7 @@ static func _job(row: Array) -> Job:
 ## Goes to another system: this one's market is kept, that one's found as it was left.
 ## Names and owners must already be those of the new system.
 func travel(to: int) -> void:
+	market.move_wing(system, to)
 	elsewhere[system] = _pack()
 	system = to
 	seen = {}
@@ -912,6 +915,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "goal_system", goal_system)
 	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "follow", follow)
+	cfg.set_value("ship", "wing_order", wing_order)
 	cfg.set_value("galaxy", "elsewhere", elsewhere)
 	trade.save_to(cfg)
 	cfg.save(path)
@@ -942,6 +946,7 @@ func load_save(path := SAVE_PATH) -> bool:
 	goal_system = cfg.get_value("galaxy", "goal_system", -1)
 	goal_place = cfg.get_value("galaxy", "goal_place", "")
 	follow = cfg.get_value("galaxy", "follow", -1)
+	wing_order = cfg.get_value("ship", "wing_order", 1)
 	elsewhere = cfg.get_value("galaxy", "elsewhere", {})
 	trade.load_from(cfg)
 	_saved_market = cfg.get_value("world", "market", {})

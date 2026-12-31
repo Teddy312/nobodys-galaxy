@@ -171,6 +171,8 @@ func _ready() -> void:
 	company_list.map_asked.connect(func(id: int) -> void:
 		star_map.open(economy.system, economy.course)
 		star_map.show_star(id))
+	star_map.star_picked.connect(company_list.star_chosen)
+	star_map.closed.connect(func() -> void: company_list.reshow.call_deferred())
 	company_list.opened.connect(func() -> void:
 		controls.release_all()
 		controls.map_open = true
@@ -655,6 +657,21 @@ func _follow_step() -> void:
 	economy.follow = -1      ## lost, or no longer yours
 
 
+## The ships told to follow you are out there with you; docked, they wait.
+func _wing_step() -> void:
+	var with_you: Array = []
+	if not docked:
+		for ship: Market.Ship in economy.market.wing(economy.system):
+			with_you.append({"id": ship.id, "name": ship.name, "faction": ship.faction})
+	combat.wing_order = economy.wing_order
+	combat.set_wing(with_you, flight)
+	for id in combat.wing_lost:
+		var ship: Market.Ship = economy.market.ships.get(id)
+		if ship != null:
+			economy.market.lose(ship)
+	combat.wing_lost.clear()
+
+
 ## Scanning a world, or picking up a pod, while flying by hand.
 func _jobs_step(delta: float) -> void:
 	if cruise.cruising() or combat.lost > 0.0:
@@ -1120,6 +1137,7 @@ func _physics_process(delta: float) -> void:
 		_jobs_step(delta)
 	_finished_jobs()
 	_follow_step()
+	_wing_step()
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")

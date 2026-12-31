@@ -9,6 +9,7 @@ signal course_set(system: int)   ## -1 clears it
 signal rescue_called
 signal teleport_asked(system: int)   ## debug menu
 signal system_asked(system: int)   ## show what is in it
+signal star_picked(system: int)    ## while picking a star for somebody
 
 const COLOURS := [Color("#ffb340"), Color("#58b8ff"), Color("#6eeb5a"), Color("#ff5a5c"), Color("#b58aff")]
 const DARK := Color("#6a7296")
@@ -19,6 +20,7 @@ const TAP_SLOP := 8.0
 var atlas: Atlas
 var history: History
 var here := 0
+var picking := ""          ## the words on the button while a star is being chosen
 var course := -1
 var fuel := 0.0
 var stranded := false           ## no fuel to be had here: a tug can be called
@@ -106,7 +108,14 @@ func open(at: int, set_to: int) -> void:
 	queue_redraw()
 
 
+## Opens the map to have a system chosen for `what`.
+func choose(at: int, what: String) -> void:
+	open(at, -1)
+	picking = what
+
+
 func close() -> void:
+	picking = ""
 	shown = false
 	_fingers.clear()
 	closed.emit()
@@ -176,6 +185,12 @@ func touch(finger: int, art: Vector2) -> void:
 	elif zoom_out_rect().grow(5).has_point(art):
 		zoom = clampf(zoom / 1.4, ZOOM_MIN, ZOOM_MAX)
 	elif info_rect().has_point(art):
+		if picking != "":
+			if course_rect().grow(4).has_point(art) and selected >= 0 and atlas.settled(selected):
+				var id := selected
+				close()
+				star_picked.emit(id)
+			return
 		if selected >= 0 and system_rect().grow(4).has_point(art):
 			system_asked.emit(selected)
 		elif teleporting:
@@ -371,6 +386,9 @@ func _draw_info() -> void:
 			Pixel.text(self, Vector2(r.end.x - 8 - Pixel.width(war, 1), r.position.y + 42), war, 1, Holo.RED)
 	Pixel.text(self, r.position + Vector2(8, 28), owner, 1, colour)
 	Pixel.text(self, r.position + Vector2(8, 42), _way(), 1, Holo.ORANGE)
+	if picking != "":
+		_button(course_rect(), picking, atlas.settled(selected))
+		return
 	_button(system_rect(), "SYSTEM MAP", true)
 	if teleporting:
 		_button(course_rect(), "TELEPORT HERE", true)

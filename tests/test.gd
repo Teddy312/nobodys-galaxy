@@ -269,6 +269,7 @@ func _run_all() -> void:
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
 	await _test_company_list(main, c)
+	await _test_orders(main, c)
 	await _test_cruise(main, c)
 	await _test_debug(main, c)
 	await _test_history(main, c)
@@ -1294,6 +1295,114 @@ func _test_company_list(main: Node, c: Controls) -> void:
 	list.press(list.map_rect(0).get_center())
 	check(main.star_map.shown and not list.shown and main.star_map.selected == further, "MAP shows where it is")
 	main.star_map.close()
+
+
+func _test_orders(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var market: Market = e.market
+	var list: CompanyList = main.company_list
+	var home: int = e.system
+	var next: int = main.atlas.gates(home)[0]
+	e.credits = 60000
+	for job in [Market.Job.FREIGHTER, Market.Job.MINER, Market.Job.FREIGHTER, Market.Job.FREIGHTER]:
+		e.buy_ship(job)
+	var own: Array = market.own_ships()
+	var trader: Market.Ship = own[0]
+	var miner: Market.Ship = own[1]
+	var guard: Market.Ship = own[2]
+	market.player_at = home
+	list.open()
+	list.press(list.orders_rect(0).get_center())
+	check(list.telling == trader.id and list.order_list().size() == 7, "ORDERS opens on a ship")
+
+	list.press(list.order_rect(1).get_center())
+	check(main.star_map.shown and main.star_map.picking == "SEND HERE" and not list.shown, "GO TO asks for a star")
+	main.star_map.show_star(next)
+	main.star_map.touch(3, main.star_map.course_rect().get_center())
+	await process_frame
+	check(list.shown and not main.star_map.shown and trader.order == Market.Order.GOTO and trader.at == next, "and sends it there")
+	for i in 600:
+		market.step(2.0)
+		if trader.order == Market.Order.HOLD:
+			break
+	check(trader.sys == next and market.doing(trader).begins_with("HOLDING"), "it gets there and holds")
+
+	# Mine at a named system, only one good.
+	list.telling = miner.id
+	list.press(list.order_rect(2).get_center())
+	main.star_map.show_star(next)
+	main.star_map.touch(3, main.star_map.course_rect().get_center())
+	await process_frame
+	list.press(list.good_rect(0).get_center())
+	check(miner.order == Market.Order.MINE and miner.home == next and miner.goods == 1 << Industry.ORE, "MINE AT moves it there, ore only")
+	var carried := {}
+	for i in 900:
+		market.step(2.0)
+		if miner.load > 0:
+			carried[miner.good] = true
+	check(miner.gone or carried.keys() == [Industry.ORE] or carried.is_empty(), "and it carries nothing else (%s)" % str(carried.keys()))
+
+	# A route between two systems.
+	market.give(trader, Market.Order.ROUTE, home, next)
+	var ends := {}
+	for i in 1500:
+		market.step(2.0)
+		if trader.load > 0:
+			ends[[trader.sys, trader.dest]] = true
+	check(trader.gone or ends.is_empty() or ends.keys() == [[home, next]], "a route only carries from one end to the other (%s)" % str(ends.keys()))
+
+	# The wing.
+	market.give(guard, Market.Order.FOLLOW)
+	guard.load = 0
+	for i in 600:
+		market.step(2.0)
+		if market.wing(home).has(guard):
+			break
+	check(market.wing(home).has(guard), "FOLLOW ME brings it to you")
+	list.close()
+	main.launch()
+	for i in int(Docking.LIFT_TIME * 60) + 5:
+		main._physics_process(1.0 / 60.0)
+	main.docking.phase = Docking.Phase.FREE
+	main.docking.inside = false
+	main.docking.leaving = false
+	main._physics_process(1.0 / 60.0)
+	check(main.combat.wing.size() == 1 and main.combat.wing[0].wing_id == guard.id, "it flies with you")
+	var raider := Combat.Pirate.new()
+	raider.position = main.flight.position + main.flight.forward() * 200.0
+	main.combat.pirates.append(raider)
+	for i in 1800:
+		main.combat.hull = 100.0
+		main.combat.step(1.0 / 60.0, main.flight, false, [1.0, 1.0, 1.0])
+		if not raider.alive() or main.combat.wing.is_empty():
+			break
+	check(not raider.alive(), "and fights off a pirate")
+	main.combat.pirates.clear()
+	e.travel(next)
+	check(market.wing(next).has(guard), "and goes where you go")
+	main.combat.wing[0].parts["HULL"] = 0.0
+	main.combat._bury()
+	main._wing_step()
+	check(guard.gone and not market.ships.has(guard.id), "shot down, it is gone for good")
+
+	# Escorts leave and arrive with their charge, and orders last through a save.
+	# New ships: the ones above may have been lost to pirates along the way.
+	e.travel(home)
+	trader = market.buy_ship(home, "kestrel", Market.Job.FREIGHTER, Law.LAWGIVER)
+	var escort: Market.Ship = market.buy_ship(home, "kestrel", Market.Job.FREIGHTER, Law.LAWGIVER)
+	market.give(trader, Market.Order.HOLD)
+	market.give(escort, Market.Order.ESCORT, -1, -1, trader.id)
+	for i in 900:
+		market.step(2.0)
+		if escort.state == Trade.State.PORT and escort.sys == trader.sys:
+			break
+	market._set_off(trader, trader.sys, trader.source, home, "kestrel")
+	check(escort.dest == home and escort.duration == trader.duration, "an escort leaves with its charge")
+	market.unpack(market.pack())
+	var kept: Array = market.own_ships().filter(func(s: Market.Ship) -> bool: return s.order == Market.Order.ESCORT)
+	check(kept.size() == 1 and market.ships.has(kept[0].charge), "orders are kept in the save")
 
 
 func _tap_art(c: Controls, r: Rect2) -> void:
