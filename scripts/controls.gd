@@ -70,12 +70,18 @@ var _swipe_from := 0.0
 var _drift_time := 0.0
 var _drift_was_locked := false
 var _taps := {}             ## finger -> [where it landed, seconds down], for tapping what is outside
-var _art: Texture2D = preload("res://art/cockpit.png")
+var _art: Texture2D = Cockpit.picture()
 
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+## Sits you in a faction's ship of a size in Cockpit.HULL_SIZES; -1 is the first cockpit.
+func set_hull(faction: int, hull_size: int) -> void:
+	_art = Cockpit.picture(faction, hull_size)
+	queue_redraw()
 
 
 ## The picture fills the width and sits on the bottom edge, so thumbs find
