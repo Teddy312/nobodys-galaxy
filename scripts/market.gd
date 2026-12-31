@@ -79,6 +79,20 @@ class Place:
 	var earned := 0.0                     ## and what its works have made them
 
 
+## A trader or miner ordered from a shipyard and not yet out of it.
+class Build:
+	var yard := -1                ## system
+	var port := ""                ## and the port in it
+	var home := -1
+	var base := ""
+	var job := 1
+	var mine := false
+	var captain := ""
+	var culture := -1
+	var asked := 0.0              ## when it was ordered, by the market's clock
+	var done := -1.0              ## when it will be finished; -1 while it waits
+
+
 class Sys:
 	var id := -1
 	var places: Array[Place] = []
@@ -114,7 +128,11 @@ var _wanted := {}                ## and asked for
 var _by_system := {}             ## system -> {id: Ship}, those that start or end there
 var _queue := {}                 ## bucket -> Array of ids
 var _bucket := 0
-var _new_ships: Array = []       ## [time, home, base, job]: replacements on the way
+var _new_ships: Array = []       ## [time, home, base, job]: replacements not yet ordered
+var builds: Array[Build] = []    ## in the order they were asked for
+var _yards_at: Array = []        ## [system, port] of every yard, as of this turn
+var _yards_turn := -2
+var _yard_wait := 0.0
 var _numbers := 0
 var _reach := {}                 ## system -> Array of [system, gates]
 var _paths := {}                 ## Vector2i(from, to) -> the systems passed through
@@ -201,6 +219,8 @@ func _size_works() -> void:
 	if atlas != null:
 		for good: int in Industry.WARSHIP:
 			asked[good] += Industry.NAVY_PER_MINUTE * Industry.WARSHIP[good]
+		for good: int in Industry.CIVIL_SHIP:
+			asked[good] += Industry.CIVIL_PER_MINUTE * Industry.CIVIL_SHIP[good]
 	# What the factories eat is asked for too: last works first, as each feeds on earlier ones.
 	for n in range(Industry.WORKS.size() - 1, -1, -1):
 		var w: Dictionary = Industry.WORKS[n]
@@ -437,6 +457,136 @@ func own_ships() -> Array:
 	return ships.values().filter(func(s: Ship) -> bool: return s.mine)
 
 
+## -- ships to order ---------------------------------------------------------
+
+## Every yard in the galaxy, found once a turn.
+func _all_yards() -> Array:
+	var turn := -1 if history == null else history.sim.month
+	if turn != _yards_turn or _yards_at.is_empty():
+		_yards_turn = turn
+		_yards_at = []
+		for id: int in _order:
+			var at := yard(id)
+			if at != null:
+				_yards_at.append([id, at.id])
+	return _yards_at
+
+
+## The yard a ship for a port is ordered from: the nearest its owner holds, else the
+## nearest anyone does. Empty when there are none, as before there is a galaxy.
+func yard_for(system: int, culture: int) -> Array:
+	var best: Array = []
+	var near := 1 << 30
+	for row: Array in _all_yards():
+		var far: int = 0 if row[0] == system else path(system, row[0]).size() * 2
+		# Somebody else's yard serves, at the price of a longer flight home.
+		var owner := _faction(row[0])
+		if culture >= 0 and atlas.owner(row[0]) != culture or owner == null:
+			far += 5
+		if far < near:
+			near = far
+			best = row
+	return best
+
+
+## Orders a trader or miner for a port. It is built when a slip is free and the goods
+## are there, then flies out of the yard. Without any yard it simply turns up.
+func order_ship(home: int, base: String, job: int, mine := false, culture := -1) -> Build:
+	var faction := culture if culture >= 0 else _owner_of(home, base)
+	var at: Array = [] if atlas == null else yard_for(home, faction)
+	if at.is_empty():
+		var made := _christen(home, base, job, 5.0)
+		if mine:
+			made.mine = true
+			made.faction = faction
+		return null
+	var b := Build.new()
+	b.yard = at[0]
+	b.port = at[1]
+	b.home = home
+	b.base = base
+	b.job = job
+	b.mine = mine
+	b.culture = faction
+	b.asked = clock
+	if mine:
+		b.captain = Industry.CAPTAINS[_rng.randi() % Industry.CAPTAINS.size()]
+	builds.append(b)
+	return b
+
+
+func own_builds() -> Array:
+	return builds.filter(func(b: Build) -> bool: return b.mine)
+
+
+## The good a waiting order's yard is shortest of, or -1.
+func build_short(b: Build) -> int:
+	var at := place(b.yard, b.port)
+	var worst := -1
+	var share := 1.0
+	for good: int in Industry.CIVIL_SHIP:
+		var have: float = 0.0 if at == null else at.stock[good] / Industry.CIVIL_SHIP[good]
+		if have < share:
+			share = have
+			worst = good
+	return worst
+
+
+## How one of the player's orders stands, in words.
+func building(b: Build) -> String:
+	var where: String = atlas.stars[b.yard].name.to_upper()
+	if b.done >= 0.0:
+		var left := ceili(maxf(b.done - clock, 0.0))
+		return "BUILDING AT %s, %d:%02d" % [where, left / 60, left % 60]
+	var short := build_short(b)
+	if short >= 0:
+		return "%s WAITS FOR %s" % [where, Economy.GOODS[short][0]]
+	return "IN THE QUEUE AT %s" % where
+
+
+## Slips take the next order when they can; finished ships fly out.
+func _work_yards() -> void:
+	var busy := {}
+	for b in builds:
+		if b.done >= 0.0:
+			var key := [b.yard, b.port]
+			busy[key] = busy.get(key, 0) + 1
+	var finished: Array[Build] = []
+	for b in builds:
+		if b.done >= 0.0:
+			if clock >= b.done:
+				finished.append(b)
+			continue
+		var key := [b.yard, b.port]
+		if busy.get(key, 0) >= Industry.SLIPS:
+			continue
+		var at := place(b.yard, b.port)
+		if at == null or (at.damage > 0.0 and clock - b.asked < Industry.SCRAPED_TOGETHER):
+			continue
+		if build_short(b) >= 0 and clock - b.asked < Industry.SCRAPED_TOGETHER:
+			continue
+		for good: int in Industry.CIVIL_SHIP:
+			var taken := minf(at.stock[good], Industry.CIVIL_SHIP[good])
+			at.stock[good] -= taken
+			used[good] += taken
+		b.done = clock + Industry.BUILD_TIME[b.job]
+		busy[key] = busy.get(key, 0) + 1
+	for b in finished:
+		builds.erase(b)
+		_launch(b)
+
+
+func _launch(b: Build) -> Ship:
+	var ship := _christen(b.home, b.base, b.job, 5.0)
+	ship.faction = b.culture
+	ship.mine = b.mine
+	ship.captain = b.captain
+	_unindex(ship)
+	_park(ship, b.yard, b.port)
+	_index(ship)
+	return ship
+
+
 ## A station of the player's own: somewhere to put works.
 func add_outpost(system: int, port: String) -> void:
 	shelf(system, port)
@@ -549,8 +699,8 @@ func put_up(system: int, port: String, number: int) -> void:
 		_keep(sys, at, need, Industry.PUT_IN)
 	if _mined(good):
 		for i in ceili(_typical[good] * 6.0 / HOLD):
-			_christen(system, port, Job.MINER, _rng.randf_range(0.0, 90.0))
-	_christen(system, port, Job.FREIGHTER, _rng.randf_range(0.0, 90.0))
+			order_ship(system, port, Job.MINER)
+	order_ship(system, port, Job.FREIGHTER)
 	if history != null:
 		_weigh(system)
 
@@ -722,7 +872,11 @@ func _fly(seconds: float) -> void:
 			continue
 		if owner != null:
 			owner.money -= REPLACE_PRICE
-		_christen(row[1], row[2], row[3], 0.0)
+		order_ship(row[1], row[2], row[3])
+	_yard_wait -= seconds
+	if _yard_wait <= 0.0 or seconds >= 1.0:
+		_yard_wait = 1.0
+		_work_yards()
 
 
 ## A ship's time is up: it has got where it was going, or has waited long enough.
@@ -1009,6 +1163,10 @@ func _plan(ship: Ship) -> void:
 		_obey(ship)
 		return
 	if ship.job == Job.MINER:
+		if ship.sys != ship.home:
+			# New from the yard: out to where it is to dig.
+			_set_off(ship, ship.sys, ship.source, ship.home, ship.base)
+			return
 		var mine := place(ship.home, ship.base)
 		if mine != null:
 			# Whatever it digs that the mine is shortest of.
@@ -1343,7 +1501,10 @@ func pack() -> Dictionary:
 				built.append([id, p.id, p.added.duplicate()])
 			if p.damage > 0.0:
 				wrecked.append([id, p.id, p.damage])
-	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked}
+	var slips := builds.map(func(b: Build) -> Array:
+		return [b.yard, b.port, b.home, b.base, b.job, b.mine, b.captain, b.culture, clock - b.asked,
+			-1.0 if b.done < 0.0 else b.done - clock])
+	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked, "builds": slips}
 
 
 func unpack(data: Dictionary) -> void:
@@ -1374,6 +1535,7 @@ func unpack(data: Dictionary) -> void:
 	_by_system.clear()
 	_queue.clear()
 	_new_ships.clear()
+	builds.clear()
 	clock = 0.0
 	_bucket = 0
 	for sys: Sys in systems.values():
@@ -1431,3 +1593,18 @@ func unpack(data: Dictionary) -> void:
 			_expect(ship.dest, ship.port, ship.good, ship.load)
 	for row: Array in data.waiting:
 		_new_ships.append([row[0], row[1], row[2], row[3]])
+	for row: Array in data.get("builds", []):
+		if not systems.has(row[0]) or not systems.has(row[2]):
+			continue
+		var b := Build.new()
+		b.yard = row[0]
+		b.port = row[1]
+		b.home = row[2]
+		b.base = row[3]
+		b.job = row[4]
+		b.mine = row[5]
+		b.captain = row[6]
+		b.culture = row[7]
+		b.asked = -row[8]
+		b.done = -1.0 if row[9] < 0.0 else maxf(row[9], 0.0)
+		builds.append(b)

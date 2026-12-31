@@ -255,12 +255,12 @@ func collect() -> int:
 
 func buy_ship(job: int) -> String:
 	var price := Industry.MINER_PRICE if job == Market.Job.MINER else Industry.TRADER_PRICE
-	if market.own_ships().size() >= Industry.SHIPS_MOST:
+	if market.own_ships().size() + market.own_builds().size() >= Industry.SHIPS_MOST:
 		return "%d SHIPS IS THE MOST." % Industry.SHIPS_MOST
 	if credits < price:
 		return "YOU CAN'T AFFORD THAT YET."
 	credits -= price
-	market.buy_ship(system, port, job, Law.LAWGIVER)
+	market.order_ship(system, port, job, true, Law.LAWGIVER)
 	return ""
 
 

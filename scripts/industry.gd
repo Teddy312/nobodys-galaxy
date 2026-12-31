@@ -48,6 +48,14 @@ const VETERAN := 30
 
 ## What goes into one unit of warship: a corvette is one, a frigate three, a capital nine.
 const WARSHIP := {HULL: 20.0, WEAPONS: 8.0, FUEL: 8.0, ELECTRONICS: 3.0}
+## What goes into a trader or a miner, how long a slip takes over one, and how many
+## the whole galaxy asks for in a minute, for sizing the works.
+const CIVIL_SHIP := {HULL: 3.0, FUEL: 2.0, ELECTRONICS: 1.0}
+const BUILD_TIME := [150.0, 210.0]      ## a miner, a freighter
+const SLIPS := 2                        ## ships one yard builds at once
+const CIVIL_PER_MINUTE := 3.0
+const SCRAPED_TOGETHER := 900.0         ## a yard this long without the goods builds anyway
+
 ## Units all the navies ask of their yards in a minute, for sizing the works.
 const NAVY_PER_MINUTE := 0.6
 
