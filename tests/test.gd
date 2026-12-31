@@ -851,7 +851,7 @@ func _test_plans() -> void:
 				built.append([id, p.id, p.added[0]])
 	check(built.size() == 1 and Industry.WORKS[built[0][2]].makes == Industry.MEDICINE and f.money < 1000.0,
 		"short of medicine, it puts up a lab")
-	check(market.ships.size() > ships, "with ships to serve it")
+	check(market.ships.size() + market.builds.size() > ships, "with ships ordered to serve it")
 	# The fighting wrecks stations, and they are rebuilt.
 	var at: int = built[0][0]
 	if at == atlas.home():
@@ -905,8 +905,27 @@ func _test_company() -> void:
 	e.credits = 100
 	check(e.buy_ship(Market.Job.FREIGHTER) != "" and market.own_ships().is_empty(), "a trader of your own costs money")
 	e.credits = 100000
-	check(e.buy_ship(Market.Job.FREIGHTER) == "" and e.buy_ship(Market.Job.MINER) == "" and market.own_ships().size() == 2,
-		"buy a trader and a miner, each with a captain")
+	check(e.buy_ship(Market.Job.FREIGHTER) == "" and e.buy_ship(Market.Job.MINER) == "" and market.own_builds().size() == 2
+		and market.own_ships().is_empty(), "a trader and a miner are ordered from a shipyard")
+	var order: Market.Build = market.own_builds()[0]
+	check(market.building(order).contains(atlas.stars[order.yard].name.to_upper()), "which you can follow (%s)" % market.building(order))
+	var kept := Market.new(atlas)
+	kept.unpack(market.pack())
+	check(kept.own_builds().size() == 2, "orders are saved")
+	for i in 600:
+		market.tick(2.0, home)
+	check(market.own_builds().is_empty() and market.own_ships().size() == 2
+		and market.own_ships().all(func(s: Market.Ship) -> bool: return s.captain != ""), "and in a few minutes they fly out, each with a captain")
+	# A yard with nothing on its shelves makes you wait for the goods.
+	var dry := market.order_ship(home, "kestrel", Market.Job.FREIGHTER, true)
+	for good: int in Industry.CIVIL_SHIP:
+		market.place(dry.yard, dry.port).stock[good] = 0.0
+	market._work_yards()
+	check(dry.done < 0.0 and market.building(dry).contains("WAITS FOR"), "a yard without the goods waits for them")
+	market.clock += Industry.SCRAPED_TOGETHER
+	market._work_yards()
+	check(dry.done > market.clock, "but not for ever")
+	market.builds.erase(dry)
 	check(e.build_outpost(3) == "" and atlas.ports(home).size() > 0 and e.build_outpost(3) != "", "one station to a system")
 	atlas.extra = e.outposts.duplicate(true)
 	check(atlas.ports(home).any(func(p: Dictionary) -> bool: return p.id == "picket9")
@@ -1277,7 +1296,7 @@ func _test_company_list(main: Node, c: Controls) -> void:
 	var e: Economy = main.economy
 	var list: CompanyList = main.company_list
 	e.credits = 20000
-	e.buy_ship(Market.Job.FREIGHTER)
+	e.market.buy_ship(e.system, "kestrel", Market.Job.FREIGHTER, Law.LAWGIVER)
 	list.press(list.close_rect().get_center())
 	list.open()
 	check(c.map_open and list.things().size() == 1, "COMPANY lists your ship out in space or parked")
@@ -1308,7 +1327,7 @@ func _test_orders(main: Node, c: Controls) -> void:
 	var next: int = main.atlas.gates(home)[0]
 	e.credits = 60000
 	for job in [Market.Job.FREIGHTER, Market.Job.MINER, Market.Job.FREIGHTER, Market.Job.FREIGHTER]:
-		e.buy_ship(job)
+		market.buy_ship(home, "kestrel", job, Law.LAWGIVER)
 	var own: Array = market.own_ships()
 	var trader: Market.Ship = own[0]
 	var miner: Market.Ship = own[1]
@@ -1324,10 +1343,16 @@ func _test_orders(main: Node, c: Controls) -> void:
 	main.star_map.touch(3, main.star_map.course_rect().get_center())
 	await process_frame
 	check(list.shown and not main.star_map.shown and trader.order == Market.Order.GOTO and trader.at == next, "and sends it there")
-	for i in 600:
-		market.step(2.0)
-		if trader.order == Market.Order.HOLD:
+	for attempt in 3:
+		for i in 600:
+			market.step(2.0)
+			if trader.order == Market.Order.HOLD:
+				break
+		if not trader.gone:
 			break
+		# Pirates got it, which happens: send another.
+		trader = market.buy_ship(home, "kestrel", Market.Job.FREIGHTER, Law.LAWGIVER)
+		market.give(trader, Market.Order.GOTO, next)
 	check(trader.sys == next and market.doing(trader).begins_with("HOLDING"), "it gets there and holds")
 
 	# Mine at a named system, only one good.

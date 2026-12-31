@@ -152,8 +152,12 @@ func company_rows() -> Array:
 			if not at.works.has(n):
 				rows.append({"buy": "works", "works": n, "text": Industry.WORKS[n].name, "price": Industry.OWN_WORKS_PRICE})
 	var own: Array = market.own_ships()
-	if not own.is_empty():
-		rows.append({"heading": "SHIPS %d/%d" % [own.size(), Industry.SHIPS_MOST]})
+	var ordered: Array = market.own_builds()
+	if not own.is_empty() or not ordered.is_empty():
+		rows.append({"heading": "SHIPS %d/%d" % [own.size() + ordered.size(), Industry.SHIPS_MOST]})
+		for b: Market.Build in ordered:
+			rows.append({"war": "NEW %s, %s" % ["MINER" if b.job == Market.Job.MINER else "TRADER", b.captain], "colour": Holo.CREAM})
+			rows.append({"war": "  " + market.building(b), "colour": Holo.BLUE})
 		for ship: Market.Ship in own:
 			rows.append({"war": "%s  %s %s, %s  +%d" % [ship.name, Market.rank(ship), "MINER" if ship.job == Market.Job.MINER else "TRADER",
 				ship.captain, ship.earned], "colour": Holo.CREAM})
@@ -185,6 +189,8 @@ func _buy_from_company(row: Dictionary) -> void:
 		"works":
 			no = economy.build_works(row.works)
 	note = no if no != "" else "BOUGHT."
+	if no == "" and (row.buy == "miner" or row.buy == "trader"):
+		note = "ORDERED."
 	if no == "" and row.buy == "outpost":
 		note = "IT WILL BE THERE WHEN YOU NEXT COME IN."
 	sound.play("deny" if no != "" else "repair")
