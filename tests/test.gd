@@ -257,6 +257,7 @@ func _run_all() -> void:
 	await _test_trade(main, c)
 	await _test_galaxy(main, c)
 	await _test_jumps(main, c)
+	await _test_taps(main, c)
 	await _test_system_map(main, c)
 	_test_real_ships(main)
 	_test_economy()
@@ -1148,6 +1149,60 @@ func _test_job_list(main: Node, c: Controls) -> void:
 	list.press(list.button_rect().get_center())
 	await process_frame
 	list.press(list.close_rect().get_center())
+	await main.restart()
+
+
+## Tapping what is seen out of the window.
+func _test_taps(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	main.launch()
+	for i in 60 * 30:
+		main._physics_process(1.0 / 60.0)
+		if main.docking.phase == Docking.Phase.FREE:
+			break
+	main._layout()
+	var system: StarSystem = main.docking.system
+	var f: Flight = main.flight
+	var e: Economy = main.economy
+	# Well clear of the station, with the nose on a world.
+	f.position = Vector3(0, 0, -20000)
+	f.velocity = Vector3.ZERO
+	var world := ""
+	for body: String in system.bodies():
+		var to: Vector3 = system.local(body) - f.position
+		if body != "sun" and not c._hidden(to, f.position):
+			world = body
+			break
+	var look := func(at: Vector3) -> void:
+		f.basis = Basis.looking_at(at - f.position, Vector3.UP)
+		main.space.advance(f, 0.0)
+	look.call(system.local(world))
+	var middle := c.to_canvas(Cockpit.AIM)
+	check(c.place_under(middle) == world, "a world out of the window can be tapped")
+	check(c.place_under(middle + Vector2(20, 20) * c.art_scale()) == world, "and near enough will do")
+	e.picked = ""
+	c.press(3, middle)
+	c.drag(3, middle + Vector2(40, 0))
+	c.tick(0.4)
+	c.release(3)
+	check(e.picked == world and f.stick == Vector2.ZERO, "a tap that wavers still sets the course, with the steering thumb")
+	e.picked = ""
+	c.press(3, middle)
+	c.drag(3, middle + Vector2(200, 0))
+	c.release(3)
+	check(e.picked == "", "a drag only steers")
+	f.position = main.docking.picket() + Vector3(0, 0, 5000)
+	look.call(main.docking.picket())
+	e.picked = world
+	check(c.place_under(middle) == main.docking.rock, "a station seen from afar can be tapped")
+	f.position = main.docking.picket() + Vector3(0, 0, Space.SEEN * 1.5)
+	look.call(main.docking.picket())
+	e.picked = world
+	check(c.place_under(middle) != main.docking.rock, "but not one too far off to be drawn")
+	e.picked = main.docking.rock
+	main.docking.leaving = false
+	check(c.place_under(middle) == main.docking.rock, "unless it wears the course mark")
 	await main.restart()
 
 
