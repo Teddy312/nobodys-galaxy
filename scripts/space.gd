@@ -16,6 +16,7 @@ var station := StationView.new()
 var bulk: Array[Node3D] = []    ## the station as something that stops shots and pirates
 var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
+var _belt := Belt.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
 var _picket_sign := Label3D.new()
 var _outpost_view: Node3D
@@ -62,6 +63,7 @@ func _ready() -> void:
 		docking = Docking.new()
 	add_child(_picket)
 
+	add_child(_belt)
 	_build_dust()
 	_build_rocks()
 	_build_station()
@@ -335,6 +337,7 @@ func shift(by: Vector3) -> void:
 		rock.position += by
 	for i in _dust_pos.size():
 		_dust_pos[i] += by
+	_belt.shift(by)
 	place()
 
 
@@ -365,6 +368,12 @@ func advance(flight: Flight, delta: float) -> bool:
 
 	var hit := false
 	var cruising := cruise.cruising()
+	var struck := _belt.show_around(flight.position, not cruising and docking.system.in_belt(flight.position))
+	if not struck.is_empty():
+		var normal: Vector3 = (flight.position - (struck[0] as Vector3)).normalized()
+		flight.position = (struck[0] as Vector3) + normal * (struck[1] as float)
+		flight.bounce(normal)
+		hit = true
 	var keep := {} if cruising else _keep_out()
 	for i in rocks.size():
 		var rock := rocks[i]
@@ -395,7 +404,7 @@ func _show_pods(delta: float) -> void:
 			_pods[name].queue_free()
 			_pods.erase(name)
 	for name: String in sites:
-		if name == "front":
+		if name == "front" or name == "belt":
 			continue
 		if not _pods.has(name):
 			var pod := Node3D.new()

@@ -341,6 +341,7 @@ func _dress_system() -> void:
 	economy.scoopable = atlas.scoopable(economy.system)
 	docking.system.build(atlas.layout(economy.system))
 	docking.system.wild = wild
+	docking.system.belt = atlas.belt(economy.system)
 	docking.host = "kestrel"
 	docking.rock = "picket"
 	_design_places()
@@ -541,6 +542,7 @@ func _war_won() -> void:
 ## The cargo pods you have been asked to bring back from this system.
 func _place_pods() -> void:
 	docking.system.sites = {}
+	docking.system.set_belt(hash("%d belt at %d" % [atlas.seed_value, economy.system]))
 	_place_front()
 	for job in economy.jobs:
 		if job.kind == "FETCH" and not job.done and job.system == economy.system:

@@ -1,7 +1,7 @@
 """Paints a small map (512x256, longitude across, north up) of each of Sol's worlds.
 
 Earth's coastlines are Natural Earth's public domain 1:110m land polygons:
-  python3 sol_maps.py ne_110m_land.geojson maps/
+  python3 tools/world_art/sol_maps.py ne_110m_land.geojson art/worlds/
 Features are placed by hand from memory of their real latitudes and longitudes, so
 they are recognisable rather than survey-exact.
 """
@@ -316,6 +316,25 @@ def triton():
     return img
 
 
+def crater_tile(side=512):
+    """Mid grey leaves the ground be, darker is floor, lighter is lip. Wraps both ways."""
+    rng = np.random.default_rng(11)
+    shade = np.full((side, side), 0.5)
+    for r in sorted(4 + 56 * rng.random(260) ** 4, reverse=True):
+        x, y = rng.random(2) * side
+        reach = int(r * 1.6) + 1
+        dx, dy = np.meshgrid(np.arange(-reach, reach + 1), np.arange(-reach, reach + 1))
+        d = np.hypot(dx, dy) / r
+        ix, iy = (dx + int(x)) % side, (dy + int(y)) % side
+        old = shade[iy, ix]
+        # Lit from one side inside the bowl, so it reads as a dent.
+        bowl = 0.36 + 0.17 * np.clip((dx + dy) / (r * 1.4), -1, 1) * d
+        lip = np.exp(-((d - 1) / 0.13) ** 2)
+        outer = old + (0.5 - old) * 0.5 * (1 - step(1.0, 1.6, d)) + 0.24 * lip
+        shade[iy, ix] = np.where(d > 1.6, old, np.where(d < 0.9, bowl, outer))
+    return np.clip(shade * 255, 0, 255)
+
+
 if __name__ == "__main__":
     out = sys.argv[2].rstrip("/")
     worlds = {"mercury": mercury, "venus": venus, "earth": lambda: earth(sys.argv[1]), "mars": mars,
@@ -324,3 +343,4 @@ if __name__ == "__main__":
               "enceladus": enceladus, "rhea": rhea, "titania": titania, "oberon": oberon, "triton": triton}
     for name, paint in worlds.items():
         Image.fromarray(np.clip(paint(), 0, 255).astype(np.uint8)).save(f"{out}/{name}.png", optimize=True)
+    Image.fromarray(crater_tile().astype(np.uint8)).save(f"{out}/craters.png", optimize=True)
