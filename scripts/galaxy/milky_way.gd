@@ -57,6 +57,15 @@ func _init() -> void:
 		if not _shelved.has(key):
 			_shelved[key] = []
 		_shelved[key].append(s.id)
+	for i in StarKinds.EXTRA.size():
+		var at := StarKinds.extra_at(i)
+		var what: String = StarKinds.EXTRA[i][4]
+		var s := _star(StarKinds.EXTRA_ID + i, StarKinds.EXTRA[i][0], at, {"WOLF_RAYET": 4, "YOUNG": 1}.get(what, 0))
+		_catalogue[s.id] = s
+		var key := cube_of(at)
+		if not _shelved.has(key):
+			_shelved[key] = []
+		_shelved[key].append(s.id)
 
 
 static func cube_of(at: Vector3) -> Vector3i:

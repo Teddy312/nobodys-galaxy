@@ -187,7 +187,7 @@ func _stations(round_of: Dictionary, body: Dictionary, at: Vector2) -> float:
 func _size(p: Dictionary) -> float:
 	match p.kind:
 		"star":
-			return 30.0
+			return 30.0 if p.name == "sun" else 20.0
 		"giant":
 			return roundf(clampf(remap(log(p.radius) / log(10.0), 7.3, 7.9, 15.0, 24.0), 15.0, 24.0))
 		"planet":
@@ -369,8 +369,15 @@ func _ball(c: Vector2, r: float, colour: Color, banded := false) -> void:
 		y += 2.0
 
 
-func _sun(c: Vector2, r: float) -> void:
-	var colour: Color = _look.sun
+## The kind of the second sun of a pair on the glass.
+func system_colour(name: String) -> String:
+	for p: Dictionary in atlas.layout(viewing):
+		if p.name == name:
+			return p.get("star_kind", "G")
+	return "G"
+
+
+func _sun(c: Vector2, r: float, colour: Color) -> void:
 	if BlackHoles.is_hole(viewing):
 		Pixel.disc(self, c, r + 4.0, Color(colour, 0.6))
 		Pixel.disc(self, c, r, Color.BLACK)
@@ -449,7 +456,7 @@ func _draw() -> void:
 		var r: float = n.size
 		match n.kind:
 			"star":
-				_sun(p, r)
+				_sun(p, r, StarKinds.colour(system_colour(name)) if name != "sun" else _look.sun)
 			"planet", "giant", "moon":
 				_ball(p, r, _colour(name, n.kind), n.kind == "giant")
 			"gate":

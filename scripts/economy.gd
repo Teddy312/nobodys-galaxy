@@ -170,6 +170,7 @@ var picked := ""                 ## a place in this system chosen from the list
 var bookmarks: Array = []       ## [system, landmark name or ""] kept on the star map
 var scanned := {}               ## black hole id -> true once its readings are taken
 var stripped := {}              ## "id:n" -> true once a black hole's wreck is picked clean
+var visited := {}               ## star id -> true once you have been there
 var goal_system := -1            ## the system of the place last chosen for the GPS
 var goal_place := ""             ## and the place
 var follow := -1                 ## the ship of yours the GPS is keeping up with
@@ -1020,6 +1021,7 @@ func settle_fine() -> int:
 ## Gives the game its place in the galaxy: a new pilot, or a save from before there was one.
 func settle_in(id: int) -> void:
 	system = id
+	visited[id] = true
 	var all: Array = jobs.duplicate()
 	for p in PORTS:
 		all.append_array(boards[p])
@@ -1094,6 +1096,7 @@ func travel(to: int) -> void:
 	else:
 		elsewhere[system] = _pack()
 	system = to
+	visited[to] = true
 	seen = {}
 	boards = {}
 	if not PORTS.has(port):
@@ -1149,6 +1152,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "bookmarks", bookmarks)
 	cfg.set_value("galaxy", "scanned", scanned)
 	cfg.set_value("galaxy", "stripped", stripped)
+	cfg.set_value("galaxy", "visited", visited)
 	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "follow", follow)
 	cfg.set_value("ship", "wing_order", wing_order)
@@ -1185,6 +1189,10 @@ func load_save(path := SAVE_PATH) -> bool:
 	bookmarks = cfg.get_value("galaxy", "bookmarks", [])
 	scanned = cfg.get_value("galaxy", "scanned", {})
 	stripped = cfg.get_value("galaxy", "stripped", {})
+	visited = cfg.get_value("galaxy", "visited", {})
+	# A save from before this was kept: you have at least been where you are.
+	if system >= 0:
+		visited[system] = true
 	goal_place = cfg.get_value("galaxy", "goal_place", "")
 	follow = cfg.get_value("galaxy", "follow", -1)
 	wing_order = cfg.get_value("ship", "wing_order", 1)
@@ -1215,6 +1223,7 @@ func _move_house() -> void:
 	bookmarks = []
 	scanned = {}
 	stripped = {}
+	visited = {}
 	system = -1
 	star_seed = 0
 	course = -1

@@ -723,6 +723,67 @@ func _draw_dust(w: float) -> void:
 						draw_rect(Rect2(p.floor(), Vector2.ONE), Color(Atlas.SUNS[cell[1][i]][1], 0.55 * shade))
 
 
+## Whether someone has been there, you or one of the powers: only then is it known what
+## kind of star it is.
+func travelled(id: int) -> bool:
+	return atlas.settled(id) or (economy != null and economy.visited.has(id))
+
+
+## The mark of a star someone has been to: its shape says what kind it is.
+func _mark(at: Vector2, what: Dictionary, colour: Color) -> void:
+	var p := at.round()
+	var kind: String = what.kind
+	var faint := Color(colour, colour.a * 0.55)
+	var square := func(c: Vector2, size: int, tint: Color) -> void:
+		draw_rect(Rect2(c - Vector2.ONE * floorf(size / 2.0), Vector2.ONE * size), tint)
+	var box := func(half: int, tint: Color) -> void:
+		draw_rect(Rect2(p - Vector2.ONE * half, Vector2.ONE * (half * 2 + 1)), tint, false, 1.0)
+	if what.close:
+		square.call(p + Vector2(-2, 1), 4, colour)
+		square.call(p + Vector2(2, -1), 3, Color(StarKinds.colour("B"), colour.a))
+	else:
+		match kind:
+			"O":
+				square.call(p, 4, colour)
+				box.call(4, faint)
+			"B":
+				square.call(p, 5, colour)
+			"A", "F", "G":
+				square.call(p, 4, colour)
+			"K":
+				square.call(p, 3, colour)
+			"M":
+				square.call(p, 2, colour)
+			"RED_GIANT":
+				square.call(p, 4, colour)
+				box.call(4, faint)
+			"RED_SUPERGIANT", "BLUE_SUPERGIANT":
+				square.call(p, 5, colour)
+				box.call(5, faint)
+				for way: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+					draw_line(p + way * 6, p + way * 9, colour, 1.0)
+			"WHITE_DWARF":
+				square.call(p, 1, colour)
+				box.call(3, faint)
+			"PULSAR":
+				square.call(p, 2, colour)
+				draw_line(p + Vector2(-7, -4), p + Vector2(7, 4), faint, 1.0)
+			"BROWN_DWARF":
+				box.call(2, colour)
+			"WOLF_RAYET":
+				square.call(p, 3, colour)
+				for corner: Vector2 in [Vector2(-5, -5), Vector2(3, -5), Vector2(-5, 3), Vector2(3, 3)]:
+					draw_rect(Rect2(p + corner, Vector2(2, 2)), faint)
+			"CARBON":
+				square.call(p, 5, colour)
+				square.call(p + Vector2(1, -1), 2, Color(0.1, 0.0, 0.02, colour.a))
+			"YOUNG":
+				square.call(p, 3, colour)
+				draw_line(p + Vector2(-6, 0), p + Vector2(6, 0), faint, 1.0)
+	if not what.partner.is_empty():
+		square.call(p + Vector2(5, -4), 2, Color(StarKinds.colour(what.partner.kind), colour.a))
+
+
 ## The systems, gates and stars, once near enough to tell them apart.
 func _draw_stars(w: float) -> void:
 	var shade := 1.0 - _ramp(w, 900.0, 4000.0)
@@ -737,7 +798,7 @@ func _draw_stars(w: float) -> void:
 	var view := Rect2(0, _top() + 30, 360, 560 - _top())
 	var places := {}
 	for id: int in _listed():
-		if id >= atlas.stars.size() and w > 150.0 and id != selected and id != here and id != course:
+		if id >= atlas.stars.size() and w > 150.0 and id != selected and id != here and id != course and not travelled(id):
 			continue
 		var p := project(atlas.at(id))
 		if view.has_point(p):
@@ -756,8 +817,12 @@ func _draw_stars(w: float) -> void:
 			draw_arc(p, 4.0, 0, TAU, 12, Holo.ORANGE, 1)
 			continue
 		if id >= atlas.stars.size():
-			var sun: int = atlas.star(id).sun
-			draw_rect(Rect2((p - Vector2.ONE).round(), Vector2.ONE * 2), Color(Atlas.SUNS[sun][1], 0.55))
+			if travelled(id):
+				var what := atlas.kind(id)
+				_mark(p, what, StarKinds.colour(what.kind))
+			else:
+				var sun: int = atlas.star(id).sun
+				draw_rect(Rect2((p - Vector2.ONE).round(), Vector2.ONE * 2), Color(Atlas.SUNS[sun][1], 0.55))
 			continue
 		var colour: Color = history.colour(holder(id)) if atlas.settled(id) else DARK
 		colour.a = shade
@@ -772,7 +837,10 @@ func _draw_stars(w: float) -> void:
 				draw_line(p, foot, Color(colour, 0.3 * shade), 1)
 				draw_rect(Rect2(foot - Vector2(1, 0), Vector2(3, 1)), Color(colour, 0.45 * shade))
 		var big := (4.0 if atlas.settled(id) else 2.0) if w < 200.0 else (2.0 if w < 620.0 else 1.0)
-		draw_rect(Rect2((p - Vector2.ONE * big / 2.0).round(), Vector2.ONE * big), colour)
+		if w < 200.0 and travelled(id):
+			_mark(p, atlas.kind(id), colour)
+		else:
+			draw_rect(Rect2((p - Vector2.ONE * big / 2.0).round(), Vector2.ONE * big), colour)
 	if w > 620.0:
 		return
 	# Names, the ones that matter first; one that would cover another is left off.
@@ -931,6 +999,8 @@ func _draw_info() -> void:
 	var scale := 2 if Pixel.width(title, 2) <= 176 else 1
 	Pixel.text(self, r.position + Vector2(8, 8), title, scale, Holo.CREAM)
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
+	if travelled(selected) and not BlackHoles.is_hole(selected):
+		owner = "%s. %s." % [StarKinds.KINDS[atlas.kind(selected).kind].name, "FUEL" if atlas.scoopable(selected) else "NO FUEL"]
 	if BlackHoles.is_hole(selected):
 		owner = "BLACK HOLE, %s. NO FUEL." % ("FEEDING" if BlackHoles.glows(selected) else "QUIET")
 	var colour := DARK

@@ -110,7 +110,7 @@ func glow(energy: float) -> void:
 func dress(look: Dictionary, owner: String) -> void:
 	sky.dress(look)
 	_sun.light_color = (look.sun as Color).lerp(Color.WHITE, 0.2)
-	_sun.light_energy = 1.9
+	_sun.light_energy = 0.5 if look.get("kind", "") == "BROWN_DWARF" else 1.9
 	_picket_sign.text = look.outpost
 	_named = ""
 	_owner = owner
