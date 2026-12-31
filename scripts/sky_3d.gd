@@ -66,7 +66,7 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float
 		vec3 d = (turn * ray) / stretch;
 		float near = -dot(o, d) / dot(d, d);
 		vec3 closest = o + d * near;
-		float size = 0.72 + 0.56 * paint(soil, normalize(closest), 0.9);
+		float size = 0.86 + 0.34 * paint(soil, normalize(closest), 0.35);
 		float in2 = size * size - dot(closest, closest);
 		if (near > 0.0 && in2 > 0.0) {
 			vec3 p = o + d * (near - sqrt(in2 / dot(d, d)));

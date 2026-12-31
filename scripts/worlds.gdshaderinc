@@ -180,9 +180,9 @@ Look ground(int kind, vec3 n, float light, sampler2D map) {
 		vec3 q = n + wob * 0.9;
 		float patch = smoothstep(0.44, 0.58, paint(soil, q, 0.6));
 		float web = max(seam(q, 0.5, 0.10), seam(q, 1.3, 0.07) * 0.75);
-		float dots = 1.0 - smoothstep(0.08, 0.2, cell(n, 2.0));
+		float specks = 1.0 - smoothstep(0.08, 0.2, cell(n, 2.0));
 		o.glow = mix(vec3(0.05, 0.85, 0.75), vec3(0.75, 0.25, 1.0), smoothstep(0.45, 0.60, paint(soil, n.zxy, 1.4)))
-			* patch * max(web, dots * 0.8) * 1.5;
+			* patch * max(web, specks * 0.8) * 1.5;
 		o.air = vec3(0.15, 0.75, 0.70); o.thick = 0.8;
 	} else if (kind == 15) {    // eye world: one face always to its sun
 		float face = light + (h - 0.5) * 0.55 + wob.x * 0.35;

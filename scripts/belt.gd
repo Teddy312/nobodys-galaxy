@@ -3,8 +3,8 @@
 class_name Belt
 extends Node3D
 
-const REACH := 2600.0       ## rocks wrap around the ship inside a cube this far each way
-const EACH := 70            ## of every shape
+const REACH := 1800.0       ## rocks wrap around the ship inside a cube this far each way
+const EACH := 90            ## of every shape
 const SHAPES := 6
 
 var _at: Array[PackedVector3Array] = []
@@ -24,9 +24,9 @@ func _ready() -> void:
 		var sizes := PackedFloat32Array()
 		for i in EACH:
 			# Thick along the belt's middle, thin above and below.
-			at.append(Vector3(rng.randf_range(-REACH, REACH), clampf(rng.randfn() * 500.0, -REACH, REACH),
+			at.append(Vector3(rng.randf_range(-REACH, REACH), clampf(rng.randfn() * 320.0, -REACH, REACH),
 				rng.randf_range(-REACH, REACH)))
-			sizes.append(6.0 + pow(rng.randf(), 5.0) * 90.0)
+			sizes.append(9.0 + pow(rng.randf(), 5.0) * 110.0)
 			group.set_instance_transform(i, Transform3D(Basis.from_euler(Vector3(rng.randf(), rng.randf(), rng.randf()) * TAU)
 				.scaled(Vector3.ONE * sizes[i]), at[i]))
 		var view := MultiMeshInstance3D.new()
@@ -62,8 +62,11 @@ func show_around(ship: Vector3, inside: bool) -> Array:
 	return struck
 
 
-## Positions are now measured from somewhere else.
+## Positions are now measured from somewhere else. Across a great jump there is nothing
+## to carry over, and adding so much would round the rocks into heaps.
 func shift(by: Vector3) -> void:
+	if by.length() > REACH * 8.0:
+		return
 	for g in _groups.size():
 		var at := _at[g]
 		for i in at.size():
