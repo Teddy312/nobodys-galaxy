@@ -18,6 +18,7 @@ func _initialize() -> void:
 	var wars := 0.0
 	var ships := 0.0
 	var lost := 0.0
+	var waiting := 0.0
 	for n in runs:
 		var atlas := Atlas.new(first + n + 1)
 		var history := History.new(atlas)
@@ -31,6 +32,7 @@ func _initialize() -> void:
 			wars += f.wars.size() / 2.0
 		ships += market.ships.size()
 		lost += market.lost
+		waiting += market.builds.size()
 		for good in Industry.COUNT:
 			var asked := market.used[good] + market.unmet[good]
 			short[good].append(market.unmet[good] / maxf(asked, 1.0))
@@ -49,6 +51,7 @@ func _initialize() -> void:
 			bare[good].append(empty / maxf(needing, 1.0))
 	print("%d galaxies, %d hours, %.1f wars going at the end" % [runs, hours, wars / runs])
 	print("%d civilian ships, %d lost along the way" % [roundi(ships / runs), roundi(lost / runs)])
+	print("%.1f ships on order at the end" % (waiting / runs))
 	for good in Industry.COUNT:
 		print("%-12s unmet %s   shelves full %s   empty %s" % [Economy.GOODS[good][0],
 			_spread(short[good]), _spread(full[good]), _spread(bare[good])])

@@ -99,6 +99,9 @@ func things() -> Array:
 			place = ship.source
 		var doing := market.doing(ship)
 		out.append({"name": "%s, %s" % [ship.name, ship.captain], "doing": doing, "system": at, "place": place, "ship": ship.id})
+	for b: Market.Build in market.own_builds():
+		out.append({"name": "NEW %s, %s" % ["MINER" if b.job == Market.Job.MINER else "TRADER", b.captain],
+			"doing": market.building(b), "system": b.yard, "place": b.port, "ship": -1})
 	for system: int in e.outposts:
 		var port: Dictionary = e.outposts[system][0]
 		out.append({"name": port.name, "doing": "STATION AT %s" % _star(system), "system": system, "place": port.id, "ship": -1})
