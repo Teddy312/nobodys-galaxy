@@ -36,6 +36,10 @@ paid, upgrade.
   parts, weapons, fuel cells and electronics from their own shelves. A yard that
   is not supplied builds slowly. Its dock chief says what it is waiting for, and
   the galaxy news counts each navy.
+- The powers plan around their economies: each puts up new works for what its
+  people go without, sends corvettes to prey on an enemy's freighters, and takes
+  or wrecks stations. A wrecked station's works stand idle until hull parts (or,
+  slowly, the survivors) rebuild it.
 - The debug menu's WAR HERE brings one to the system you are in.
 
 ## Docking

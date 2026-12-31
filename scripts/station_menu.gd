@@ -536,6 +536,12 @@ func _choose(what: String) -> void:
 				_say(who["chief"], ["THE %s IS UNDER ATTACK." % cry.name, "LAUNCH, POINT AT THE RED", "MARK AND CRUISE. THEY PAY."])
 				return
 			var talk: Array = PICKET_LINES if StarSystem.outpost(here()) else CHIEF_LINES
+			var hurt: float = economy.market.damage(economy.system, here())
+			if hurt > 0.0 and _chief_line % 2 == 0:
+				_say(who["chief"], ["THE FIGHTING WRECKED US. THE", "WORKS ARE DOWN. REBUILT %d%%." % roundi((1.0 - hurt) * 100.0),
+					"HULL PARTS WOULD SPEED IT."])
+				_chief_line += 1
+				return
 			# A shipyard waiting for goods is worth knowing about: bring them some.
 			var short: int = economy.market.yard_short(economy.system)
 			if short >= 0 and _chief_line % 3 == 0 and economy.market.yard(economy.system).id == here():
