@@ -106,6 +106,13 @@ func build(layout: Array) -> void:
 	sites = {}
 
 
+## One more place in a system already built: a gate to a new colony.
+func add(p: Dictionary) -> void:
+	places[p.name] = p.duplicate()
+	NAMES[p.name] = p.label
+	_set_orbit(places[p.name], places[p.parent])
+
+
 ## Something adrift above a world, a little further out than cruise lets you in. The
 ## number picks which side of it.
 func set_site(name: String, by: String, number: int, label: String) -> void:

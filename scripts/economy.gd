@@ -562,7 +562,8 @@ func _gap(shelf: float) -> Job:
 func _around() -> Array:
 	if market.atlas == null or system < 0 or not market.systems.has(system):
 		return [[system, 0]]
-	return market._within(system).filter(func(row: Array) -> bool: return row[1] <= HAUL_REACH and market.systems.has(row[0]))
+	# Not out to where settlers are still building: there is nowhere to dock there yet.
+	return market._within(system).filter(func(row: Array) -> bool: return row[1] <= HAUL_REACH and market.systems.has(row[0]) and (row[1] == 0 or market.atlas.settled(row[0])))
 
 
 func _port_name(at: int, id: String) -> String:

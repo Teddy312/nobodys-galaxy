@@ -19,6 +19,10 @@ const THARN_WARNING := 22.0    ## clues can be found this close to the nest
 const THARN_WAKES := 5.0       ## and this close they wake
 const TAX := 0.03              ## a month's income from a head of population, where trade pays the rest
 const CLOSED_BUY := 0.02
+const COLONY_PRICE := 120.0    ## what a power pays to send settlers out
+const COLONY_CHANCE := 0.035   ## a turn, for a power that explores as much as the Combine does
+const COLONIES_MOST := 5       ## under way at once, in the whole galaxy
+const COLONY_TURNS := 8        ## how long one takes where no market hauls the goods
 ## With nowhere new to settle, the middle of the bubble needs harder walls and the
 ## Combine cannot be allowed to buy everything.
 const CLOSED_GUARD := [1.7, 0.72, 1.0, 1.0, 1.0]
@@ -71,6 +75,10 @@ var month := 0
 ## Off in the game you play: nobody settles or leaves a system, so every station stays
 ## where it is and only the borders move.
 var expands := true
+## And in the game you play: the powers send settlers out past the last settled
+## systems. A colony is theirs only once its station stands.
+var settles := false
+var colonies: Array[Dictionary] = []   ## under way: {star, faction, turn}
 var months_per_turn := 1.0      ## how much calendar a step is, for what the news says
 var closed_buy := CLOSED_BUY     ## the Combine's chance of a purchase in a month, when closed
 var closed_guard: Array = CLOSED_GUARD.duplicate()   ## how hard each culture holds, when closed
@@ -188,6 +196,8 @@ func step() -> void:
 	_launch_attacks()
 	if yards_outside:
 		_raiding()
+	if settles:
+		_settle()
 	_arrivals()
 	_unrest()
 	_tharn_turn()
@@ -444,6 +454,62 @@ func _colonise(f: Faction, own: Array, frontier: Array[GalaxyMap.Star]) -> void:
 	_claim(s, f.id, 1.0)
 	changed_hands += 1
 	_near_nest(f, s)
+
+
+## -- settlers ------------------------------------------------------------------
+
+## Now and then a power picks a free system on its border and sends people to build
+## there. In the game you play the station is built from goods hauled out to it (see
+## Market); otherwise it simply takes a while.
+func _settle() -> void:
+	for colony: Dictionary in colonies.duplicate():
+		if not factions[colony.faction].alive:
+			colonies.erase(colony)
+		elif not yards_outside and month - int(colony.turn) >= COLONY_TURNS:
+			colony_done(colony.star)
+	var held := _holdings()
+	for f in factions:
+		if colonies.size() >= COLONIES_MOST:
+			return
+		if not f.alive or f.money < COLONY_PRICE or colonies.any(func(c: Dictionary) -> bool: return c.faction == f.id):
+			continue
+		if rng.randf() >= COLONY_CHANCE * f.trait_of("explore") / 0.03:
+			continue
+		var frontier: Array[GalaxyMap.Star] = []
+		for s: GalaxyMap.Star in held[f.id]:
+			for l in s.links:
+				var t := map.stars[l]
+				if t.owner == -1 and not t.consumed and not frontier.has(t) and colony_at(l).is_empty():
+					frontier.append(t)
+		if frontier.is_empty():
+			continue
+		var s := _best(f, frontier)
+		f.money -= COLONY_PRICE
+		colonies.append({"star": s.id, "faction": f.id, "turn": month})
+		_log(1, "settlers", "%s send%s settlers to %s." % [_the(f), _s(f), s.name], s.id)
+
+
+## The colony being built at a system, or an empty dictionary.
+func colony_at(star: int) -> Dictionary:
+	for colony: Dictionary in colonies:
+		if colony.star == star:
+			return colony
+	return {}
+
+
+## The station stands: the system is settled and the border has moved.
+func colony_done(star: int) -> void:
+	var colony := colony_at(star)
+	if colony.is_empty():
+		return
+	colonies.erase(colony)
+	var f := factions[colony.faction]
+	var s := map.stars[star]
+	if not f.alive or s.owner != -1:
+		return
+	_claim(s, f.id, 1.0)
+	changed_hands += 1
+	_log(2, "settled", "%s settle%s %s." % [_the(f), _s(f), s.name], s.id)
 
 
 ## The Combine's way: pay the owner. A poor or unhappy system sells.
@@ -1246,7 +1312,7 @@ func to_state() -> Dictionary:
 			if not seen.has(w):
 				seen[w] = true
 				wars.append(_take(w, WAR_KEYS))
-	return {"month": month, "fleet_no": fleet_no, "ship_no": ship_no,
+	return {"colonies": colonies.duplicate(true), "month": month, "fleet_no": fleet_no, "ship_no": ship_no,
 		"navies": factions.map(func(f: Faction) -> PackedInt32Array: return Warship.pack(f.navy)),
 		"hulls": fleets.map(func(x: Fleet) -> PackedInt32Array: return Warship.pack(x.hulls)), "rng": rng.state, "changed": changed_hands, "powers": powers, "wars": wars,
 		"fleets": fleets.map(func(x: Fleet) -> Array: return _take(x, FLEET_KEYS)),
@@ -1294,6 +1360,7 @@ func _man_from(state: Dictionary) -> void:
 ## Takes up a galaxy made from the same seed where it was put away.
 func from_state(state: Dictionary) -> void:
 	month = state.month
+	colonies.assign(state.get("colonies", []).duplicate(true))
 	rng.state = state.rng
 	changed_hands = state.changed
 	factions.clear()

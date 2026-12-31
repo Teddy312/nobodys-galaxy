@@ -33,6 +33,7 @@ var _gates := {}               ## settled id -> Array[int]
 var hubs := {}                 ## system id -> true
 var extra := {}                ## system -> [port]: stations the player has built
 var founded := {}              ## system -> [port]: stations the powers have put up since
+var colonies := {}             ## system id -> true: settled since the game began, in that order
 ## Borders move as the game goes on; these stay as they were when the galaxy was made.
 var _capitals := {}
 var _home := 0
@@ -81,8 +82,9 @@ func ports(id: int) -> Array:
 	var rock: String = (look.outpost as String).trim_suffix(" ROCK")
 	var out: Array = [{"id": "kestrel", "name": look.station, "hub": hubs.has(id), "den": false}]
 	var picket := {"id": "picket", "name": rock, "hub": false, "den": false}
-	if not settled(id):
-		return out + [picket] + extra.get(id, [])
+	# A young colony has its station and its rock, and no more.
+	if not settled(id) or colonies.has(id):
+		return out + [picket] + founded.get(id, []) + extra.get(id, [])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d ports %d" % [star_seed, id])
 	var free := PLACES.filter(func(n: String) -> bool: return n != look.station and n != rock)
@@ -145,7 +147,25 @@ func at(id: int) -> Vector3:
 
 
 func settled(id: int) -> bool:
-	return stars[id].owner >= 0
+	return _gates.has(id)
+
+
+## Settlers have built here: it gets gates to the settled systems next to it.
+func settle(id: int) -> void:
+	if settled(id):
+		return
+	var near: Array = stars[id].links.filter(func(other: int) -> bool: return settled(other))
+	if near.is_empty():
+		var best := -1
+		for other: int in _gates:
+			if best < 0 or distance(id, other) < distance(id, best):
+				best = other
+		near = [best]
+	_gates[id] = near
+	for other: int in near:
+		_gates[other].append(id)
+	colonies[id] = true
+	_plots.clear()
 
 
 ## The culture that holds a system now, or -1. A breakaway keeps its parent's ways.
@@ -176,7 +196,7 @@ func gates(id: int) -> Array:
 func _link_gates() -> void:
 	var all := stars.filter(func(s: GalaxyMap.Star) -> bool: return s.owner >= 0)
 	for s: GalaxyMap.Star in all:
-		_gates[s.id] = s.links.filter(func(other: int) -> bool: return settled(other))
+		_gates[s.id] = s.links.filter(func(other: int) -> bool: return stars[other].owner >= 0)
 	# Every settled system must be reachable: join any island to its nearest neighbour.
 	while true:
 		var seen := _spread(all[0].id)
@@ -308,6 +328,8 @@ func _moons(out: Array, rng: RandomNumberGenerator, richness: float) -> void:
 func layout(id: int) -> Array:
 	var look := look(id)
 	var out: Array = []
+	# A colony's worlds look as they did before anyone came.
+	var old := settled(id) and not colonies.has(id)
 	var au := StarSystem.AU
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d worlds %d" % [star_seed, id])
@@ -368,7 +390,7 @@ func layout(id: int) -> Array:
 		var way := at(other) - at(id)
 		out.append(StarSystem.place("gate:%d" % other, "gate", "sun", mild * rng.randf_range(1.15, 1.7),
 			atan2(way.z, way.x), 0.0, "%s GATE" % stars[other].name.to_upper(), asin(way.y / way.length()) * 0.3))
-	Worlds.dress(out, hash("%d looks %d" % [star_seed, id]), look["class"], mild, settled(id),
+	Worlds.dress(out, hash("%d looks %d" % [star_seed, id]), look["class"], mild, old,
 		id == home(), stars[id].name == "Sol" and id != home())
 	return out
 

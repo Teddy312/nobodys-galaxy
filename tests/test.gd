@@ -266,6 +266,7 @@ func _run_all() -> void:
 	_test_warships()
 	_test_plans()
 	_test_company()
+	_test_settlers()
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
@@ -964,6 +965,64 @@ func _test_plans() -> void:
 	check(sim.raids.size() == count and sim.raids[0].hulls.size() > 0, "raiders are saved")
 
 
+## Settlers go out, the goods are hauled to them, and only then is the system settled.
+func _test_settlers() -> void:
+	var atlas := Atlas.new(5)
+	var history := History.new(atlas)
+	history.begin(0.0)
+	var market := Market.new(atlas)
+	market.history = history
+	market.attach(history)
+	var sim := history.sim
+	sim.colonies.clear()
+	var star := -1
+	var founder := -1
+	for f in sim.factions:
+		for s in sim.map.owned_by(f.id):
+			for l in s.links:
+				if star < 0 and not atlas.settled(l) and sim.map.stars[l].owner == -1:
+					star = l
+					founder = f.id
+	sim.colonies.append({"star": star, "faction": founder, "turn": sim.month})
+	market._send_settlers()
+	var site := market.place(star, "kestrel")
+	check(site != null and site.sites.size() == 1 and site.want[Industry.HULL] > 0.0 and not atlas.settled(star),
+		"a colony starts as a site that asks for goods")
+	market._construct(market.systems[star], site, 60.0)
+	check(not atlas.settled(star), "and does not stand without them")
+	var board := Economy.new(5)
+	board.market = market
+	board.system = market.systems[star].links[0]
+	check(board._around().all(func(row: Array) -> bool: return atlas.settled(row[0])), "no work is posted out to a site nobody can dock at")
+	for good: int in Industry.COLONY_NEEDS:
+		site.stock[good] = Industry.COLONY_NEEDS[good]
+	history.advance(10.0)
+	market._construct(market.systems[star], site, Industry.FACTION_SITE_TIME + 1.0)
+	history.player_at = star
+	history.advance(11.0)
+	check(sim.map.stars[star].owner == founder and not atlas.settled(star), "it does not open up round the pilot")
+	history.player_at = -1
+	history.advance(12.0)
+	check(atlas.settled(star) and atlas.holder(star) == founder and not atlas.gates(star).is_empty()
+		and atlas.gates(atlas.gates(star)[0]).has(star), "once built it is theirs, with gates both ways")
+	check(site.sites.is_empty() and market.place(star, "picket") != null and atlas.ports(star).size() == 2,
+		"with a station and a rock, and no site left")
+	var own := market.ships.values().filter(func(s: Market.Ship) -> bool: return s.home == star).size()
+	own += market.builds.filter(func(b: Market.Build) -> bool: return b.home == star).size()
+	check(own > 0, "and ships ordered for it (%d)" % own)
+
+	var packed := history.pack(20.0, 0.0)
+	var shelves := market.pack()
+	var again := Atlas.new(5)
+	var later := History.new(again)
+	later.unpack(packed, 20.0, 0.0)
+	var reopened := Market.new(again)
+	reopened.history = later
+	reopened.unpack(shelves)
+	check(again.settled(star) and again.gates(star) == atlas.gates(star)
+		and reopened.place(star, "kestrel").works == market.place(star, "kestrel").works, "and it is still there after a save")
+
+
 func _test_company() -> void:
 	var atlas := Atlas.new(11)
 	var h := History.new(atlas)
@@ -1025,6 +1084,9 @@ func _test_company() -> void:
 	check(mine.modules.size() == 3 and mine.works == [metal] and e.ships_most() == most + Industry.HANGAR_SHIPS,
 		"a factory makes things and a hangar holds ships")
 	var spent := e.credits
+	# Raiders are tested elsewhere: by luck they could take the factory in these two hours.
+	mine.raid_at = 1.0e9
+	mine.raid_told = true
 	for i in 60 * 60:
 		h.advance(i * 2.0)
 		market.tick(2.0, home)
@@ -2780,7 +2842,11 @@ func _test_history(main: Node, c: Controls) -> void:
 	h.skip(12, e.clock)
 	var after := sim.map.stars.filter(func(s: GalaxyMap.Star) -> bool: return s.owner >= 0).map(
 		func(s: GalaxyMap.Star) -> int: return s.id)
-	check(after == settled and not sim.tharn_awake, "twenty years on nobody has moved in or out")
+	check(settled.all(func(id: int) -> bool: return after.has(id)) and not sim.tharn_awake, "twenty years on nobody has moved out")
+	check(after.size() > settled.size() and atlas.colonies.size() > 0,
+		"and settlers have pushed the border out (%d new systems)" % atlas.colonies.size())
+	check(atlas.colonies.keys().all(func(id: int) -> bool: return atlas.settled(id) and not atlas.route(home, id).is_empty()),
+		"with a way there by the gates")
 	check(str(atlas.ports(home)) == stations and atlas.home() == home, "and every station is where it was")
 	var stale := 0
 	for id: int in settled:

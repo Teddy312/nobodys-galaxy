@@ -1023,9 +1023,24 @@ func gate_distance() -> float:
 	return best
 
 
+## Settlers next door have finished: the gate to them is there at once.
+func _new_gates() -> void:
+	var system := docking.system
+	var missing := atlas.gates(economy.system).filter(
+		func(other: int) -> bool: return not system.places.has("gate:%d" % other))
+	if missing.is_empty():
+		return
+	for p: Dictionary in atlas.layout(economy.system):
+		if p.kind == "gate" and not system.places.has(p.name):
+			system.add(p)
+
+
 ## The galaxy's months go by; parked, you hear what has arrived.
 func _galaxy_step() -> void:
-	if history.advance(economy.clock):
+	history.player_at = economy.system
+	var moved := history.advance(economy.clock)
+	_new_gates()
+	if moved:
 		var holder := atlas.holder(economy.system)
 		if holder != _holder:
 			_holder = holder
