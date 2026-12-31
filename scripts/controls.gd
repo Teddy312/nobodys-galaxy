@@ -51,6 +51,8 @@ var jump_ly := 0.0          ## how long the next jump is, or zero when there is 
 var fuel := 0.0
 var jump_aim := Vector3.ZERO ## the way to the star the drive would jump to
 var jump_name := ""
+var sling_ly := 0.0       ## how far a slingshot from here would throw you, or zero
+var hole_at := 1.0e12     ## radii out from a black hole
 var charging := 0.0       ## seconds before the drive fires
 var jump: Callable
 var _swipe_y := 0.0
@@ -262,6 +264,11 @@ func jump_shown() -> bool:
 	return jump_ly > 0.0 and cruise_shown() and not cruise.active() and not docking.can_hail(flight)
 
 
+## Deep enough by a black hole that the jump would be thrown further.
+func slinging() -> bool:
+	return sling_ly > 0.0 and hole_at < BlackHoles.SLING
+
+
 ## How far the nose is off the star, in radians.
 func off_star() -> float:
 	return 0.0 if jump_aim == Vector3.ZERO else flight.forward().angle_to(jump_aim)
@@ -271,7 +278,7 @@ func off_star() -> float:
 func jump_blocked(slack := LINE_UP) -> String:
 	if combat.fighting() or combat.countdown >= 0.0:
 		return "NOT UNDER FIRE"
-	if jump_ly > fuel:
+	if (Atlas.JUMP_MAX if slinging() else jump_ly) > fuel:
 		return "NOT ENOUGH FUEL"
 	if flight.position.distance_to(docking.mouth()) < 1500.0 or flight.position.distance_to(docking.picket()) < 800.0:
 		return "TOO CLOSE TO THE STATION"
@@ -748,7 +755,8 @@ func _draw_hud() -> void:
 		else:
 			if jump_blocked() == "LINE UP WITH THE STAR":
 				Pixel.centred(self, Vector2(180, top_row() + 162), "LINE UP WITH THE STAR", 1, Holo.CYAN)
-			_button(Cockpit.JUMP_HIT, "JUMP %d LY" % ceili(jump_ly), Holo.CYAN if jump_blocked() == "" else Holo.DIM)
+			var text := "SLING %d LY" % ceili(sling_ly) if slinging() else "JUMP %d LY" % ceili(jump_ly)
+			_button(Cockpit.JUMP_HIT, text, Holo.DIM if jump_blocked() != "" else Holo.ORANGE if slinging() else Holo.CYAN)
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
 		Pixel.centred(self, Vector2(180, top_row() + 158), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)

@@ -11,6 +11,7 @@ const GAME_RATES := [1.0, 2.0, 4.0]
 const PANEL := Rect2(14, 186, 332, 540)
 ## Places far out in the Milky Way, one after another: a name and where, in light years.
 const FAR_OUT := [["BETELGEUSE", Vector3(-463, -78, -167)], ["ORION NEBULA", Vector3(-1084, -436, -601)], ["CARINA NEBULA", Vector3(2494, -86, -7863)],
+	["GAIA BH1", Vector3(1370, 482, 570)], ["CYGNUS X-1", Vector3(2305, 389, 6810)],
 	["7,000 LY IN", Vector3(7000, 0, 0)],
 	["THE CENTRE", Vector3(26590, 0, 0)], ["THE FAR RIM", Vector3(68000, 0, 0)], ["HOME", Vector3.ZERO]]
 

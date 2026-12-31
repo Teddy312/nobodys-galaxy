@@ -155,6 +155,11 @@ capital system.
   autopilot. `tools/cruise/run.gd` flies 200 of them.
 - The real nebulae are in the sky, in their real directions: a faint patch from
   far off, a great soft cloud of colour up close and all round you inside.
+- Real black holes can be visited, quiet ones and feeding ones with glowing
+  discs. They bend the light round them and pull the ship in. Close up you can
+  read one for data that sells at a station, pick rare finds from the wrecks
+  there (listed on NAV), or jump from deep in its pull and be slung up to 300
+  light years along your course.
 - Stars without gates are reached by jump drive: up to 17 light years at a time,
   burning fuel from a 50 light year tank. Set a course, line the nose up with the
   star marked in the window, tap **JUMP** and hold the line for ten seconds while

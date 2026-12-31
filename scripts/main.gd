@@ -64,6 +64,7 @@ var _port_wait := 0.0
 var port_real := true            ## tests of the station alone turn the market's ships off
 var jumping := 0.0               ## seconds left in the gate tunnel
 var charging := 0.0              ## seconds left before the jump drive fires
+var _scan := 0.0                 ## how much of a black hole's readings are in
 var jump_to := -1
 var _by_gate := true             ## how the jump under way is made
 var patrol_due := -1.0
@@ -384,6 +385,8 @@ func _dress_system() -> void:
 	economy.scoopable = atlas.scoopable(economy.system)
 	docking.system.build(atlas.layout(economy.system))
 	docking.system.wild = wild
+	docking.system.hole = BlackHoles.is_hole(economy.system)
+	_scan = 0.0
 	docking.system.belt = atlas.belt(economy.system)
 	docking.host = "kestrel"
 	docking.rock = "picket"
@@ -412,7 +415,11 @@ func _dress_system() -> void:
 	_sync_port(true)
 	_show_fleets()
 	space.sky.nebulae(atlas.at(economy.system))
+	if docking.system.hole:
+		space.sky.hole(BlackHoles.glows(economy.system), economy.system - BlackHoles.ID)
 	space.dress(look, atlas.power(economy.last_settled if wild else economy.system).to_upper())
+	if docking.system.hole:
+		space.glow(1.3 if BlackHoles.glows(economy.system) else 0.45)
 
 
 ## The worlds a job from each station can send you to, nearest first. The one a station
@@ -675,12 +682,97 @@ func _salvage() -> void:
 	combat.wrecks = kept
 
 
+## How far out from a black hole the ship is, in its radii; a huge number with none here.
+func hole_distance() -> float:
+	if not docking.system.hole:
+		return 1.0e12
+	return flight.position.distance_to(docking.system.local("sun")) / docking.system.radius("sun")
+
+
+## The wrecks of those who came too close, still holding what they carried.
+func _place_wrecks() -> void:
+	if not docking.system.hole:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("wrecks %d" % economy.system)
+	var size := docking.system.radius("sun")
+	for i in BlackHoles.WRECKS.size():
+		var out: float = BlackHoles.WRECKS[i]
+		var way := Vector3(rng.randfn(), rng.randfn() * 0.3, rng.randfn()).normalized() * size * out
+		if economy.stripped.has("%d:%d" % [economy.system, i]):
+			continue
+		docking.system.sites["wreck%d" % i] = {"by": "sun", "offset": PackedFloat64Array([way.x, way.y, way.z])}
+		StarSystem.NAMES["wreck%d" % i] = "WRECK %d" % (i + 1)
+
+
+## A black hole drags at the ship, tears it apart close in, and can be read and picked over.
+func _black_hole(delta: float) -> void:
+	var out := hole_distance()
+	controls.hole_at = out
+	if not docking.system.hole or combat.lost > 0.0:
+		return
+	var sun := docking.system.local("sun")
+	var size := docking.system.radius("sun")
+	var away := (flight.position - sun).normalized()
+	for i in BlackHoles.WRECKS.size():
+		var name := "wreck%d" % i
+		if docking.system.sites.has(name) and flight.position.distance_to(docking.system.local(name)) < Cruise.POD_LOCK + 100.0:
+			_strip(name, i)
+	if out < BlackHoles.PULL:
+		# Alongside a wreck you are falling with it, so it stays put while you take it.
+		flight.position -= away * size * BlackHoles.PULL_SPEED / (out * out) * delta
+		if combat.message == "" and not cruise.active():
+			combat.say("THE HOLE HAS YOU. CRUISE AWAY" if out < BlackHoles.LOCK else "IT IS PULLING YOU IN", 1.0)
+	if out < BlackHoles.LOST:
+		combat.hurt_player(1.0e6)
+	elif out < BlackHoles.TIDES:
+		combat.hurt_player(BlackHoles.TEAR * (BlackHoles.TIDES / out - 1.0) * delta)
+		controls.damage.shake(2.0)
+	_read_hole(delta, out)
+
+
+## Holding the nose on the hole from close in takes its readings, once.
+func _read_hole(delta: float, out: float) -> void:
+	if economy.scanned.has(economy.system) or out > BlackHoles.SCAN or cruise.cruising() \
+			or flight.forward().angle_to(docking.system.local("sun") - flight.position) > SCAN_AIM:
+		_scan = 0.0
+		return
+	_scan += delta / BlackHoles.SCAN_TIME
+	combat.say("READING THE HOLE %d%%" % floori(minf(_scan, 1.0) * 100.0), 0.5)
+	if _scan >= 1.0:
+		var name: String = atlas.star(economy.system).name
+		economy.scanned[economy.system] = true
+		economy.loot.append("%s DATA" % name)
+		combat.say("DATA ABOARD. WORTH %d CR AT A STATION" % BlackHoles.worth(name), 5.0)
+		sound.play("cleared")
+		save()
+
+
+## Takes what a wreck by a black hole still holds: a rare find, and parts if there is room.
+func _strip(site: String, i: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("wreck goods %d %d" % [economy.system, i])
+	var find: String = Economy.LOOT[rng.randi() % Economy.LOOT.size()][0]
+	economy.stripped["%d:%d" % [economy.system, i]] = true
+	economy.loot.append(find)
+	var parts := economy.salvage(1 + i % 2)
+	docking.system.sites.erase(site)
+	if cruise.target == site:
+		cruise.target = "sun"
+	if economy.picked == site:
+		economy.picked = ""
+	combat.say("%s IN THE WRECK%s" % [find, "" if parts == "" else ". " + parts], 5.0)
+	sound.play("cleared")
+	save()
+
+
 ## The cargo pods you have been asked to bring back from this system.
 func _place_pods() -> void:
 	docking.system.sites = {}
 	docking.system.set_belt(hash("%d belt at %d" % [atlas.star_seed, economy.system]))
 	docking.system.set_rings()
 	_place_front()
+	_place_wrecks()
 	for job in economy.jobs:
 		if job.kind == "FETCH" and not job.done and job.system == economy.system:
 			docking.system.set_site(job.pod(), job.target, job.serial, "CARGO POD")
@@ -862,6 +954,7 @@ func _show_course() -> void:
 	controls.jump_ly = 0.0
 	controls.jump_aim = Vector3.ZERO
 	controls.jump_name = ""
+	controls.sling_ly = 0.0
 	controls.course_text = ""
 	economy.next_gate = "gate:%d" % path[0] if economy.by_gate else ""
 	if path.is_empty():
@@ -875,6 +968,8 @@ func _show_course() -> void:
 		# A star is too far off to move as you fly: its direction is the galaxy's own.
 		controls.jump_aim = (atlas.at(path[0]) - atlas.at(economy.system)).normalized()
 		controls.jump_name = name
+		if docking.system.hole and sling_to() >= 0:
+			controls.sling_ly = atlas.distance(economy.system, sling_to())
 		controls.course_text = "JUMP TO %s  (%d)" % [name, legs]
 
 
@@ -933,15 +1028,33 @@ func _charge(delta: float) -> void:
 			Input.vibrate_handheld(30)
 		return
 	var path := atlas.plot(economy.system, economy.course) if economy.course >= 0 else []
-	if not path.is_empty() and not atlas.gates(economy.system).has(path[0]):
-		_jump(false, path[0])
+	if path.is_empty() or atlas.gates(economy.system).has(path[0]):
+		return
+	var far := sling_to() if hole_distance() < BlackHoles.SLING else -1
+	_jump(false, path[0] if far < 0 else far, far >= 0)
+
+
+## Where a slingshot round a black hole would throw you: far along the way to your course,
+## or -1 if an ordinary jump goes as far.
+func sling_to() -> int:
+	if economy.course < 0:
+		return -1
+	var here := atlas.at(economy.system)
+	var way := atlas.at(economy.course) - here
+	if way.length() <= Atlas.JUMP_MAX:
+		return -1
+	if way.length() <= BlackHoles.SLING_LY:
+		return economy.course
+	var to := atlas.nearest(here + way.normalized() * BlackHoles.SLING_LY)
+	return -1 if to == economy.system else to
 
 
 ## The tunnel plays while the other side is got ready.
-func _jump(by_gate: bool, to: int) -> void:
+func _jump(by_gate: bool, to: int, slung := false) -> void:
 	stop_charging()
 	if not by_gate:
-		var ly := atlas.distance(economy.system, to)
+		# The hole does the carrying: a slingshot burns no more than the longest jump.
+		var ly := Atlas.JUMP_MAX if slung else atlas.distance(economy.system, to)
 		if ly > economy.fuel:
 			combat.say("NOT ENOUGH FUEL")
 			sound.play("deny")
@@ -960,7 +1073,7 @@ func _jump(by_gate: bool, to: int) -> void:
 		_end_meeting()
 	patrol_due = -1.0
 	_ambush_due = false
-	combat.say("%s TO %s" % ["GATE TRANSIT" if by_gate else "JUMPING", atlas.star(jump_to).name.to_upper()], JUMP_TIME)
+	combat.say("%s TO %s" % ["GATE TRANSIT" if by_gate else "SLINGSHOT" if slung else "JUMPING", atlas.star(jump_to).name.to_upper()], JUMP_TIME)
 	sound.play("launch")
 	Input.vibrate_handheld(200)
 
@@ -997,6 +1110,8 @@ func _come_out() -> void:
 func _arrived() -> void:
 	_show_course()
 	var fleets := "" if front.is_empty() else ". WAR FLEETS HERE"
+	if docking.system.hole and docking.system.sites.keys().any(func(n: String) -> bool: return n.begins_with("wreck")):
+		fleets += ". WRECKS ON NAV"
 	combat.say("ARRIVED: %s%s" % [atlas.star(economy.system).name.to_upper(), fleets], 5.0)
 	sound.play("cleared")
 	controls.damage.shake(4.0)
@@ -1007,7 +1122,10 @@ func _arrived() -> void:
 func _beside_sun() -> void:
 	_shift(docking.system.reframe("sun"))
 	var out := (docking.system.local("planet") - docking.system.local("sun")).normalized()
-	flight.position = docking.system.local("sun") + out * cruise.lock_of("sun")
+	var far := cruise.lock_of("sun")
+	if docking.system.hole:
+		far = docking.system.radius("sun") * BlackHoles.ARRIVE
+	flight.position = docking.system.local("sun") + out * far
 	flight.basis = Basis.looking_at(out)
 	flight.throttle = 0.5
 	flight.velocity = out * flight.throttle * flight.top_speed
@@ -1337,6 +1455,7 @@ func _physics_process(delta: float) -> void:
 		_trouble()
 		_gate()
 		_scoop(delta)
+		_black_hole(delta)
 		_jobs_step(delta)
 		_charge(delta)
 	_finished_jobs()
