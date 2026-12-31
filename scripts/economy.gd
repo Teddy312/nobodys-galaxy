@@ -134,6 +134,7 @@ var seen := {}                  ## port -> {"prices": Array, "at": seconds}
 var clock := 0.0
 var market: Market               ## every shelf in the galaxy; `stock` is the ones here
 var galaxy_seed := 0             ## zero until the game gives it one
+var star_seed := 0               ## which map of stars; likewise
 var system := -1                 ## the star system you are in
 var course := -1                 ## the system you have set a course for
 var elsewhere := {}              ## system -> its market as you left it
@@ -963,6 +964,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("ship", "loot", loot)
 	law.save_to(cfg)
 	cfg.set_value("galaxy", "seed", galaxy_seed)
+	cfg.set_value("galaxy", "stars", star_seed)
 	cfg.set_value("galaxy", "shape", SHAPE)
 	cfg.set_value("galaxy", "dens", dens)
 	cfg.set_value("galaxy", "history", history)
@@ -997,6 +999,8 @@ func load_save(path := SAVE_PATH) -> bool:
 	seen = _full(cfg.get_value("world", "seen", seen))
 	law.load_from(cfg)
 	galaxy_seed = cfg.get_value("galaxy", "seed", galaxy_seed)
+	# Before 0.58 each game had stars of its own; such a save keeps them.
+	star_seed = cfg.get_value("galaxy", "stars", galaxy_seed)
 	system = cfg.get_value("galaxy", "system", system)
 	course = cfg.get_value("galaxy", "course", -1)
 	goal_system = cfg.get_value("galaxy", "goal_system", -1)
