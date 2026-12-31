@@ -4,7 +4,7 @@ class_name Economy
 extends RefCounted
 
 const SAVE_PATH := "user://save.cfg"
-const SHAPE := 2                 ## raised when the galaxy is laid out anew
+const SHAPE := 3                 ## raised when the galaxy is laid out anew
 ## The places you can dock at in the system you are in, and their names.
 static var PORTS: Array = ["kestrel", "picket"]
 static var HUB := ""             ## the port that is a great hub, if this system has one
@@ -652,7 +652,7 @@ func _find_band(job: Job) -> bool:
 	job.band = band.id
 	job.gates = pick[1]
 	job.system = band.at
-	job.place = PORT_SHORT.get(job.from, "") if job.gates == 0 else market.atlas.stars[band.at].name.to_upper()
+	job.place = PORT_SHORT.get(job.from, "") if job.gates == 0 else market.atlas.star(band.at).name.to_upper()
 	job.size = band.ships.size()
 	job.pay = job.size * _rng.randi_range(75, 112)
 	return true
@@ -1082,7 +1082,10 @@ static func _job(row: Array) -> Job:
 ## Names and owners must already be those of the new system.
 func travel(to: int) -> void:
 	market.move_wing(system, to)
-	elsewhere[system] = _pack()
+	if market.forget(system):
+		elsewhere.erase(system)
+	else:
+		elsewhere[system] = _pack()
 	system = to
 	seen = {}
 	boards = {}
@@ -1197,6 +1200,7 @@ func load_save(path := SAVE_PATH) -> bool:
 ## The galaxy has been laid out anew: keep the pilot and the ship, start again at home.
 func _move_house() -> void:
 	system = -1
+	star_seed = 0
 	course = -1
 	last_settled = -1
 	elsewhere = {}

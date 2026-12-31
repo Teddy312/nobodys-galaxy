@@ -1180,7 +1180,7 @@ func _tharn_turn() -> void:
 			var push := tharn_ships * 0.6
 			if rng.randf() < pow(push, 2) / maxf(1.0, pow(push, 2) + pow(hold, 2)):
 				_lose(def, hold * 0.12)
-				_log(2 if s.id < GalaxyMap.REAL_STARS.size() else 1, "consumed", "The Tharn consume %s. %d million people are gone." % [s.name, maxi(1, roundi(s.pop * 40))], s.id)
+				_log(2 if Atlas.REAL_SUNS.has(s.name) else 1, "consumed", "The Tharn consume %s. %d million people are gone." % [s.name, maxi(1, roundi(s.pop * 40))], s.id)
 				_tharn_take(s)
 			else:
 				tharn_ships = maxf(5.0, tharn_ships - hold * 0.12)

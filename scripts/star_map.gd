@@ -16,6 +16,8 @@ const DARK := Color("#6a7296")
 const ZOOM_MIN := 1.4
 const ZOOM_MAX := 16.0
 const TAP_SLOP := 8.0
+const WILD_REACH := 20.0     ## light years round the middle that unnamed stars are shown
+const WILD_MOST := 250       ## and no more of them than this
 
 var atlas: Atlas
 var history: History
@@ -38,6 +40,9 @@ var gps: Callable               ## the system the GPS leads to, or -1
 var _fingers := {}              ## index -> where it is, in art pixels
 var _start := Vector2.ZERO
 var _moved := 0.0
+var _wild: Array = []          ## the Milky Way's stars round the middle of the view
+var _wild_at := Vector3.INF
+var _wild_of: Atlas
 
 
 func _ready() -> void:
@@ -133,7 +138,30 @@ func show_star(id: int) -> void:
 
 ## Who you believe holds a star: what you have heard, not what is so.
 func holder(id: int) -> int:
-	return history.known[id]
+	return history.known[id] if id < history.known.size() else -1
+
+
+## The stars near the middle of the view that the simulation does not know.
+func wild() -> Array:
+	if atlas != _wild_of or focus.distance_to(_wild_at) > 2.0:
+		_wild_of = atlas
+		_wild_at = focus
+		_wild = atlas.galaxy.near(focus, WILD_REACH)
+		if _wild.size() > WILD_MOST:
+			_wild.sort_custom(func(a: int, b: int) -> bool:
+				return atlas.at(a).distance_squared_to(focus) < atlas.at(b).distance_squared_to(focus))
+			_wild.resize(WILD_MOST)
+	return _wild
+
+
+## Every star the map is showing, wherever on the glass it falls.
+func _listed() -> Array:
+	var out: Array = range(atlas.stars.size())
+	out.append_array(wild())
+	for id: int in [selected, here, course, target()]:
+		if id >= atlas.stars.size() and not out.has(id):
+			out.append(id)
+	return out
 
 
 ## Where a place in space lands on the glass.
@@ -147,14 +175,14 @@ func project(at: Vector3) -> Vector2:
 func pick(art: Vector2) -> int:
 	var best := -1
 	var near := 16.0
-	for s in atlas.stars:
-		var d := project(atlas.at(s.id)).distance_to(art)
+	for id: int in _listed():
+		var d := project(atlas.at(id)).distance_to(art)
 		# A settled system wins over a dim one beside it.
-		if not atlas.settled(s.id):
+		if not atlas.settled(id):
 			d += 3.0
 		if d < near:
 			near = d
-			best = s.id
+			best = id
 	return best
 
 
@@ -258,8 +286,10 @@ func _rank(id: int) -> int:
 		return 0
 	if id == here or id == course or id == target():
 		return 1
-	if Atlas.REAL_SUNS.has((atlas.stars[id] as GalaxyMap.Star).name):
+	if Atlas.REAL_SUNS.has((atlas.star(id) as GalaxyMap.Star).name):
 		return 3
+	if id >= MilkyWay.REAL:
+		return 4
 	return 4 if atlas.settled(id) else 5
 
 
@@ -296,10 +326,10 @@ func _draw() -> void:
 	draw_rect(Rect2(0, minf(top, 0.0), 360, 780 - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 0.97))
 	var view := view_rect()
 	var places := {}
-	for star in atlas.stars:
-		var p := project(atlas.at(star.id))
+	for id: int in _listed():
+		var p := project(atlas.at(id))
 		if view.has_point(p):
-			places[star.id] = p
+			places[id] = p
 	# The gates, and the way you have set.
 	for id: int in places:
 		for other: int in atlas.gates(id):
@@ -313,6 +343,11 @@ func _draw() -> void:
 	for id: int in places:
 		var p: Vector2 = places[id]
 		var at := atlas.at(id)
+		# The Milky Way's own are a faint dust of their suns' colours.
+		if id >= atlas.stars.size():
+			var sun: int = atlas.star(id).sun
+			draw_rect(Rect2((p - Vector2.ONE).round(), Vector2.ONE * 2), Color(Atlas.SUNS[sun][1], 0.5))
+			continue
 		var colour: Color = history.colour(holder(id)) if atlas.settled(id) else DARK
 		# A square in the old holder's colour marks a system that changed hands lately.
 		var was := history.lately(id)
@@ -331,7 +366,7 @@ func _draw() -> void:
 	names.sort_custom(func(x: int, y: int) -> bool: return _rank(x) < _rank(y))
 	var taken: Array[Rect2] = []
 	for id: int in names:
-		var star: GalaxyMap.Star = atlas.stars[id]
+		var star: GalaxyMap.Star = atlas.star(id)
 		var rank := _rank(id)
 		if rank >= 3 and not (rank == 3 and zoom > 2.6) and not (rank == 4 and zoom > 6.0):
 			continue
@@ -360,6 +395,7 @@ func _draw() -> void:
 
 	Pixel.centred(self, Vector2(180, _top() + 20), "TELEPORT" if teleporting else "STAR MAP", 2, Holo.LIGHT)
 	Pixel.centred(self, Vector2(180, _top() + 48), "FUEL %d/%d LY" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
+	Pixel.centred(self, Vector2(180, _top() + 60), "%d LY FROM SOL" % roundi(focus.length()), 1, DARK)
 	_button(zoom_out_rect(), "-", true, 2)
 	_button(zoom_in_rect(), "+", true, 2)
 	_draw_info()
@@ -371,7 +407,7 @@ func _draw_info() -> void:
 	Pixel.plate(self, r, Color(Holo.INK, 0.95), Holo.BLUE, Holo.DIM)
 	if selected < 0:
 		return
-	var star: GalaxyMap.Star = atlas.stars[selected]
+	var star: GalaxyMap.Star = atlas.star(selected)
 	Pixel.text(self, r.position + Vector2(8, 8), star.name.to_upper(), 2, Holo.CREAM)
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
 	var colour := DARK
@@ -407,7 +443,8 @@ func _way() -> String:
 		return "YOU ARE HERE."
 	var path := atlas.plot(here, selected)
 	if path.is_empty():
-		return "OUT OF REACH."
+		var far := atlas.distance(here, selected)
+		return "%d LY. TOO FAR TO PLOT YET." % roundi(far) if far > Atlas.PLOT_FAR else "OUT OF REACH."
 	var through := 0
 	var jumps := 0
 	var ly := 0.0

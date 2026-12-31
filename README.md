@@ -23,6 +23,18 @@ paid, upgrade.
 - TUNE: change how the ship handles, and the sound and music volume, while
   flying. Settings are saved.
 
+## The Milky Way
+
+- The settled systems are real stars near Sol, and beyond them lies the whole galaxy:
+  about a hundred thousand million stars, the same in every game, made as you come
+  near them (`scripts/galaxy/milky_way.gd`), thicker in the spiral arms and the middle.
+- Jump from star to star to go out there. The star map shows the stars round wherever
+  you are looking; a course can be plotted up to 600 light years at a time.
+- DEBUG, TELEPORT FAR: Betelgeuse, 7,000 light years in, the centre, the far rim, home.
+- Real star data: the [HYG database](https://github.com/astronexus/HYG-Database),
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), turned into
+  `scripts/galaxy/star_catalogue.gd` (same licence) by `tools/stars/make.py`.
+
 ## War
 
 - Where a war is on, war fleets gather in the systems about to be attacked. They

@@ -408,7 +408,7 @@ func _dress_system() -> void:
 	_update_war()
 	_sync_port(true)
 	_show_fleets()
-	space.sky.region(atlas.stars[economy.system].pos)
+	space.sky.region(atlas.star(economy.system).pos)
 	space.dress(look, atlas.power(economy.last_settled if wild else economy.system).to_upper())
 
 
@@ -447,7 +447,7 @@ func _read_war() -> void:
 		var apart := atlas.distance(economy.system, f.star)
 		if apart <= closest:
 			closest = apart
-			var way: Vector2 = atlas.stars[f.star].pos - atlas.stars[economy.system].pos
+			var way: Vector2 = atlas.star(f.star).pos - atlas.star(economy.system).pos
 			_battle_beyond = Vector3(way.x, way.length() * 0.15, way.y).normalized()
 	# Raiders about make their presence felt on the lanes.
 	var raider: int = history.raided().get(economy.system, -1)
@@ -514,7 +514,7 @@ func _offer_contracts() -> void:
 		var f: Dictionary = row[1]
 		# Keep the one already on the list, so what is on screen does not change.
 		var kept: Array = economy.contracts.filter(func(j: Economy.Job) -> bool: return j.serial == f.id and j.size == holder and j.from == economy.port)
-		offers.append(kept[0] if not kept.is_empty() else economy.contract(f.id, holder, side_name(holder), f.star, atlas.stars[f.star].name.to_upper(), row[0]))
+		offers.append(kept[0] if not kept.is_empty() else economy.contract(f.id, holder, side_name(holder), f.star, atlas.star(f.star).name.to_upper(), row[0]))
 	economy.contracts = offers
 
 
@@ -860,7 +860,7 @@ func _show_course() -> void:
 	economy.next_gate = "gate:%d" % path[0] if economy.by_gate else ""
 	if path.is_empty():
 		return
-	var name: String = atlas.stars[path[0]].name.to_upper()
+	var name: String = atlas.star(path[0]).name.to_upper()
 	if economy.by_gate:
 		controls.course_text = "GATE TO %s  (%d)" % [name, path.size()]
 	else:
@@ -896,7 +896,7 @@ func start_jump(by_gate := true, through := -1) -> void:
 		_end_meeting()
 	patrol_due = -1.0
 	_ambush_due = false
-	combat.say("%s TO %s" % ["GATE TRANSIT" if by_gate else "JUMPING", atlas.stars[jump_to].name.to_upper()], JUMP_TIME)
+	combat.say("%s TO %s" % ["GATE TRANSIT" if by_gate else "JUMPING", atlas.star(jump_to).name.to_upper()], JUMP_TIME)
 	sound.play("launch")
 	Input.vibrate_handheld(200)
 
@@ -933,7 +933,7 @@ func _come_out() -> void:
 func _arrived() -> void:
 	_show_course()
 	var fleets := "" if front.is_empty() else ". WAR FLEETS HERE"
-	combat.say("ARRIVED: %s%s" % [atlas.stars[economy.system].name.to_upper(), fleets], 5.0)
+	combat.say("ARRIVED: %s%s" % [atlas.star(economy.system).name.to_upper(), fleets], 5.0)
 	sound.play("cleared")
 	controls.damage.shake(4.0)
 	save()
@@ -1179,7 +1179,7 @@ func _physics_process(delta: float) -> void:
 	star_map.stranded = economy.wild and not economy.scoopable and economy.fuel < Atlas.JUMP_MAX
 	controls.fuel = economy.fuel
 	# A jump by drive has no place here to point at: the map names the star instead.
-	controls.gps_far = atlas.stars[economy.course].name.to_upper() if economy.gps_here() == "" else ""
+	controls.gps_far = atlas.star(economy.course).name.to_upper() if economy.gps_here() == "" else ""
 	if jumping > 0.0:
 		jumping -= delta
 		controls.jumping = jumping
