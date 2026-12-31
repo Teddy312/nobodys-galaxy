@@ -269,6 +269,7 @@ func _run_all() -> void:
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
+	await _test_real_work(main, c)
 	await _test_company_list(main, c)
 	await _test_orders(main, c)
 	await _test_travel(main)
@@ -1293,8 +1294,9 @@ func _test_jobs(main: Node, c: Controls) -> void:
 	main._begin(Economy.new())
 	e = main.economy
 	main.dock("kestrel")
-	check(e.boards["kestrel"].all(func(j: Economy.Job) -> bool: return j.system == e.system), "after reopening, the board's jobs know where they are")
-	e.take(0)
+	check(e.boards["kestrel"].all(func(j: Economy.Job) -> bool: return j.posted == e.system), "after reopening, the board's jobs know where they are")
+	var local := range(3).filter(func(i: int) -> bool: return e.boards["kestrel"][i].system == e.system)
+	e.take(local[0])
 	var haul: Economy.Job = e.jobs[0]
 	e.arrive(haul.to)
 	check(e.can_complete(haul), "so they can be handed in")
@@ -3004,3 +3006,83 @@ func _war_fleets(main: Node) -> void:
 	check(not main.combat.battle and main.economy.contracts.all(func(j: Economy.Job) -> bool: return main.history.fronts(main.economy.clock).any(
 		func(f: Dictionary) -> bool: return f.id == j.serial)) and not main.economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "WAR"),
 		"resetting the galaxy leaves no old war behind")
+
+
+## Jobs answer real shortages, and pirates are real ships of real bands.
+func _test_real_work(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var market: Market = e.market
+	var pirates: Pirates = market.pirates
+	var home: int = e.system
+	var slot := range(3).filter(func(i: int) -> bool: return e.boards["kestrel"][i].courier())
+	check(not slot.is_empty(), "a new universe already has somewhere running short")
+	var job: Economy.Job = e.boards["kestrel"][slot[0]]
+	var there := market.place(job.system, job.to)
+	var here := market.place(home, "kestrel")
+	check(there.want[job.good] - there.stock[job.good] >= job.size, "a haul answers a real shortage (%d %s)" % [job.size, Economy.GOODS[job.good][0]])
+	var shelf: float = here.stock[job.good]
+	check(e.take(slot[0]) == "" and here.stock[job.good] == shelf - job.size, "its crates come off the shelf here")
+	var kept := Economy._job(Economy._row(job))
+	check(kept.good == job.good and kept.posted == home and kept.system == job.system, "and the job is saved whole")
+	var wanted: float = there.stock[job.good]
+	var at_home := job.system == home
+	if not at_home:
+		e.system = job.system
+	e.arrive(job.to)
+	check(not e.complete(job).is_empty() and there.stock[job.good] == wanted + job.size, "and reach the shelf that was short")
+	e.system = home
+	e.port = "kestrel"
+	for sys: Market.Sys in market.systems.values():
+		for p: Market.Place in sys.places:
+			for good in Industry.COUNT:
+				p.stock[good] = p.want[good]
+	e.tick(1.1)
+	check(e.boards["kestrel"].all(func(j: Economy.Job) -> bool: return not j.courier() or j.kind == ""), "with nothing short, nobody posts a haul")
+
+	var band := pirates.strongest(home)
+	check(band != null and band.ships.size() == 3, "a band of pirates works the home system")
+	var hunt: Economy.Job = null
+	var at := -1
+	for i in e.boards["kestrel"].size():
+		var offer: Economy.Job = e.boards["kestrel"][i]
+		if offer.kind == "HUNT" and offer.band == band.id:
+			hunt = offer
+			at = i
+	if hunt == null:
+		e.post_boards(main._job_targets())
+		at = 4
+		hunt = e._offer("kestrel", at)
+		e.boards["kestrel"][at] = hunt
+	check(hunt.band == band.id and hunt.size == 3, "and there is a price on it")
+	check(e.take(at) == "", "which can be taken")
+	e.killed(band.id + 1000, 1)
+	check(hunt.size == 3, "other pirates do not count towards it")
+	main.combat.lie_in_wait(2, band)
+	main.combat.spawn_wave(main.flight)
+	check(main.combat.pirates.size() == 2 and main.combat.pirates[0].name == band.ship(band.ships[0]), "the ambush is flown by its ships")
+	var first: int = main.combat.pirates[0].number
+	e.killed(band.id, first)
+	check(hunt.size == 2 and not band.ships.has(first), "a ship destroyed is gone from the band")
+	var saved := pirates.pack(market.clock)
+	var again := Pirates.new(market)
+	again.unpack(saved, market.clock)
+	check(again.bands[band.id].ships == band.ships, "and stays gone after saving")
+	for n: int in band.ships.duplicate():
+		e.killed(band.id, n)
+	check(hunt.done and pirates.strongest(home) == null and e.can_complete(hunt), "destroy the band and the hunt is done")
+	main.combat.leave()
+	e.jobs.clear()
+	market.step(Pirates.REPLACE + 1.0)
+	check(band.ships.size() == 3, "the band gets new ships in time")
+
+	# A hunt in another system is paid where it was posted.
+	var away := Economy.Job.new()
+	away.kind = "HUNT"
+	away.posted = home
+	away.system = main.atlas.gates(home)[0]
+	away.done = true
+	check(away.pay_system() == home and away.where() == home, "a far hunt is handed in where it was posted")
+	await main.restart()
+	await process_frame

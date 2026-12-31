@@ -121,6 +121,7 @@ var unmet := PackedFloat64Array()
 var delivered := PackedFloat64Array()
 var clock := 0.0
 var ships := {}                  ## id -> Ship
+var pirates: Pirates
 var reports: Array[Ship] = []    ## ships that got in and reported you
 var listening := false           ## you are flying and no other call is open
 var calls: Array[Ship] = []      ## raided ships calling you, for Trade to take up
@@ -180,6 +181,7 @@ func _init(its_atlas: Atlas = null) -> void:
 	_size_works()
 	_order = systems.keys()
 	_launch_fleets()
+	pirates = Pirates.new(self)
 
 
 func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Array, seed_value: int) -> Sys:
@@ -214,7 +216,11 @@ func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Arr
 			if not home:
 				level *= rng.randf_range(0.85, 1.15) * (1.3 if p.hub else 1.0)
 			place.want[good] = roundf(level)
-			place.stock.append(place.want[good])
+			# Nobody's shelves are quite full of what has to be brought in.
+			var short := 0.0
+			if (place.use[good] > 0.0 or level == Industry.PUT_IN) and level != Industry.MADE_HERE:
+				short = roundf(place.want[good] * rng.randf_range(0.05, 0.35))
+			place.stock.append(place.want[good] - short)
 			out.want[good] += place.want[good]
 		out.places.append(place)
 		out.den = out.den or p.den
@@ -1093,6 +1099,7 @@ func _wake(ship: Ship, at: float) -> void:
 ## Sees to every ship whose time has come.
 func _fly(seconds: float) -> void:
 	clock += seconds
+	pirates.tick(clock, player_at)
 	var last := int(clock / BUCKET)
 	while true:
 		var due: Array = _queue.get(_bucket, [])
@@ -1199,7 +1206,8 @@ func _raid(ship: Ship) -> bool:
 	if not guard.is_empty() and _rng.randf() < 0.5:
 		lose(guard[0])
 		return false
-	if listening and calls.is_empty() and not ship.mine and visible(player_at).has(ship) and _rng.randf() < MAYDAY_CHANCE:
+	if listening and calls.is_empty() and not ship.mine and (raided.has(player_at) or pirates.strongest(player_at) != null) \
+			and visible(player_at).has(ship) and _rng.randf() < MAYDAY_CHANCE:
 		stop(ship)
 		calls.append(ship)
 	else:
@@ -1866,7 +1874,7 @@ func pack() -> Dictionary:
 		return [b.yard, b.port, b.home, b.base, b.job, b.mine, b.captain, b.culture, clock - b.asked,
 			-1.0 if b.done < 0.0 else b.done - clock])
 	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked, "builds": slips,
-		"sites": sites, "founded": founded.duplicate(true)}
+		"sites": sites, "founded": founded.duplicate(true), "pirates": pirates.pack(clock)}
 
 
 func unpack(data: Dictionary) -> void:
@@ -1916,6 +1924,7 @@ func unpack(data: Dictionary) -> void:
 	builds.clear()
 	clock = 0.0
 	_bucket = 0
+	pirates.unpack(data.get("pirates", []), clock)
 	for sys: Sys in systems.values():
 		sys.coming.clear()
 	for row: Array in data.ships:
