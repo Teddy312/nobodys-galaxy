@@ -51,13 +51,13 @@ func _ready() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#46507a")
+	env.ambient_light_color = Color("#161b30")
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	_sun.rotation = Vector3(-0.6, 0.8, 0.0)
 	_sun.light_color = Color("#ffe3b8")
-	_sun.light_energy = 1.3
+	_sun.light_energy = 1.9
 	add_child(_sun)
 	env.sky = sky.build(Basis.from_euler(_sun.rotation).z)
 	if docking == null:
@@ -364,6 +364,11 @@ func advance(flight: Flight, delta: float) -> bool:
 	var sunward := docking.system.local("sun") - flight.position
 	if absf(sunward.normalized().y) < 0.99:
 		_sun.basis = Basis.looking_at(-sunward.normalized())
+	# Indoors the light is the hangar's own, from overhead.
+	var indoors := docking.shape().within(flight.position - docking.mouth())
+	var key := Vector3(-0.45, 0.8, -0.4).normalized() if indoors else sunward.normalized()
+	RenderingServer.global_shader_parameter_set("sun_way", key)
+	RenderingServer.global_shader_parameter_set("indoors", 1.0 if indoors else 0.0)
 	# No space dust indoors.
 	_dust_view.visible = not docking.shape().within(flight.position - docking.mouth())
 	_update_dust(flight, delta)

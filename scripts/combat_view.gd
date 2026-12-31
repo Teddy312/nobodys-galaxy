@@ -87,6 +87,7 @@ func _build_ship(patrol := false, war := -1) -> Node3D:
 		exhaust.position = Vector3(x, 0, baked.stern)
 		model.add_child(exhaust)
 		Glow.add(exhaust, Color(1.0, 0.55, 0.15, 0.9), 7.0, Vector3(0, 0, 1.0))
+		Trail.add(exhaust, Color(1.0, 0.5, 0.15), 1.6, 70.0)
 	add_child(ship)
 	return ship
 
@@ -116,6 +117,7 @@ func _fleets(combat: Combat, delta: float) -> void:
 			var model := MeshInstance3D.new()
 			model.mesh = baked.mesh
 			Glow.add(model, Color(1.0, 0.6, 0.2, 0.8), 22.0 * h.size, Vector3(0, 0, baked.stern))
+			Trail.add(model, Color(1.0, 0.55, 0.2), 6.0 * (h.size + 1), 130.0 * (h.size + 1)).position.z = baked.stern
 			add_child(model)
 			_hulls[h.id] = model
 		_hulls[h.id].transform = Transform3D(Basis.looking_at(h.forward, Vector3.UP), h.position)

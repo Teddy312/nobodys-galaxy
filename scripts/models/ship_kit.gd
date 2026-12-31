@@ -15,6 +15,7 @@ const LIGHT := Vector3(-0.45, 0.8, -0.4)
 var _tools := {}
 var uv_scale := 4.0                   ## world units covered by the panel texture
 var cuts: Array = []                  ## boxes kept empty: the way in and the hangar
+var sunlit := true                    ## lit in the game by the real sun; off for insides
 
 
 func _tool(kind: String) -> SurfaceTool:
@@ -34,7 +35,7 @@ func tri(a: Vector3, b: Vector3, c: Vector3, color: Color, inside: Vector3, kind
 	if n.dot((a + b + c) / 3.0 - inside) < 0.0:
 		n = -n
 	var lit := 1.0
-	if kind != "glow":
+	if kind != "glow" and not sunlit:
 		lit = 0.36 + 0.74 * maxf(n.dot(LIGHT.normalized()), 0.0) + 0.10 * maxf(n.y, 0.0) + 0.24 * maxf(n.dot(Vector3(0.75, 0.3, 0.6).normalized()), 0.0)
 		if kind == "glass":
 			lit += 0.9 * pow(maxf(n.dot(Vector3(-0.3, 0.75, -0.6).normalized()), 0.0), 8.0)
@@ -162,6 +163,16 @@ func assemble(flames: Array) -> Node3D:
 	var ship := Node3D.new()
 	var panel := _panel_texture()
 	for kind: String in _tools:
+		if sunlit and kind != "glow":
+			var hull := ShaderMaterial.new()
+			hull.shader = preload("res://scripts/hull.gdshader")
+			hull.set_shader_parameter("panel", panel if kind == "panel" else null)
+			hull.set_shader_parameter("glint", 1.0 if kind == "glass" else 0.0)
+			var part := MeshInstance3D.new()
+			part.mesh = _tools[kind].commit()
+			part.material_override = hull
+			ship.add_child(part)
+			continue
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.vertex_color_use_as_albedo = true

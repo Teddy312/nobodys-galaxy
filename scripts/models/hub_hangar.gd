@@ -150,6 +150,7 @@ func _ends() -> void:
 ## The whole drum. "empty" pads are left free, as [strip, row].
 func build(empty := []) -> Node3D:
 	_rng.seed = 5
+	sunlit = false
 	uv_scale = 90.0
 	_shell()
 	_ends()

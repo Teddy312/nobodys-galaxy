@@ -20,6 +20,7 @@ var _trucks := MultiMesh.new()
 var _walkers: Array = []
 var _drivers: Array = []
 var _engines: Array[Node3D] = []
+var _trails: Array[Node3D] = []
 var _looks: Array[String] = []   ## what each ship is drawn as
 var _design: Port
 var _outside: Node3D             ## the model
@@ -52,6 +53,7 @@ func _build(design: Port) -> void:
 	_walkers.clear()
 	_drivers.clear()
 	_engines.clear()
+	_trails.clear()
 	_states.clear()
 	_looks.clear()
 	_jumps.clear()
@@ -64,6 +66,7 @@ func _build(design: Port) -> void:
 	_outside = design.node()
 	add_child(_outside)
 	_wheel = _outside.get_node_or_null("Model/Wheel")
+	_beacons(design.bounds)
 	interior = Node3D.new()
 	add_child(interior)
 	shell = Node3D.new()
@@ -76,6 +79,18 @@ func _build(design: Port) -> void:
 		_build_life()
 	_build_entrance()
 	_build_ships()
+
+
+## Lights that blink on the far corners, to be seen from a long way off.
+func _beacons(box: AABB) -> void:
+	var c := box.get_center()
+	var h := box.size / 2.0 * 1.02
+	var at := [[Vector3(0, h.y, 0), Color("#ff3a30"), 0.0], [Vector3(0, -h.y, 0), Color("#ff3a30"), 0.5],
+		[Vector3(-h.x, 0, 0), Color("#ff3a30"), 0.25], [Vector3(h.x, 0, 0), Color("#40ff70"), 0.25],
+		[Vector3(0, 0, h.z), Color("#ffffff"), 0.7], [Vector3(-h.x, h.y * 0.5, -h.z), Color("#ffffff"), 0.1],
+		[Vector3(h.x, h.y * 0.5, -h.z), Color("#ffffff"), 0.1]]
+	for b: Array in at:
+		Beacon.add(_outside, b[1], c + b[0], b[2])
 
 
 var _signs := []                ## [painted name of the station, its colour]
@@ -421,6 +436,7 @@ func _build_ships() -> void:
 		var node := MeshInstance3D.new()
 		add_child(node)
 		_engines.append(Glow.add(node, Color(1.0, 0.7, 0.3, 0.7), 7.0 if ship.kind < 2 else 12.0))
+		_trails.append(Trail.add(node, Color(1.0, 0.6, 0.25), 2.4 if ship.kind < 2 else 4.0, 110.0))
 		ship_nodes.append(node)
 		_states.append(ship.state)
 		_looks.append("")
@@ -445,6 +461,7 @@ func _dress_ship(i: int, ship: Traffic.Ship) -> void:
 	var baked := Designs.caller(ship.faction, ship.kind, i)
 	(ship_nodes[i] as MeshInstance3D).mesh = baked.mesh
 	_engines[i].position = Vector3(0, 0, baked.stern)
+	_trails[i].position = Vector3(0, 0, baked.stern)
 
 
 func _multi(mm: MultiMesh, size: Vector3, count: int) -> void:
@@ -534,6 +551,7 @@ func update(delta: float) -> void:
 		node.basis = ship.basis
 		var engine := _engines[i]
 		engine.visible = ship.state != Traffic.State.PARKED
+		_trails[i].visible = engine.visible and ship.at.z < -40.0
 		# Far off, the burn is what you see of a ship.
 		var far := 0.0
 		if is_inside_tree() and get_viewport().get_camera_3d() != null:

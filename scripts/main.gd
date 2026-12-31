@@ -95,6 +95,12 @@ func _ready() -> void:
 	_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_screen)
 
+	var glare := Glare.new()
+	glare.space = space
+	glare.view = _view
+	glare.screen = _screen
+	layer.add_child(glare)
+
 	controls.flight = flight
 	controls.tuning = tuning
 	controls.space = space
@@ -391,6 +397,7 @@ func _dress_system() -> void:
 	_update_war()
 	_sync_port(true)
 	_show_fleets()
+	space.sky.region(atlas.stars[economy.system].pos)
 	space.dress(look, atlas.power(economy.last_settled if wild else economy.system).to_upper())
 
 
