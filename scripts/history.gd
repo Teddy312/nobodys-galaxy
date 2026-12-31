@@ -24,6 +24,9 @@ var sim: GalaxySim
 var next := 0.0               ## the clock time of the factions' next turn
 var next_small := 0.0         ## and of the next dispatch
 var month_length := MONTH     ## shorter only when testing
+## Set once there is a market to feed the shipyards: from then on the warships are
+## built there, out of goods.
+var yards := false
 ## What happens, and the news of it on its way: {t, at, date} with one of "text" (a
 ## headline, with "weight"), "star" and "owner" (a system changing hands) or "war"
 ## [a, b] and "on". A turn is worked out as it starts; t is when in it each thing
@@ -139,8 +142,11 @@ func skip(months: int, clock: float) -> void:
 	for item: Dictionary in pending:
 		item.t = minf(item.t, clock - LONG_AGO)
 	var turns := months * TURNS
+	var manned := yards
+	yards = false
 	for i in turns:
 		_turn(clock - LONG_AGO + i - turns * turn_length())
+	yards = manned
 	_happen(clock)
 	next = clock + turn_length()
 	next_small = clock
@@ -153,6 +159,8 @@ func _turn(start: float) -> void:
 		owners[s.id] = s.owner
 	var fighting := _wars_now()
 	var seen := sim.events.size()
+	# At the debug menu's speeds no freighter could keep up, so the sim builds.
+	sim.yards_outside = yards and month_length == MONTH
 	sim.step()
 	var events: Array = sim.events.slice(seen).filter(func(e: Dictionary) -> bool: return e.at >= 0)
 	# The headlines keep their order, spread over the turn. What goes with each one
@@ -274,7 +282,8 @@ func fronts(clock: float) -> Array:
 		seen[s.id] = true
 		out.append({"id": fleet.id, "star": s.id, "att": att.id, "def": s.owner,
 			"aided": fleet.aid_att > 0.0 or fleet.aid_def > 0.0,
-			"left": maxf(next - clock, 0.0) + maxi(fleet.arrives - sim.month - 1, 0) * turn_length()})
+			"left": maxf(next - clock, 0.0) + maxi(fleet.arrives - sim.month - 1, 0) * turn_length(),
+			"att_ships": Warship.count(fleet.hulls), "def_ships": _guard(sim.factions[s.owner])})
 	return out
 
 
@@ -283,6 +292,33 @@ func _fleet(id: int) -> GalaxySim.Fleet:
 		if fleet.id == id:
 			return fleet
 	return null
+
+
+## The share of its home navy a power can put between an attacker and a system.
+func _guard(f: Faction) -> Array:
+	return Warship.count(f.navy).map(func(n: int) -> int: return ceili(n * 0.7 / maxi(1, f.wars.size())))
+
+
+## Every warship a power has, at home and away: [corvettes, frigates, capital ships].
+func navy(power: int) -> Array:
+	var all: Array = sim.factions[power].navy.duplicate()
+	for fleet in sim.fleets:
+		if fleet.faction == power:
+			all.append_array(fleet.hulls)
+	return Warship.count(all)
+
+
+## Fighters shot down in a skirmish were real ships: the attacker's come out of the
+## fleet, the defender's out of its home navy.
+func casualties(id: int, defender: int, att_down: int, def_down: int) -> void:
+	var fleet := _fleet(id)
+	if fleet != null:
+		var att := sim.factions[fleet.faction]
+		var sunk := sim.strike(att, fleet.hulls, att_down)
+		fleet.ships = maxf(fleet.ships - sunk, 0.0)
+		att.away = maxf(att.away - sunk, 0.0)
+	var def := sim.factions[defender]
+	def.ships = maxf(def.ships - sim.strike(def, def.navy, def_down), 0.0)
 
 
 ## The pilot is in the middle of it: the main fleets wait at least a turn more.

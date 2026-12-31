@@ -29,6 +29,13 @@ paid, upgrade.
 - Fly there, pick a side and drive off the enemy's fighters. A contract from a
   job board pays more than volunteering. Winning tips the main battle.
 - War makes goods dear and work better paid where it is felt.
+- Every warship is a ship that was built: corvettes, frigates and capital ships,
+  and the fleets you meet are the ones the powers really have. What is lost has to
+  be built again, and fighters shot down in a skirmish are gone from the navy.
+- Shipyards (ports with a hull yard, and each capital) build them out of hull
+  parts, weapons, fuel cells and electronics from their own shelves. A yard that
+  is not supplied builds slowly. Its dock chief says what it is waiting for, and
+  the galaxy news counts each navy.
 - The debug menu's WAR HERE brings one to the system you are in.
 
 ## Docking

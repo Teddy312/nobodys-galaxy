@@ -217,9 +217,35 @@ func raiding() -> bool:
 	return pirates.any(func(p: Pirate) -> bool: return p.raid)
 
 
+var _manned := [0, 0]       ## fighters each side of a skirmish began with
+
+
+## Fighters of a side shot down in this skirmish.
+func fallen(side: int) -> int:
+	var left := (allies + neutrals + pirates).filter(func(p: Pirate) -> bool: return p.side == side and p.alive()).size()
+	return maxi(_manned[side - 1] - left, 0)
+
+
+## What a fleet of [corvettes, frigates, capital ships] shows as big ships:
+## [offset along the war, across it, size].
+func _big_ships(force: Array, toward: float, near: Vector3) -> Array:
+	var out: Array = []
+	for i in mini(force[2], 2):
+		out.append([_war_axis * toward * 120.0 * i - near * 180.0 * i + Vector3(0, 60 * i, 0), 2])
+	var places := [_war_axis * toward * 60.0 + near * 170.0 + Vector3(0, -110, 0),
+		-_war_axis * toward * 80.0 - near * 130.0 + Vector3(0, 130, 0),
+		_war_axis * toward * 200.0 + near * 60.0 + Vector3(0, 120, 0),
+		-_war_axis * toward * 210.0 + near * 110.0 + Vector3(0, -90, 0)]
+	for i in mini(force[1], places.size()):
+		out.append([places[i], 1])
+	return out
+
+
 ## Two war fleets meet around `at`, lined up along `axis`: the attackers at one end
 ## and the defenders at the other. `cultures` is [attackers, defenders].
-func open_battle(at: Vector3, axis: Vector3, cultures: Array) -> void:
+## Each force is [corvettes, frigates, capital ships]: what you see is what is there,
+## up to what a phone can draw.
+func open_battle(at: Vector3, axis: Vector3, cultures: Array, forces: Array = [[40, 2, 1], [40, 2, 1]]) -> void:
 	close_battle()
 	leave()
 	battle = true
@@ -232,13 +258,17 @@ func open_battle(at: Vector3, axis: Vector3, cultures: Array) -> void:
 	for side in [1, 2]:
 		var toward := -1.0 if side == 1 else 1.0
 		var back := at + _war_axis * toward * 300.0 - near * 340.0
-		# A capital ship with two big escorts.
-		for spot: Array in [[Vector3.ZERO, 2], [_war_axis * toward * 60.0 + near * 170.0 + Vector3(0, -110, 0), 1],
-				[-_war_axis * toward * 80.0 - near * 130.0 + Vector3(0, 130, 0), 1]]:
+		for spot: Array in _big_ships(forces[side - 1], toward, near):
 			hulls.append({"position": back + (spot[0] as Vector3), "forward": -_war_axis * toward,
 				"faction": cultures[side - 1], "side": side, "size": spot[1], "id": hulls.size()})
 	for side in [1, 2]:
-		for i in WAR_FRIENDS:
+		# The side with more corvettes fields more fighters.
+		var mine: float = maxf(forces[side - 1][0], 1.0)
+		var theirs: float = maxf(forces[2 - side][0], 1.0)
+		var number := clampi(roundi(WAR_FRIENDS * sqrt(mine / theirs)), 2, WAR_FRIENDS + 2)
+		number = mini(number, maxi(forces[side - 1][0], 1))
+		_manned[side - 1] = number
+		for i in number:
 			neutrals.append(_war_fighter(side, i))
 	_pick_targets()
 

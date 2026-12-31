@@ -33,6 +33,11 @@ const OUTPOST_USE := {FOOD: 0.4, MEDICINE: 0.15, MACHINES: 0.15, FUEL: 0.2, HULL
 const WAR_USE := {MEDICINE: 1.6, FUEL: 1.3, HULL: 1.6, WEAPONS: 2.0}
 const SPARE := 1.8          ## what the works could make, over what is asked of them
 
+## What goes into one unit of warship: a corvette is one, a frigate three, a capital nine.
+const WARSHIP := {HULL: 20.0, WEAPONS: 8.0, FUEL: 8.0, ELECTRONICS: 3.0}
+## Units all the navies ask of their yards in a minute, for sizing the works.
+const NAVY_PER_MINUTE := 0.6
+
 ## How full a shelf is kept. A price is normal at Economy.USUAL, so much is cheap.
 const MADE_HERE := 115.0
 const PUT_IN := 65.0        ## something the works here are fed with
