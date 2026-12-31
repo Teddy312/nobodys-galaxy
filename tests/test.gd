@@ -278,6 +278,7 @@ func _run_all() -> void:
 	await _test_debug(main, c)
 	await _test_history(main, c)
 	_test_fixed_stars()
+	_test_nebulae()
 	await _test_milky_way(main, c)
 	await _test_star_map(main)
 	_test_sway(main, c)
@@ -2908,6 +2909,25 @@ func _test_milky_way(main: Node, c: Controls) -> void:
 	check(not main.atlas.plot(centre, main.economy.course).is_empty(), "and a course from there")
 	main.debug.teleport(main.atlas.home())
 	await main.restart()
+
+
+func _test_nebulae() -> void:
+	var listed := Landmarks.ROWS.filter(func(r: Array) -> bool: return r[1] == "NEBULA")
+	check(listed.size() == Nebulae.LOOKS.size() and listed.all(func(r: Array) -> bool: return Nebulae.LOOKS.has(r[0])), "every nebula on the map has a look")
+	var orion := Landmarks.at("ORION NEBULA")
+	var found := func(from: float) -> Dictionary:
+		for n: Dictionary in Nebulae.seen(orion * (1.0 - from / orion.length())):
+			if n.name == "ORION NEBULA":
+				return n
+		return {}
+	var far: Dictionary = found.call(1000.0)
+	var near: Dictionary = found.call(60.0)
+	var inside: Dictionary = found.call(5.0)
+	check(not far.is_empty() and far.wide < 0.03 and far.strength < 0.3, "from far off a nebula is small and faint")
+	check(near.wide > far.wide * 10.0 and near.strength > far.strength, "it grows and brightens as you close in")
+	check(inside.wide > PI / 2.0, "and inside it is all round you")
+	check(far.way.dot(orion.normalized()) > 0.999, "it lies where it really is")
+	check(Nebulae.seen(Vector3.ZERO).size() <= Nebulae.MOST, "only so many are painted at once")
 
 
 func _test_star_map(main: Node) -> void:

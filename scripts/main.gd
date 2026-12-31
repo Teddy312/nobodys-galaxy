@@ -411,7 +411,7 @@ func _dress_system() -> void:
 	_update_war()
 	_sync_port(true)
 	_show_fleets()
-	space.sky.region(atlas.star(economy.system).pos)
+	space.sky.nebulae(atlas.at(economy.system))
 	space.dress(look, atlas.power(economy.last_settled if wild else economy.system).to_upper())
 
 

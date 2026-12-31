@@ -28,10 +28,10 @@ uniform float ringed = 0.0;       // the planet's rings
 uniform vec3 ring_axis = vec3(0.0, 1.0, 0.0);
 uniform vec3 ring_tint : source_color = vec3(0.85, 0.76, 0.6);
 uniform sampler2D milky : filter_nearest, repeat_enable;
-uniform sampler2D nebula : filter_nearest, repeat_enable;
-uniform vec3 neb_a : source_color = vec3(0.55, 0.12, 0.35);  // this region's two gases
-uniform vec3 neb_b : source_color = vec3(0.08, 0.35, 0.45);
-uniform mat3 neb_turn = mat3(1.0);
+uniform vec4 neb_at[6];    // the way to each nebula in sight, and distance over radius
+uniform vec4 neb_one[6];   // its first colour, and how strong
+uniform vec4 neb_two[6];   // its second colour, and its shape
+uniform int neb_count = 0;
 uniform vec3 battle_dir = vec3(0.0, 0.0, 1.0);  // a fight too far off to see
 uniform float battle = 0.0;
 uniform vec3 dots[40];     // worlds too far off to show a face
@@ -179,6 +179,43 @@ vec3 far_battle(vec3 ray) {
 	return out_ * battle;
 }
 
+// Soft lumps in space: the same noise read three ways, so it has no seam anywhere.
+float lumps(vec3 p) {
+	float v = texture(grain, p.xy).r + texture(grain, p.yz + 0.31).r + texture(grain, p.zx + 0.67).r;
+	return clamp((v / 3.0 - 0.5) * 2.2 + 0.5, 0.0, 1.0);
+}
+
+// A real nebula: a small patch from far off, all round you from inside.
+vec3 nebula(vec3 ray, vec4 at, vec4 one, vec4 two, float seed) {
+	float far = at.w;
+	float wide = far > 1.0 ? asin(1.0 / far) : mix(3.0, 1.5708, far);
+	float ang = acos(clamp(dot(ray, at.xyz), -1.0, 1.0));
+	if (ang > wide * 1.5) {
+		return vec3(0.0);
+	}
+	float x = ang / wide;
+	vec3 q = (ray - at.xyz) / max(sin(min(wide, 1.5708)), 0.004) + seed;
+	float a = lumps(q * 0.22);
+	float b = lumps(q * 0.6 + 0.43);
+	float edge = x + (a - 0.5) * 1.1;
+	float thick = (1.0 - smoothstep(0.15, 1.05, edge)) * (0.25 + 1.1 * b);
+	if (two.a > 1.5) {
+		// The remains of a star that blew up: threads of gas.
+		float thread = 1.0 - smoothstep(0.0, 0.16, abs(b - 0.5));
+		thick = (1.0 - smoothstep(0.6, 1.05, edge)) * (0.15 + 0.95 * thread);
+	} else if (two.a > 0.5) {
+		float band = (x - 0.62 + (a - 0.5) * 0.25) * 3.6;
+		thick = exp(-band * band) * (0.6 + 0.8 * b) + 0.3 * (1.0 - smoothstep(0.4, 0.7, x));
+	}
+	// Close in and inside it is banks of cloud on every side, not one round patch.
+	float within = 1.0 - smoothstep(0.6, 2.0, far);
+	thick = mix(thick, smoothstep(0.3, 0.85, a) * (0.2 + 1.0 * b), within);
+	// Dark lanes of dust across the brightest of it.
+	thick *= 1.0 - 0.55 * smoothstep(0.55, 0.8, lumps(q * 0.45 + 0.19));
+	vec3 tone = mix(two.rgb, one.rgb, smoothstep(0.3, 0.65, lumps(q * 0.3 + 0.77)));
+	return tone * floor(thick * one.a * 24.0 + 0.5) / 24.0;
+}
+
 void sky() {
 	// Nothing is lit by the sky, so do not paint it a second time for reflections.
 	if (AT_CUBEMAP_PASS) {
@@ -187,8 +224,9 @@ void sky() {
 		vec3 ray = normalize(EYEDIR);
 		vec2 uv = globe(ray);
 		vec3 color = textureLod(milky, uv, 0.0).rgb;
-		vec3 gas = textureLod(nebula, globe(neb_turn * ray), 0.0).rgb;
-		color += neb_a * gas.r * 0.55 + neb_b * gas.g * 0.45;
+		for (int i = 0; i < neb_count; i++) {
+			color += nebula(ray, neb_at[i], neb_one[i], neb_two[i], float(i) * 1.37);
+		}
 		color += textureLod(stars, uv, 0.0).rgb;
 		float sun = dot(ray, sun_dir);
 		float wide = asin(min(1.0 / sun_far, 0.99));
@@ -231,7 +269,6 @@ func build(sun_dir: Vector3) -> Sky:
 	material.set_shader_parameter("sun_dir", sun_dir)
 	material.set_shader_parameter("stars", _stars())
 	material.set_shader_parameter("milky", load("res://art/sky/milkyway.png"))
-	material.set_shader_parameter("nebula", load("res://art/sky/nebula.png"))
 	material.set_shader_parameter("grain", _noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.022))
 	# The worlds' ground is smoother than the sun's face: fewer layers, so coasts and
 	# patches do not break into speckle.
@@ -270,14 +307,26 @@ func dress(look: Dictionary) -> void:
 	material.set_shader_parameter("sun_tint", look.sun)
 
 
-## The gas of this part of the galaxy: neighbours share it, far corners differ.
-func region(pos: Vector2) -> void:
-	var gases := [["#c0286e", "#1a7a96"], ["#2a9a78", "#5a3ab4"], ["#b4561e", "#7a2040"],
-		["#3c58c8", "#8a2aa0"], ["#8a9a26", "#1e6a80"], ["#a82a3a", "#b8782a"]]
-	var sector := posmod(int(floor(pos.angle() / TAU * gases.size() + pos.length() / 120.0)), gases.size())
-	material.set_shader_parameter("neb_a", Color(gases[sector][0]))
-	material.set_shader_parameter("neb_b", Color(gases[sector][1]))
-	material.set_shader_parameter("neb_turn", Basis(Vector3(0.3, 1.0, 0.2).normalized(), sector * 1.7))
+## The nebulae in sight from a place in the galaxy, in their real directions.
+func nebulae(at: Vector3) -> void:
+	var way := PackedVector4Array()
+	var one := PackedVector4Array()
+	var two := PackedVector4Array()
+	var seen := Nebulae.seen(at)
+	for n: Dictionary in seen:
+		var toward: Vector3 = n.way
+		var first: Color = n.one
+		var second: Color = n.two
+		way.append(Vector4(toward.x, toward.y, toward.z, n.far))
+		one.append(Vector4(first.r, first.g, first.b, n.strength))
+		two.append(Vector4(second.r, second.g, second.b, n.shape))
+	material.set_shader_parameter("neb_count", seen.size())
+	way.resize(Nebulae.MOST)
+	one.resize(Nebulae.MOST)
+	two.resize(Nebulae.MOST)
+	material.set_shader_parameter("neb_at", way)
+	material.set_shader_parameter("neb_one", one)
+	material.set_shader_parameter("neb_two", two)
 
 
 ## Call each frame with where the camera is. The two worlds that look biggest get a face,
