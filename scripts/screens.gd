@@ -197,8 +197,8 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			var h := economy.trade.mayday()
 			if h != null:
 				_lines(on, [["MAYDAY!", Holo.RED], [h.name, Holo.CREAM], [Law.SHORT[h.faction], Holo.BLUE],
-					["%s TO %s" % [Economy.GOODS[h.good][0], Economy.place_name(h.to)], Holo.ORANGE],
-					["", Holo.BLUE], ["FOLLOW THE", Holo.CREAM], ["RED MARK.", Holo.CREAM]])
+					[Economy.GOODS[h.good][0], Holo.ORANGE],
+					["TO %s" % Economy.place_name(h.to).left(10), Holo.ORANGE], ["FOLLOW THE", Holo.CREAM], ["RED MARK.", Holo.CREAM]])
 			elif station.cleared:
 				_lines(on, [["%s:" % Economy.PORT_SHORT.kestrel, Holo.CYAN], ["DOOR IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
 					["WE DO THE REST.", Holo.CREAM], ["", Holo.BLUE], ["MAX %d M/S" % roundi(Docking.DOCK_SPEED), Holo.ORANGE]])
