@@ -20,6 +20,7 @@ const IDLE := 45.0            ## a freighter with nothing to carry looks again a
 const MOST_AT_A_PORT := 8     ## freighters based at one port
 const LOSS := 0.004           ## share of runs that never arrive: pirates and bad luck
 const WAR_LOSS := 0.02        ## and where there is war or a den
+const RAID_LOSS := 0.25       ## and where a war party is hunting
 const REPLACE := 600.0        ## seconds until an owner has a new ship flying
 const BUCKET := 2.0           ## ships due within this many seconds are seen to together
 const NAMES := ["AMBER", "GANNET", "PLODDER", "SECOND WIFE", "OXEN", "THRIFT", "MULE", "JUNIPER",
@@ -53,6 +54,8 @@ class Place:
 	var want := PackedFloat32Array()      ## how full each shelf is kept
 	var make := PackedFloat32Array()      ## what the works can make in a minute
 	var use := PackedFloat32Array()       ## what people use up in a minute
+	var damage := 0.0                     ## 1 when just wrecked: the works stand idle
+	var added: Array = []                 ## works its owner has put up since
 
 
 class Sys:
@@ -80,6 +83,10 @@ var yard_count := {}             ## power -> shipyards it holds
 var _asked := {}                 ## power -> units its yards asked for this turn
 var _got := {}                   ## and what they could make of them
 var _turn := -1                  ## the sim's turn these belong to
+var raided := {}                 ## system -> the power raiding its shipping
+var _typical := PackedFloat32Array()   ## what one works of each good makes in a minute
+var _short := {}                 ## power * COUNT + good -> gone without since it last looked
+var _wanted := {}                ## and asked for
 var _by_system := {}             ## system -> {id: Ship}, those that start or end there
 var _queue := {}                 ## bucket -> Array of ids
 var _bucket := 0
@@ -173,11 +180,14 @@ func _size_works() -> void:
 		var w: Dictionary = Industry.WORKS[n]
 		for need: int in w.needs:
 			asked[need] += asked[w.makes] * w.needs[need]
+	_typical.resize(Industry.COUNT)
+	for good in Industry.COUNT:
+		_typical[good] = asked[good] * Industry.SPARE / maxf(weight[good], 1.0)
 	for sys: Sys in systems.values():
 		for place in sys.places:
 			for n: int in place.works:
 				var good: int = Industry.WORKS[n].makes
-				place.make[good] = asked[good] * Industry.SPARE / maxf(weight[good], 1.0)
+				place.make[good] = _typical[good]
 
 
 func place(system: int, port: String) -> Place:
@@ -259,6 +269,8 @@ func _work(sys: Sys, minutes: float) -> void:
 	var war := owner != null and not owner.wars.is_empty()
 	for p in sys.places:
 		var stock := p.stock
+		if p.damage > 0.0:
+			_repair(p, minutes)
 		for good in Industry.COUNT:
 			var wanted := p.use[good] * minutes
 			if wanted <= 0.0:
@@ -269,6 +281,12 @@ func _work(sys: Sys, minutes: float) -> void:
 			stock[good] -= got
 			used[good] += got
 			unmet[good] += wanted - got
+			if owner != null:
+				var key := owner.id * Industry.COUNT + good
+				_wanted[key] = _wanted.get(key, 0.0) + wanted
+				_short[key] = _short.get(key, 0.0) + wanted - got
+		if p.damage > 0.0:
+			continue
 		for n: int in p.works:
 			var w: Dictionary = Industry.WORKS[n]
 			var good: int = w.makes
@@ -301,11 +319,11 @@ func yard(system: int) -> Place:
 		return null
 	var hull: int = Industry.WORKS.find_custom(func(w: Dictionary) -> bool: return w.makes == Industry.HULL)
 	for p in sys.places:
-		if p.works.has(hull):
+		if p.works.has(hull) and p.damage <= 0.0:
 			return p
 	if owner.capital == system:
 		for p in sys.places:
-			if not StarSystem.outpost(p.id):
+			if not StarSystem.outpost(p.id) and p.damage <= 0.0:
 				return p
 	return null
 
@@ -364,6 +382,139 @@ func yard_short(system: int) -> int:
 		if worst < 0 or at.stock[good] / Industry.WARSHIP[good] < at.stock[worst] / Industry.WARSHIP[worst]:
 			worst = good
 	return worst
+
+
+## -- what the powers do about it ------------------------------------------------
+
+## Joins the market to the galaxy that is running: from now on the warships are
+## built here, and the powers plan around what they have.
+func attach(its_history: History) -> void:
+	history = its_history
+	history.yards = true
+	history.sim.plan = plan
+	raided = history.raided()
+	for id: int in _order:
+		_weigh(id)
+
+
+## How much a system is worth taking or raiding for what stands in it.
+func _weigh(system: int) -> void:
+	var worth := 0.0
+	for p: Place in systems[system].places:
+		if p.damage <= 0.0:
+			worth += p.works.size()
+			if p.works.has(_works_for(Industry.HULL)):
+				worth += 2.0
+	history.sim.value[system] = worth
+
+
+static func _works_for(good: int) -> int:
+	return Industry.WORKS.find_custom(func(w: Dictionary) -> bool: return w.makes == good)
+
+
+## Once a turn, from the sim: stations hit in the fighting go quiet, and each power
+## looks at what its people are short of and builds for the worst of it.
+func plan() -> void:
+	raided = history.raided()
+	for system: int in history.sim.damaged:
+		wreck(system)
+	history.sim.damaged.clear()
+	for f in history.sim.factions:
+		# Each takes its turn, so they are not all building at once.
+		if f.alive and (f.id + history.sim.month) % 6 == 0:
+			_provide(f)
+
+
+func _provide(f: Faction) -> void:
+	var worst := -1
+	var share := Industry.SHORT_ENOUGH
+	for good in Industry.COUNT:
+		var key := f.id * Industry.COUNT + good
+		var asked: float = _wanted.get(key, 0.0)
+		if asked > 0.0 and _short.get(key, 0.0) / asked > share:
+			share = _short[key] / asked
+			worst = good
+		_wanted.erase(key)
+		_short.erase(key)
+	if worst < 0 or f.money < Industry.WORKS_PRICE:
+		return
+	var best: Place = null
+	var at := -1
+	for id: int in _order:
+		if atlas.holder(id) != f.id:
+			continue
+		for p: Place in systems[id].places:
+			if p.damage > 0.0 or p.works.size() >= Industry.WORKS_AT_A_PORT or p.works.has(_works_for(worst)):
+				continue
+			# Mines go in the rocks, everything else in a station.
+			if _mined(worst) != StarSystem.outpost(p.id):
+				continue
+			if best == null or p.works.size() < best.works.size() or (id == f.capital and p.works.size() == best.works.size()):
+				best = p
+				at = id
+	if best == null:
+		return
+	f.money -= Industry.WORKS_PRICE
+	put_up(at, best.id, _works_for(worst))
+	history.sim._log(2, "works", "%s open%s a new %s at %s." % [history.sim._the(f), history.sim._s(f),
+		(Industry.WORKS[_works_for(worst)].name as String).to_lower(), atlas.stars[at].name], at)
+
+
+## New works at a port, with the ships it needs.
+func put_up(system: int, port: String, number: int) -> void:
+	var at := place(system, port)
+	var sys: Sys = systems[system]
+	var w: Dictionary = Industry.WORKS[number]
+	var good: int = w.makes
+	at.works.append(number)
+	at.added.append(number)
+	at.make[good] += _typical[good]
+	_keep(sys, at, good, Industry.MADE_HERE)
+	for need: int in w.needs:
+		_keep(sys, at, need, Industry.PUT_IN)
+	if _mined(good):
+		for i in ceili(_typical[good] * 6.0 / HOLD):
+			_christen(system, port, Job.MINER, _rng.randf_range(0.0, 90.0))
+	_christen(system, port, Job.FREIGHTER, _rng.randf_range(0.0, 90.0))
+	if history != null:
+		_weigh(system)
+
+
+func _keep(sys: Sys, at: Place, good: int, level: float) -> void:
+	if level > at.want[good]:
+		sys.want[good] += level - at.want[good]
+		at.want[good] = level
+
+
+## The fighting wrecks one of a system's stations: its works and its stores are lost.
+## Not at home, where a new pilot learns.
+func wreck(system: int) -> void:
+	var sys: Sys = systems.get(system)
+	if sys == null or (atlas != null and system == atlas.home()):
+		return
+	var standing := sys.places.filter(func(p: Place) -> bool: return p.damage <= 0.0 and not p.works.is_empty())
+	if standing.is_empty():
+		return
+	var hit: Place = standing[_rng.randi() % standing.size()]
+	hit.damage = 1.0
+	for good in Industry.COUNT:
+		hit.stock[good] *= 0.2
+	if history != null:
+		_weigh(system)
+
+
+## Hull parts from its own shelf rebuild it. With none, the survivors manage in the end.
+func _repair(at: Place, minutes: float) -> void:
+	var taken := minf(at.stock[Industry.HULL], minutes * 2.0)
+	at.stock[Industry.HULL] -= taken
+	used[Industry.HULL] += taken
+	at.damage = maxf(at.damage - taken / Industry.REPAIR_HULL - minutes / Industry.REPAIR_UNAIDED, 0.0)
+
+
+## How much of a port is wrecked, 0 to 1.
+func damage(system: int, port: String) -> float:
+	var at := place(system, port)
+	return 0.0 if at == null else at.damage
 
 
 ## -- the ships ------------------------------------------------------------------
@@ -512,6 +663,8 @@ func _arrive(ship: Ship) -> void:
 
 
 func _risk(ship: Ship) -> float:
+	if raided.has(ship.dest) or raided.has(ship.sys):
+		return RAID_LOSS
 	var owner := _faction(ship.dest)
 	var sys: Sys = systems.get(ship.dest)
 	return WAR_LOSS if (sys != null and sys.den) or (owner != null and not owner.wars.is_empty()) else LOSS
@@ -774,7 +927,15 @@ func pack() -> Dictionary:
 			ship.port, ship.good, ship.load, ship.state, clock - ship.started, ship.duration, ship.due - clock,
 			ship.grudge])
 	var waiting := _new_ships.map(func(r: Array) -> Array: return [r[0] - clock, r[1], r[2], r[3]])
-	return {"shelves": shelves, "ships": list, "waiting": waiting}
+	var built := []
+	var wrecked := []
+	for id: int in systems:
+		for p: Place in systems[id].places:
+			if not p.added.is_empty():
+				built.append([id, p.id, p.added.duplicate()])
+			if p.damage > 0.0:
+				wrecked.append([id, p.id, p.damage])
+	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked}
 
 
 func unpack(data: Dictionary) -> void:
@@ -792,6 +953,13 @@ func unpack(data: Dictionary) -> void:
 			for good in Industry.COUNT:
 				p.stock[good] = row[i]
 				i += 1
+	for row: Array in data.get("built", []):
+		for number: int in row[2]:
+			if place(row[0], row[1]) != null:
+				put_up(row[0], row[1], number)
+	for row: Array in data.get("wrecked", []):
+		if place(row[0], row[1]) != null:
+			place(row[0], row[1]).damage = row[2]
 	if not data.has("ships"):
 		return
 	ships.clear()

@@ -59,6 +59,13 @@ var ship_no := 0
 ## In the game you play, the shipyards are ports that have to be fed with goods, and
 ## they build the warships (see Market). Otherwise the sim builds them by itself.
 var yards_outside := false
+## Also only in the game: war parties out after an enemy's freighters, stations hit
+## by the fighting and not yet seen to, how much each system's works are worth to
+## whoever wants it, and the market's turn to plan what gets built.
+var raids: Array[Fleet] = []
+var damaged: Array[int] = []
+var value := {}                ## star id -> worth of what stands there
+var plan := Callable()
 var month := 0
 ## Off in the game you play: nobody settles or leaves a system, so every station stays
 ## where it is and only the borders move.
@@ -163,10 +170,14 @@ func step() -> void:
 		if f.alive and not held[f.id].is_empty():
 			_act(f, held[f.id])
 	_launch_attacks()
+	if yards_outside:
+		_raiding()
 	_arrivals()
 	_unrest()
 	_tharn_turn()
 	_bury()
+	if yards_outside and plan.is_valid():
+		plan.call()
 
 
 func run(years: int) -> void:
@@ -380,7 +391,7 @@ func _listen(f: Faction) -> void:
 
 
 func _worth(f: Faction, s: GalaxyMap.Star) -> float:
-	var v := 0.5 + s.food * (1.0 + 4.0 * f.hunger) + s.ore
+	var v: float = 0.5 + s.food * (1.0 + 4.0 * f.hunger) + s.ore + value.get(s.id, 0.0) * 0.35
 	return v - map.stars[f.capital].pos.distance_to(s.pos) * 0.03 / WIDTH
 
 
@@ -760,6 +771,9 @@ func _battle(fleet: Fleet) -> void:
 		if fleet.aid_att > 0.0 or fleet.aid_def > 0.0:
 			_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.name, _mid(att)], s.id)
 		return
+	if yards_outside and rng.randf() < 0.35:
+		damaged.append(s.id)
+		_log(1, "wreck", "A station at %s is wrecked in the fighting." % s.name, s.id)
 	s.owner = att.id
 	s.pop = maxf(0.5, s.pop * 0.75)
 	s.loyalty = 0.35
@@ -791,6 +805,74 @@ func _new_capital(f: Faction) -> void:
 			best = s.id
 	if best >= 0:
 		f.capital = best
+
+
+## -- war on the supply lines ----------------------------------------------------
+
+const RAID_TURNS := 6
+const RAID_SHIPS := 6
+
+## Small war parties go after what an enemy lives on. They are corvettes out of the
+## navy, and patrols pick some of them off before the rest come home.
+func _raiding() -> void:
+	var still: Array[Fleet] = []
+	for raid in raids:
+		var att := factions[raid.faction]
+		var s := map.stars[raid.target]
+		if not att.alive or raid.arrives <= month or s.owner < 0 or not att.wars.has(s.owner):
+			_come_home(raid)
+			continue
+		if rng.randf() < 0.35 and factions[s.owner].ships > 1.0:
+			var sunk := strike(att, raid.hulls, rng.randi_range(1, 2))
+			raid.ships = maxf(raid.ships - sunk, 0.0)
+			att.away = maxf(att.away - sunk, 0.0)
+		if raid.hulls.is_empty():
+			continue
+		if rng.randf() < 0.04:
+			damaged.append(s.id)
+			_log(2, "wreck", "Raiders of %s wreck a station at %s." % [_mid(att), s.name], s.id)
+		still.append(raid)
+	raids = still
+	for f in factions:
+		if not f.alive or f.ships < 12.0 or raids.any(func(r: Fleet) -> bool: return r.faction == f.id) or rng.randf() > 0.25:
+			continue
+		for other: int in f.wars:
+			var targets: Array[GalaxyMap.Star] = []
+			for s in map.stars:
+				if s.owner == other and value.get(s.id, 0.0) > 0.0 \
+						and s.links.any(func(l: int) -> bool: return map.stars[l].owner == f.id):
+					targets.append(s)
+			if targets.is_empty():
+				continue
+			var raid := Fleet.new()
+			var target := _best(f, targets)
+			raid.faction = f.id
+			raid.target = target.id
+			raid.from = f.capital
+			raid.left = month
+			raid.arrives = month + RAID_TURNS
+			raid.hulls = _corvettes(f, RAID_SHIPS)
+			raid.ships = Warship.total(raid.hulls)
+			if raid.hulls.is_empty():
+				break
+			f.away += raid.ships
+			fleet_no += 1
+			raid.id = fleet_no
+			raids.append(raid)
+			_log(1, "raid", "Raiders of %s prey on shipping at %s." % [_mid(f), target.name], target.id)
+			break
+
+
+func _corvettes(f: Faction, number: int) -> Array[Warship]:
+	var out: Array[Warship] = []
+	for i in range(f.navy.size() - 1, -1, -1):
+		if out.size() >= number:
+			break
+		if f.navy[i].kind == Warship.Kind.CORVETTE:
+			out.append(f.navy[i])
+			f.navy.remove_at(i)
+	f.ships = maxf(f.ships - out.size() * Warship.STRENGTH[Warship.Kind.CORVETTE], 0.0)
+	return out
 
 
 ## -- empires come apart -------------------------------------------------------
@@ -1116,6 +1198,8 @@ func to_state() -> Dictionary:
 		"navies": factions.map(func(f: Faction) -> PackedInt32Array: return Warship.pack(f.navy)),
 		"hulls": fleets.map(func(x: Fleet) -> PackedInt32Array: return Warship.pack(x.hulls)), "rng": rng.state, "changed": changed_hands, "powers": powers, "wars": wars,
 		"fleets": fleets.map(func(x: Fleet) -> Array: return _take(x, FLEET_KEYS)),
+		"raids": raids.map(func(x: Fleet) -> Array: return _take(x, FLEET_KEYS)),
+		"raiders": raids.map(func(x: Fleet) -> PackedInt32Array: return Warship.pack(x.hulls)),
 		"owner": PackedInt32Array(map.stars.map(func(x: GalaxyMap.Star) -> int: return x.owner)),
 		"pop": PackedFloat64Array(map.stars.map(func(x: GalaxyMap.Star) -> float: return x.pop)),
 		"loyalty": PackedFloat64Array(map.stars.map(func(x: GalaxyMap.Star) -> float: return x.loyalty)),
@@ -1186,6 +1270,12 @@ func from_state(state: Dictionary) -> void:
 		else:
 			fleets.append(fleet)
 	_man_from(state)
+	raids.clear()
+	for i in state.get("raids", []).size():
+		var raid := Fleet.new()
+		_give(raid, FLEET_KEYS, state.raids[i])
+		raid.hulls = Warship.unpack(state.raiders[i])
+		raids.append(raid)
 	for i in map.stars.size():
 		var star := map.stars[i]
 		star.owner = state.owner[i]

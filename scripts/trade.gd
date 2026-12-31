@@ -39,6 +39,9 @@ var _under: Market.Ship          ## the one the pirates have
 var _rng := RandomNumberGenerator.new()
 
 
+var raiders := ""        ## whose war party is working this system, or nobody's
+
+
 func _init(seed_value := 0) -> void:
 	if seed_value == 0:
 		_rng.randomize()
@@ -109,14 +112,14 @@ func _raid(economy: Economy) -> void:
 		raid_in = 15.0
 		return
 	attack(open[_rng.randi() % open.size()], economy)
-	raid_in = _rng.randf_range(RAID_MIN, RAID_MAX)
+	raid_in = _rng.randf_range(RAID_MIN, RAID_MAX) * (1.0 if raiders == "" else 0.4)
 
 
 func attack(h: Market.Ship, economy: Economy) -> void:
 	economy.market.stop(h)
 	h.wait = RAID_TIME
 	_under = h
-	_tell("PIRATES JUMPED THE %s" % h.name)
+	_tell("%s JUMPED THE %s" % ["PIRATES" if raiders == "" else raiders + " RAIDERS", h.name])
 	events.append(["mayday", h])
 
 

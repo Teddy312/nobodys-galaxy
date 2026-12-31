@@ -263,6 +263,7 @@ func _run_all() -> void:
 	_test_economy()
 	_test_market()
 	_test_warships()
+	_test_plans()
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
@@ -821,6 +822,69 @@ func _test_warships() -> void:
 	sim.from_state(saved)
 	check(absf(Warship.total(sim.factions[f.id].navy) - sim.factions[f.id].ships) < 0.01 and sim.factions[f.id].navy.size() > 0,
 		"an older save's numbers become ships")
+
+
+func _test_plans() -> void:
+	var atlas := Atlas.new(11)
+	var h := History.new(atlas)
+	h.begin(0.0)
+	var market := Market.new(atlas)
+	market.attach(h)
+	var sim := atlas.sim
+	check(h.yards and sim.value.size() > 100, "the powers know what stands where")
+	# Short of something, a power builds for it.
+	var f: Faction = sim.factions[atlas.holder(atlas.home())]
+	f.money = 1000.0
+	for good in Industry.COUNT:
+		market._wanted[f.id * Industry.COUNT + good] = 100.0
+		market._short[f.id * Industry.COUNT + good] = 60.0 if good == Industry.MEDICINE else 0.0
+	var ships := market.ships.size()
+	market._provide(f)
+	var built := []
+	for id: int in market.systems:
+		for p: Market.Place in market.systems[id].places:
+			if not p.added.is_empty():
+				built.append([id, p.id, p.added[0]])
+	check(built.size() == 1 and Industry.WORKS[built[0][2]].makes == Industry.MEDICINE and f.money < 1000.0,
+		"short of medicine, it puts up a lab")
+	check(market.ships.size() > ships, "with ships to serve it")
+	# The fighting wrecks stations, and they are rebuilt.
+	var at: int = built[0][0]
+	if at == atlas.home():
+		at = market.systems.keys().filter(func(id: int) -> bool: return id != atlas.home() and sim.value.get(id, 0.0) > 0.0)[0]
+	var worth: float = sim.value[at]
+	market.wreck(at)
+	var hit: Array = market.systems[at].places.filter(func(p: Market.Place) -> bool: return p.damage > 0.0)
+	check(hit.size() == 1 and sim.value[at] < worth, "a wrecked station's works are worth nothing to anyone")
+	var again := Market.new(Atlas.new(11))
+	again.unpack(market.pack())
+	check(again.damage(at, hit[0].id) == 1.0 and again.place(built[0][0], built[0][1]).works.has(built[0][2]),
+		"new works and wrecks are saved")
+	var p: Market.Place = hit[0]
+	p.stock[Industry.HULL] = 200.0
+	market._repair(p, 60.0)
+	check(p.damage < 0.01, "hull parts rebuild it")
+	p.damage = 1.0
+	p.stock[Industry.HULL] = 0.0
+	market._repair(p, Industry.REPAIR_UNAIDED + 1.0)
+	check(p.damage == 0.0, "and survivors manage in the end without")
+	# War goes after supply lines with real ships.
+	sim.yards_outside = true
+	for turn in 400:
+		if sim.raids.is_empty():
+			sim.step()
+	check(not sim.raids.is_empty(), "at war, raiders are sent out")
+	var raid: GalaxySim.Fleet = sim.raids[0]
+	var navy := h.navy(raid.faction)
+	check(raid.hulls.size() > 0 and navy[0] >= raid.hulls.size(), "they are corvettes of the navy")
+	market.plan()
+	var ship: Market.Ship = market.ships.values()[0]
+	ship.dest = raid.target
+	check(market._risk(ship) == Market.RAID_LOSS, "and ships there are far more likely lost")
+	var saved := sim.to_state()
+	var count := sim.raids.size()
+	sim.from_state(saved)
+	check(sim.raids.size() == count and sim.raids[0].hulls.size() > 0, "raiders are saved")
 
 
 func _test_loop(main: Node, c: Controls) -> void:
@@ -2177,6 +2241,9 @@ func _test_history(main: Node, c: Controls) -> void:
 	check(again.sim.month == sim.month and copy.known == h.known and copy.news.size() == h.news.size()
 		and copy.war_pairs().size() == h.war_pairs().size(), "what you know is saved")
 	sim.events.clear()
+	# Neither has a market here, and both know what stands where.
+	sim.yards_outside = false
+	again.sim.value = sim.value.duplicate()
 	sim.run(3)
 	again.sim.run(3)
 	var same := true
