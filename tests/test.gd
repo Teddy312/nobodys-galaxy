@@ -278,6 +278,7 @@ func _run_all() -> void:
 	await _test_debug(main, c)
 	await _test_history(main, c)
 	_test_fixed_stars()
+	await _test_milky_way(main, c)
 	_test_sway(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
@@ -980,7 +981,7 @@ func _test_settlers() -> void:
 	for f in sim.factions:
 		for s in sim.map.owned_by(f.id):
 			for l in s.links:
-				if star < 0 and not atlas.settled(l) and sim.map.stars[l].owner == -1:
+				if star < 0 and not atlas.settled(l) and sim.map.stars[l].owner == -1 and maxf(sim.map.stars[l].food, sim.map.stars[l].ore) > 0.5:
 					star = l
 					founder = f.id
 	sim.colonies.append({"star": star, "faction": founder, "turn": sim.month})
@@ -2534,8 +2535,10 @@ func _test_jumps(main: Node, c: Controls) -> void:
 				from = a.id
 				to = b.id
 	check(best < Atlas.JUMP_MAX and not atlas.plot(home, to).is_empty(), "there is a way to the wild from home")
-	while e.system != from:
-		main.set_course(to)
+	var tries := 0
+	while e.system != from and tries < 40:
+		tries += 1
+		main.set_course(from)
 		var by_gate: bool = e.by_gate
 		if not by_gate:
 			e.fuel = Economy.TANK
@@ -2782,8 +2785,96 @@ func _test_fixed_stars() -> void:
 	for seed in range(7, 12):
 		moved = moved or homes.call(Atlas.new(seed, Atlas.STARS)) != homes.call(a)
 	check(moved, "but the other powers change places")
-	var old := Atlas.new(11)
-	check(old.star_seed == 11 and old.stars[100].pos == Atlas.new(11, 11).stars[100].pos, "an older save keeps its own stars")
+	var lone := Atlas.new(11)
+	check(lone.star_seed == 11 and lone.stars[100].pos == a.stars[100].pos, "the stars are the real ones, whatever the seed")
+	var sirius: Array = a.stars.filter(func(s: GalaxyMap.Star) -> bool: return s.name == "Sirius")
+	check(sirius.size() == 1 and absf(a.at(sirius[0].id).length() - 8.6) < 0.2, "Sirius is 8.6 light years from Sol")
+
+
+func _test_milky_way(main: Node, c: Controls) -> void:
+	var galaxy := MilkyWay.new()
+	var here := MilkyWay.density(Vector3.ZERO)
+	check(here > 0.0035 and here < 0.0047, "stars round Sol are as thick as they really are")
+	# Count the whole disc, bulge and bar, in rings.
+	var total := 0.0
+	for i in 100:
+		var r := 250.0 + i * 500.0
+		for j in 32:
+			var a := TAU * j / 32.0
+			var at := MilkyWay.CENTRE + Vector3(cos(a) * r, 0, sin(a) * r)
+			var up := 0.0
+			for k in 40:
+				up += MilkyWay.density(at + Vector3(0, 100.0 + k * 200.0, 0)) * 200.0 * 2.0
+			total += up * TAU / 32.0 * r * 500.0
+	check(total > 5.0e10 and total < 4.0e11, "the galaxy holds %d thousand million stars" % roundi(total / 1.0e9))
+	check(MilkyWay.density(MilkyWay.CENTRE) > 20.0 * here, "they crowd into the middle")
+	check(MilkyWay.density(Vector3(-30000, 0, 0)) < 1.0e-12, "and end at the rim")
+	var key := Vector3i(500, 0, -200)
+	var ids := galaxy.cube(key)
+	var other := MilkyWay.new()
+	check(not ids.is_empty() and other.cube(key) == ids and other.star(ids[0]).name == galaxy.star(ids[0]).name
+		and MilkyWay.new().star(ids[-1]).pos == galaxy.star(ids[-1]).pos, "a star is the same whenever it is made")
+	var names := {}
+	var placed := true
+	for id: int in ids:
+		var s := galaxy.star(id)
+		names[s.name] = true
+		placed = placed and MilkyWay.cube_of(Vector3(s.pos.x, s.height, s.pos.y)) == key
+	check(placed and names.size() == ids.size(), "each in its own place with its own number")
+
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var e: Economy = main.economy
+	var home: int = e.system
+	var betelgeuse := -1
+	for id: int in atlas.near(Vector3(-463, -78, -167), 3.0):
+		if atlas.star(id).name == "Betelgeuse":
+			betelgeuse = id
+	check(betelgeuse >= 0 and absf(atlas.at(betelgeuse).length() - 498.0) < 40.0 and atlas.look(betelgeuse)["class"] == "RED DWARF",
+		"Betelgeuse is where it really is")
+	# Three jumps and more out from the settled systems, one after another.
+	var far: int = main.debug.far_star(Vector3(230, 0, 40))
+	var path := atlas.plot(home, far)
+	check(not path.is_empty() and path[-1] == far, "a course out into the Milky Way (%d legs)" % path.size())
+	var from := home
+	var fair := true
+	for to: int in path:
+		fair = fair and (atlas.gates(from).has(to) or atlas.distance(from, to) <= Atlas.JUMP_MAX)
+		from = to
+	check(fair, "by gates and jumps a ship can make")
+	main.set_course(far)
+	var legs := 0
+	while e.system != far and legs < 60:
+		e.fuel = Economy.TANK
+		main.start_jump(e.by_gate)
+		for i in int(Main.JUMP_TIME * 60) + 2:
+			main._physics_process(1.0 / 60.0)
+		main.combat.leave()
+		legs += 1
+	check(e.system == far and e.wild, "and flying it gets there")
+	var system: StarSystem = main.docking.system
+	check(system.places.has("sun") and system.places.has("planet") and system.gates().is_empty(), "with worlds round its sun and no gates")
+	check(e.market.systems.keys().filter(func(id: int) -> bool: return id >= atlas.stars.size()) == [far] and e.elsewhere.keys().filter(func(id: int) -> bool: return id >= atlas.stars.size()).is_empty(),
+		"nothing is kept about the stars passed through")
+	main.star_map.open(e.system, e.course)
+	await process_frame
+	check(main.star_map.wild().size() > 20 and main.star_map.pick(main.star_map.project(atlas.at(far))) == far, "the star map shows the stars round you")
+	main.star_map.close()
+	main.save()
+	var again := Economy.new(2)
+	again.load_save(main.save_path)
+	check(again.system == far, "where you are is saved")
+	await main._begin(Economy.new())
+	check(main.economy.system == far and main.atlas.star(far).name == atlas.star(far).name, "and it is the same star when you come back")
+	var centre: int = main.debug.far_star(Vector3(26590, 0, 0))
+	main.debug.teleport(centre)
+	check(main.economy.system == centre and main.economy.wild, "all the way to the centre")
+	var next: Array = main.atlas.near(main.atlas.at(centre), 8.0)
+	main.set_course(next[0] if next[0] != centre else next[1])
+	check(not main.atlas.plot(centre, main.economy.course).is_empty(), "and a course from there")
+	main.debug.teleport(main.atlas.home())
+	await main.restart()
 
 
 func _test_history(main: Node, c: Controls) -> void:

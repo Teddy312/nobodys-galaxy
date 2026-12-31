@@ -8,7 +8,10 @@ const ENABLED := true
 const MONEY := [1000, 10000, 100000]
 const SKY_RATES := [1.0, 100.0, 1000.0, 10000.0, 100000.0]
 const GAME_RATES := [1.0, 2.0, 4.0]
-const PANEL := Rect2(14, 186, 332, 528)
+const PANEL := Rect2(14, 186, 332, 540)
+## Places far out in the Milky Way, one after another: a name and where, in light years.
+const FAR_OUT := [["BETELGEUSE", Vector3(-463, -78, -167)], ["7,000 LY IN", Vector3(7000, 0, 0)],
+	["THE CENTRE", Vector3(26590, 0, 0)], ["THE FAR RIM", Vector3(68000, 0, 0)], ["HOME", Vector3.ZERO]]
 
 var game: Main
 var shown := false
@@ -16,6 +19,7 @@ var note := ""
 var confirming := false              ## asking before the galaxy is reset
 var frames := false                  ## the frame counter, on every screen
 var month_length := History.MONTH   ## for as long as the game stays open
+var far_next := 0
 
 
 func _ready() -> void:
@@ -96,6 +100,10 @@ static func news_rect() -> Rect2:
 
 static func war_rect() -> Rect2:
 	return Rect2(234, 612, 102, 24)
+
+
+static func far_rect() -> Rect2:
+	return Rect2(24, 640, 312, 24)
 
 
 static func close_rect() -> Rect2:
@@ -221,6 +229,10 @@ func press(art: Vector2) -> void:
 			note = "WAR FLEETS ARE HERE. SEE PLACES"
 		else:
 			note = "NOBODY HOLDS THIS SYSTEM"
+	elif hit.call(far_rect()):
+		close()
+		teleport(far_star(FAR_OUT[far_next][1]))
+		far_next = (far_next + 1) % FAR_OUT.size()
 	elif hit.call(today_rect()):
 		game.sky_rate = 1.0
 		game.sky_time = game.today.call()
@@ -278,6 +290,23 @@ func _free_ship() -> void:
 	game._ambush_due = false
 	game.flight.drifting = false
 	game.flight._turn = Vector2.ZERO
+
+
+## The star nearest a place in the galaxy; home's for the place home is.
+func far_star(at: Vector3) -> int:
+	if at == Vector3.ZERO:
+		return game.atlas.home()
+	var best := -1
+	var near := INF
+	var reach := 20.0
+	while best < 0:
+		for id: int in game.atlas.near(at, reach):
+			var d := game.atlas.at(id).distance_to(at)
+			if d < near:
+				near = d
+				best = id
+		reach *= 2.0
+	return best
 
 
 ## To another system: in front of its main station, or beside its sun if it has none.
@@ -418,6 +447,7 @@ func _draw() -> void:
 	_button(month_rect(), "MONTH %s" % long, month_length != History.MONTH)
 	_button(news_rect(), "PASS A YEAR")
 	_button(war_rect(), "WAR HERE")
-	Pixel.centred(self, Vector2(180, 650), note, 1, Holo.GREEN)
+	_button(far_rect(), "TELEPORT FAR: %s" % FAR_OUT[far_next][0])
+	Pixel.centred(self, Vector2(180, 715), note, 1, Holo.GREEN)
 	_button(close_rect(), "CLOSE")
 	_button(reset_rect(), "RESET GALAXY")

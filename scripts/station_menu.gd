@@ -168,7 +168,7 @@ func company_rows() -> Array:
 		for system: int in economy.outposts:
 			var port: Dictionary = economy.outposts[system][0]
 			var place := market.place(system, port.id)
-			rows.append({"war": "%s AT %s  +%d" % [port.name, atlas.stars[system].name.to_upper(), place.earned], "colour": Holo.CREAM})
+			rows.append({"war": "%s AT %s  +%d" % [port.name, atlas.star(system).name.to_upper(), place.earned], "colour": Holo.CREAM})
 			var works := ", ".join(Industry.names(place.works)) if not place.works.is_empty() else "NO WORKS YET"
 			for line: String in _wrap(works, 48):
 				rows.append({"war": "  " + line, "colour": Holo.BLUE})
@@ -219,7 +219,7 @@ func news_rows() -> Array:
 		rows.append({"heading": "FLEETS MASSING"})
 		for f: Dictionary in massing.slice(0, 5):
 			var far := history.hops(here_now, f.star)
-			var line := "%s: %s ON %s, %s" % [atlas.stars[f.star].name.to_upper(), side_name.call(f.att), side_name.call(f.def),
+			var line := "%s: %s ON %s, %s" % [atlas.star(f.star).name.to_upper(), side_name.call(f.att), side_name.call(f.def),
 				"HERE" if far == 0 else "%d GATE%s" % [far, "" if far == 1 else "S"]]
 			rows.append({"war": line, "at": f.star, "colour": history.colour(f.att)})
 	rows.append({"heading": "NEWS"})
@@ -611,7 +611,7 @@ func _choose(what: String) -> void:
 				var into := ship.dest == economy.system and ship.port == here()
 				_say(who["chief"], ["%s IS %s" % [ship.name, "DUE IN" if into else "ON ITS WAY OUT"],
 					"WITH %d %s" % [ship.load, Economy.GOODS[ship.good][0]],
-					"FOR US." if into else "FOR %s." % (Economy.place_name(ship.port) if ship.dest == economy.system else atlas.stars[ship.dest].name.to_upper())])
+					"FOR US." if into else "FOR %s." % (Economy.place_name(ship.port) if ship.dest == economy.system else atlas.star(ship.dest).name.to_upper())])
 			_chief_line += 1
 		"BAR":
 			sound.play("click")
@@ -842,14 +842,14 @@ func _describe(job: Economy.Job) -> Array:
 			var goods: String = "GOODS" if job.good < 0 else Economy.GOODS[job.good][0]
 			var there := station
 			if job.system != economy.system:
-				there = "%s IN %s" % [station, economy.market.atlas.stars[job.system].name.to_upper()]
+				there = "%s IN %s" % [station, economy.market.atlas.star(job.system).name.to_upper()]
 			var why := "%s IS SHORT OF %s." if job.kind == "HAUL" else "%s IS RUNNING OUT OF %s."
 			return [why % [there, goods],
 				"TAKE %d CRATES THERE%s AND COMPLETE THE JOB." % [job.size, "" if job.kind == "HAUL" else " IN TIME"]]
 		"HUNT":
 			var band: Pirates.Band = economy.market.pirates.bands.get(job.band)
 			var who := "PIRATES" if band == null else "THE %sS" % band.name
-			var where := "THIS SYSTEM" if job.system == economy.system else economy.market.atlas.stars[job.system].name.to_upper()
+			var where := "THIS SYSTEM" if job.system == economy.system else economy.market.atlas.star(job.system).name.to_upper()
 			return ["%s ARE PREYING ON SHIPPING IN %s." % [who, where],
 				"DESTROY THEM, THEN REPORT BACK TO %s." % station]
 		"SCAN":
