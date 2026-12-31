@@ -924,10 +924,25 @@ func _test_company() -> void:
 		and again.place(home, "picket9").works.size() == 1, "your ships and station are saved")
 	if not ships.is_empty():
 		var lost := ships.size()
+		market.fallen.clear()
 		var row: int = market._new_ships.size()
 		market.lose(ships[0])
 		check(market.own_ships().size() == lost - 1 and market.fallen.size() == 1 and market._new_ships.size() == row,
 			"a ship of yours that is lost stays lost")
+	# A miner earns wherever you bought it, mine or no mine.
+	var bought := []
+	for id: int in market.systems.keys().slice(0, 40):
+		var ship := market.buy_ship(id, "kestrel", Market.Job.MINER, 1)
+		bought.append(ship)
+	var left := {}
+	for i in 900:
+		market.step(2.0)
+		for ship: Market.Ship in bought:
+			if ship.state != Trade.State.PORT:
+				left[ship.id] = true
+	var paid := bought.filter(func(s: Market.Ship) -> bool: return s.earned > 0.0).size()
+	check(left.size() >= 38 and paid >= 30, "miners set out from any station and get paid (%d left, %d paid, of 40)" % [left.size(), paid])
+
 	# Sink enough of somebody's shipping and they come for you.
 	check(not e.offend(2) and not e.offend(2) and e.offend(2) and e.hunted_by(2), "three of their ships and you are hunted")
 	e.tick(Economy.FORGET * 2.0)

@@ -51,6 +51,9 @@ class Ship extends Trade.Hauler:
 	var runs := 0                 ## runs that got in
 	var earned := 0.0             ## credits it has brought the player
 	var cost := 0.0               ## what the load now aboard was bought for
+	var idle := false             ## found nothing to do when it last looked
+	var bound := -1               ## the player's miner: where this dig is going
+	var bound_port := ""
 
 
 class Place:
@@ -715,6 +718,16 @@ func _arrive(ship: Ship) -> void:
 	if ship.grudge:
 		ship.grudge = false
 		reports.append(ship)
+	if ship.mine and ship.job == Job.MINER and there == null and ship.bound >= 0:
+		# At the field: dig, then take it to whoever was after it.
+		var buyer := place(ship.bound, ship.bound_port)
+		var room := 0.0 if buyer == null else buyer.want[ship.good] * 1.2 - buyer.stock[ship.good] - _expected(ship.bound, ship.bound_port, ship.good)
+		var got := int(clampf(room, 0.0, HOLD))
+		_set_off(ship, system, port, ship.bound, ship.bound_port, DIG)
+		ship.load = got
+		_expect(ship.bound, ship.bound_port, ship.good, got)
+		made[ship.good] += got
+		return
 	if ship.job == Job.MINER and there == null:
 		# At the field: dig, then take it home.
 		_set_off(ship, system, port, ship.home, ship.base, DIG)
@@ -761,8 +774,55 @@ func _set_off(ship: Ship, sys: int, from: String, dest: int, to: String, extra :
 	_wake(ship, clock + ship.duration)
 
 
+## The player's miner digs where it is based and takes it to whoever within reach is
+## after it most. Says whether there was anybody.
+func _prospect(ship: Ship) -> bool:
+	if ship.sys != ship.home:
+		_set_off(ship, ship.sys, ship.source, ship.home, ship.base)
+		return true
+	var mine := _power_of(ship.faction)
+	var best := 0.0
+	var pick: Array = []
+	for row: Array in _within(ship.home):
+		var far: Sys = systems.get(row[0])
+		if far == null or (mine != null and row[0] != ship.home and mine.wars.has(atlas.holder(row[0]))):
+			continue
+		for p: Place in far.places:
+			for good: int in [Industry.ORE, Industry.GAS, Industry.CRYSTALS]:
+				var short: float = p.want[good] * 1.2 - p.stock[good] - _expected(row[0], p.id, good)
+				if short < 6.0:
+					continue
+				var worth: float = minf(short, HOLD) * value(good, p.stock[good]) / (1.0 + 0.35 * row[1])
+				if worth > best:
+					best = worth
+					pick = [good, row[0], p.id]
+	if pick.is_empty():
+		return false
+	ship.good = pick[0]
+	ship.bound = pick[1]
+	ship.bound_port = pick[2]
+	_set_off(ship, ship.home, ship.base, ship.home, _field(ship.home, ship.good))
+	return true
+
+
 ## A ship waiting in port looks for work.
 func _plan(ship: Ship) -> void:
+	ship.idle = false
+	if ship.mine and ship.job == Job.MINER:
+		if not _prospect(ship):
+			ship.idle = true
+			_wake(ship, clock + IDLE)
+		return
+	if ship.mine and ship.job == Job.FREIGHTER:
+		if not _load(ship, ship.sys, _within(ship.sys)):
+			# Nothing worth carrying here: go empty to where there is.
+			for row: Array in _within(ship.sys):
+				if row[1] > 0 and _worthwhile(ship, row[0]):
+					_set_off(ship, ship.sys, ship.source, row[0], systems[row[0]].places[0].id)
+					return
+			ship.idle = true
+			_wake(ship, clock + IDLE)
+		return
 	if ship.job == Job.MINER:
 		var mine := place(ship.home, ship.base)
 		if mine != null:
@@ -788,6 +848,26 @@ func _plan(ship: Ship) -> void:
 		return
 	if not _load(ship, ship.home, _within(ship.home)):
 		_wake(ship, clock + IDLE * _rng.randf_range(0.7, 1.3))
+
+
+## Whether there is a load at a system the player's trader could make money on.
+func _worthwhile(ship: Ship, system: int) -> bool:
+	var sys: Sys = systems.get(system)
+	var mine := _power_of(ship.faction)
+	if sys == null or (mine != null and mine.wars.has(atlas.holder(system))):
+		return false
+	for p in sys.places:
+		for good in Industry.COUNT:
+			if p.stock[good] - p.want[good] * (0.5 if p.make[good] > 0.0 else 1.0) < 6.0:
+				continue
+			for row: Array in _within(system):
+				var far: Sys = systems.get(row[0])
+				if far == null:
+					continue
+				for q: Place in far.places:
+					if q.make[good] <= 0.0 and q.want[good] - q.stock[good] >= 6.0 and value(good, q.stock[good]) > value(good, p.stock[good]):
+						return true
+	return false
 
 
 ## The best load from a system to any of `where`: a lot of something worth much, not too far.
@@ -1003,7 +1083,7 @@ func pack() -> Dictionary:
 	for ship: Ship in ships.values():
 		list.append([ship.name, ship.faction, ship.job, ship.home, ship.base, ship.sys, ship.source, ship.dest,
 			ship.port, ship.good, ship.load, ship.state, clock - ship.started, ship.duration, ship.due - clock,
-			ship.grudge, ship.mine, ship.captain, ship.runs, ship.earned, ship.cost])
+			ship.grudge, ship.mine, ship.captain, ship.runs, ship.earned, ship.cost, ship.bound, ship.bound_port])
 	var waiting := _new_ships.map(func(r: Array) -> Array: return [r[0] - clock, r[1], r[2], r[3]])
 	var built := []
 	var wrecked := []
@@ -1078,6 +1158,9 @@ func unpack(data: Dictionary) -> void:
 			ship.runs = row[18]
 			ship.earned = row[19]
 			ship.cost = row[20]
+		if row.size() > 22:
+			ship.bound = row[21]
+			ship.bound_port = row[22]
 		ships[ship.id] = ship
 		_index(ship)
 		_wake(ship, maxf(row[14], 1.0))

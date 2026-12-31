@@ -157,7 +157,8 @@ func company_rows() -> Array:
 		for ship: Market.Ship in own:
 			rows.append({"war": "%s  %s %s, %s  +%d" % [ship.name, Market.rank(ship), "MINER" if ship.job == Market.Job.MINER else "TRADER",
 				ship.captain, ship.earned], "colour": Holo.CREAM})
-			var doing := "WAITING AT %s" % atlas.stars[ship.sys].name.to_upper()
+			var doing := ("%s NEAR %s" % ["NO BUYERS" if ship.job == Market.Job.MINER else "NOTHING TO HAUL",
+				atlas.stars[ship.sys].name.to_upper()]) if ship.idle else "LOADING AT %s" % atlas.stars[ship.sys].name.to_upper()
 			if ship.state != Trade.State.PORT:
 				doing = "%s FOR %s" % [("%d %s" % [ship.load, Economy.GOODS[ship.good][0]]) if ship.load > 0 else "EMPTY",
 					atlas.stars[ship.dest].name.to_upper()]
