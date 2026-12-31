@@ -268,6 +268,7 @@ func _run_all() -> void:
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
+	await _test_company_list(main, c)
 	await _test_cruise(main, c)
 	await _test_debug(main, c)
 	await _test_history(main, c)
@@ -1266,6 +1267,33 @@ func _test_taps(main: Node, c: Controls) -> void:
 	main.docking.leaving = false
 	check(c.place_under(middle) == main.docking.rock, "unless it wears the course mark")
 	await main.restart()
+
+
+func _test_company_list(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var list: CompanyList = main.company_list
+	e.credits = 20000
+	e.buy_ship(Market.Job.FREIGHTER)
+	list.press(list.close_rect().get_center())
+	list.open()
+	check(c.map_open and list.things().size() == 1, "COMPANY lists your ship out in space or parked")
+	var ship: Market.Ship = e.market.own_ships()[0]
+	var away: int = main.atlas.gates(e.system)[0]
+	e.market._set_off(ship, away, "kestrel", away, "picket")
+	list.press(list.gps_rect(0).get_center())
+	check(e.follow == ship.id and e.gps_system() == away and list.led(list.things()[0]), "SET GPS leads to it")
+	var further: int = main.atlas.gates(away).filter(func(g: int) -> bool: return g != e.system)[0]
+	e.market._set_off(ship, further, "kestrel", further, "picket")
+	main._follow_step()
+	check(e.follow == ship.id and e.gps_system() == further, "and keeps up with it when it moves on")
+	main.set_course(away)
+	main._follow_step()
+	check(e.follow == -1 and e.gps_system() == away, "until you set the GPS to something else")
+	list.press(list.map_rect(0).get_center())
+	check(main.star_map.shown and not list.shown and main.star_map.selected == further, "MAP shows where it is")
+	main.star_map.close()
 
 
 func _tap_art(c: Controls, r: Rect2) -> void:

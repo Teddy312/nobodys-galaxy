@@ -151,6 +151,7 @@ var next_gate := ""              ## which one
 var picked := ""                 ## a place in this system chosen from the list
 var goal_system := -1            ## the system of the place last chosen for the GPS
 var goal_place := ""             ## and the place
+var follow := -1                 ## the ship of yours the GPS is keeping up with
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
 var war := 0.0                  ## 1 where war fleets are, 0.5 where the owner is at war
@@ -910,6 +911,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "course", course)
 	cfg.set_value("galaxy", "goal_system", goal_system)
 	cfg.set_value("galaxy", "goal_place", goal_place)
+	cfg.set_value("galaxy", "follow", follow)
 	cfg.set_value("galaxy", "elsewhere", elsewhere)
 	trade.save_to(cfg)
 	cfg.save(path)
@@ -939,6 +941,7 @@ func load_save(path := SAVE_PATH) -> bool:
 	course = cfg.get_value("galaxy", "course", -1)
 	goal_system = cfg.get_value("galaxy", "goal_system", -1)
 	goal_place = cfg.get_value("galaxy", "goal_place", "")
+	follow = cfg.get_value("galaxy", "follow", -1)
 	elsewhere = cfg.get_value("galaxy", "elsewhere", {})
 	trade.load_from(cfg)
 	_saved_market = cfg.get_value("world", "market", {})
