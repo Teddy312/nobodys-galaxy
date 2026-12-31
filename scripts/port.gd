@@ -92,7 +92,9 @@ func _build(variant: int) -> void:
 	# The way in is at a different spot on each design: find it, then cut it open.
 	var at := Vector3(0, 0, -HUB_DOOR) if hub() else _door_of(faction, name)
 	var wide := door + Vector2.ONE
-	build.cuts = [_box(at, scale, -wide.x, wide.x, -wide.y, wide.y, -2.5, tunnel)]
+	# The Verdant hub's gate stands a little out in front of where its door is.
+	var out := -40.0 if hub() else -2.5
+	build.cuts = [_box(at, scale, -wide.x, wide.x, -wide.y, wide.y, out, tunnel)]
 	if hub():
 		# Inside the drum, only the drum.
 		build.cuts.append(_box(at, scale, -230, 230, -230, 230, tunnel - 1.0, HUB_END))
@@ -107,8 +109,37 @@ func _build(variant: int) -> void:
 	face = _face_of(faction, name) * scale
 	_collect(model, model.transform)
 	_cell = 80.0 if hub() else 40.0
+	if not hub():
+		_wall_in_hangar()
 	_moor(variant)
 	_batch(_template)
+
+
+## The hangar's walls can stick out of a small station's hull, so they are solid
+## from outside too. Indoors, held() keeps ships off them.
+func _wall_in_hangar() -> void:
+	var low := Vector3(-HALL_HALF, FLOOR, tunnel)
+	var high := Vector3(HALL_HALF, CEILING, HALL_END)
+	# The four sides and the far end.
+	for face: Array in [[0, low.x], [0, high.x], [1, low.y], [1, high.y], [2, high.z]]:
+		var axis: int = face[0]
+		var u := (axis + 1) % 3
+		var v := (axis + 2) % 3
+		var corners := []
+		for pick: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]:
+			var at := Vector3.ZERO
+			at[axis] = face[1]
+			at[u] = high[u] if pick.x else low[u]
+			at[v] = high[v] if pick.y else low[v]
+			corners.append(at)
+		_tris.append_array([corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]])
+	# The front, round the way in.
+	for part: Array in [[Vector2(low.x, door.y), Vector2(high.x, high.y)], [Vector2(low.x, low.y), Vector2(high.x, -door.y)],
+			[Vector2(low.x, -door.y), Vector2(-door.x, door.y)], [Vector2(door.x, -door.y), Vector2(high.x, door.y)]]:
+		var a: Vector2 = part[0]
+		var b: Vector2 = part[1]
+		var p := [Vector3(a.x, a.y, tunnel), Vector3(b.x, a.y, tunnel), Vector3(b.x, b.y, tunnel), Vector3(a.x, b.y, tunnel)]
+		_tris.append_array([p[0], p[1], p[2], p[0], p[2], p[3]])
 
 
 ## Big ships lying off the station, where they are too large to come in.
