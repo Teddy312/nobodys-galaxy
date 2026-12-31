@@ -184,6 +184,14 @@ func join(its_market: Market) -> void:
 	market = its_market
 	market.unpack(_saved_market)
 	_shelves()
+	trade.look(self)
+
+
+## What to call a place a ship is bound for.
+static func place_name(place: String) -> String:
+	if PORT_SHORT.has(place):
+		return PORT_SHORT[place]
+	return String(StarSystem.NAMES.get(place, place)).trim_suffix(" GATE").to_upper()
 
 
 func _shelves() -> void:
