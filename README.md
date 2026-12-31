@@ -158,8 +158,9 @@ Every port in the galaxy has its own shelves, and nothing refills by itself.
 Farms, mines, gas skimmers and crystal diggings produce raw goods; smelters,
 fuel plants, chip works, hull yards, machine shops, armouries, labs and stills
 turn them into the rest; people and stations use them up. Freighters carry
-goods through the gates, but not between powers at war. So far those freighters
-are numbers, not ships. `scripts/industry.gd` says what is made where,
+goods between systems, but not to powers at war with their owner. Every miner and
+freighter is a ship with an owner, a job and a load: what a lost ship carried never
+arrives, and its owner takes a while to get another. `scripts/industry.gd` says what is made where,
 `scripts/market.gd` runs it, and `tools/economy/run.gd` checks many galaxies.
 
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;

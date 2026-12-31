@@ -1,15 +1,49 @@
-## Every shelf in the galaxy. Goods are made by works, carried from where there are many
-## to where there are few, and used up. Nothing refills by itself. No scene code here.
+## Every shelf and every civilian ship in the galaxy. Goods are made by works or dug up
+## by miners, hauled by freighters from where there are many to where there are few, and
+## used up. Nothing refills by itself, and a load that is lost never arrives. No scene
+## code here. Far from the player a ship is only a record, moved when its time is up.
 class_name Market
 extends RefCounted
 
 const PERIOD := 30.0          ## seconds: how often each far system is worked out
 const NEAR_PERIOD := 2.0      ## and the one you are in
-const LOCAL_RATE := 15.0       ## units of a good a minute that can move inside a system
-const GATE_RATE := 15.0        ## and through one gate
-const GATE_PULL := 0.2       ## share of the difference that moves through a gate in a minute
-const AWAY_LONGEST := 4 * 3600.0   ## the trade goes on this long with the game closed
-const AWAY_STEPS := 24
+const AWAY_LONGEST := 600.0   ## the trade goes on this long with the game closed
+const AWAY_STEP := 30.0
+
+const HOLD := 24              ## crates a civilian ship carries
+const LEG_MIN := 120.0        ## seconds between two places in a system
+const LEG_MAX := 190.0
+const HOP := 40.0             ## seconds a gate adds
+const DIG := 40.0             ## seconds a miner works its field
+const REACH := 3              ## gates a freighter will go from home with a load
+const IDLE := 45.0            ## a freighter with nothing to carry looks again after this
+const MOST_AT_A_PORT := 8     ## freighters based at one port
+const LOSS := 0.004           ## share of runs that never arrive: pirates and bad luck
+const WAR_LOSS := 0.02        ## and where there is war or a den
+const REPLACE := 600.0        ## seconds until an owner has a new ship flying
+const BUCKET := 2.0           ## ships due within this many seconds are seen to together
+const NAMES := ["AMBER", "GANNET", "PLODDER", "SECOND WIFE", "OXEN", "THRIFT", "MULE", "JUNIPER",
+	"TINKER", "HERON", "BARLEY", "STUBBORN", "LEDGER", "PATIENCE", "SPARROW", "TALLY", "VESTA",
+	"LANTERN", "BRIAR", "ROOK", "MERCY", "HALCYON", "WREN", "SABLE", "ORCHID", "DRUDGE"]
+
+enum Job { MINER, FREIGHTER }
+
+
+## A civilian ship: who owns it, what it does and what it has aboard. While it flies,
+## `from`, `to` and `progress` say where it is, as seen from the system you are in.
+class Ship extends Trade.Hauler:
+	var id := 0
+	var job := 1                  ## Job
+	var home := -1                ## system
+	var base := ""                ## port
+	var sys := -1                 ## the system this run started in
+	var source := ""              ## and the port
+	var dest := -1                ## the system it is bound for
+	var port := ""                ## and the port, or the field a miner works
+	var started := 0.0            ## by the market's clock
+	var due := 0.0                ## when it next needs seeing to
+	var held := false             ## the player is with it: the clock does not move it
+	var gone := false
 
 
 class Place:
@@ -26,6 +60,8 @@ class Sys:
 	var places: Array[Place] = []
 	var links: Array = []
 	var want := PackedFloat32Array()      ## summed over the places
+	var coming: Dictionary = {}           ## port id -> crates on their way, per good
+	var den := false
 
 
 var systems := {}                ## star id -> Sys
@@ -34,6 +70,19 @@ var history: History             ## for who holds what and who is at war
 var made := PackedFloat64Array()     ## tallies, for balancing
 var used := PackedFloat64Array()
 var unmet := PackedFloat64Array()
+var delivered := PackedFloat64Array()
+var clock := 0.0
+var ships := {}                  ## id -> Ship
+var reports: Array[Ship] = []    ## ships that got in and reported you
+var lost := 0                    ## ships lost, ever
+var _by_system := {}             ## system -> {id: Ship}, those that start or end there
+var _queue := {}                 ## bucket -> Array of ids
+var _bucket := 0
+var _new_ships: Array = []       ## [time, home, base, job]: replacements on the way
+var _numbers := 0
+var _reach := {}                 ## system -> Array of [system, gates]
+var _belts := {}                 ## system -> whether it has an asteroid belt
+var _rng := RandomNumberGenerator.new()
 var _order: Array = []
 var _cursor := 0
 var _due := 0.0
@@ -44,7 +93,9 @@ func _init(its_atlas: Atlas = null) -> void:
 	made.resize(Industry.COUNT)
 	used.resize(Industry.COUNT)
 	unmet.resize(Industry.COUNT)
+	delivered.resize(Industry.COUNT)
 	atlas = its_atlas
+	_rng.seed = 7 if atlas == null else hash("%d ships" % atlas.seed_value)
 	if atlas == null:
 		_add(-1, [{"id": "kestrel", "den": false, "hub": false}, {"id": "picket", "den": false, "hub": false}],
 			1.5, 1.5, true, [], 0)
@@ -55,6 +106,7 @@ func _init(its_atlas: Atlas = null) -> void:
 					atlas.seed_value)
 	_size_works()
 	_order = systems.keys()
+	_launch_fleets()
 
 
 func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Array, seed_value: int) -> Sys:
@@ -91,6 +143,7 @@ func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Arr
 			place.stock.append(place.want[good])
 			out.want[good] += place.want[good]
 		out.places.append(place)
+		out.den = out.den or p.den
 	systems[id] = out
 	return out
 
@@ -158,7 +211,7 @@ func tick(delta: float, here: int) -> void:
 	if _near >= NEAR_PERIOD:
 		var sys: Sys = systems.get(here)
 		if sys != null:
-			_work(sys, _near / 60.0, false)
+			_work(sys, _near / 60.0)
 		_near = 0.0
 	_due += delta * _order.size() / PERIOD
 	var turns := mini(int(_due), _order.size())
@@ -166,27 +219,23 @@ func tick(delta: float, here: int) -> void:
 	for i in turns:
 		_cursor = (_cursor + 1) % _order.size()
 		var id: int = _order[_cursor]
-		# The one you are in has had its own making and using, but still trades.
-		if id == here:
-			_freight(systems[id], PERIOD / 60.0)
-		else:
-			_work(systems[id], PERIOD / 60.0, true)
+		# The one you are in has had its own making and using.
+		if id != here:
+			_work(systems[id], PERIOD / 60.0)
+	_fly(delta)
 
 
 ## The game was closed, or hours are being skipped.
 func away(seconds: float) -> void:
-	var gone := clampf(seconds, 0.0, AWAY_LONGEST)
-	if gone < PERIOD:
-		return
-	var steps := clampi(ceili(gone / 600.0), 1, AWAY_STEPS)
-	for i in steps:
-		step(gone / steps)
+	for i in int(clampf(seconds, 0.0, AWAY_LONGEST) / AWAY_STEP):
+		step(AWAY_STEP)
 
 
-## Every system at once.
+## Every system and ship at once.
 func step(seconds: float) -> void:
 	for id: int in _order:
-		_work(systems[id], seconds / 60.0, true)
+		_work(systems[id], seconds / 60.0)
+	_fly(seconds)
 
 
 func _faction(system: int) -> Faction:
@@ -196,8 +245,8 @@ func _faction(system: int) -> Faction:
 	return null if holder < 0 else history.sim.factions[holder]
 
 
-## One system: its works make, its people use, and goods move.
-func _work(sys: Sys, minutes: float, freight: bool) -> void:
+## One system: its works make and its people use.
+func _work(sys: Sys, minutes: float) -> void:
 	var owner := _faction(sys.id)
 	var war := owner != null and not owner.wars.is_empty()
 	for p in sys.places:
@@ -215,6 +264,9 @@ func _work(sys: Sys, minutes: float, freight: bool) -> void:
 		for n: int in p.works:
 			var w: Dictionary = Industry.WORKS[n]
 			var good: int = w.makes
+			# What is dug up comes in with the miners.
+			if _mined(good):
+				continue
 			# Works stop when the shelf is full, or when there is nothing to feed them.
 			var amount := minf(p.make[good] * minutes, p.want[good] - stock[good])
 			if amount <= 0.0:
@@ -227,98 +279,472 @@ func _work(sys: Sys, minutes: float, freight: bool) -> void:
 				used[need] += amount * needs[need]
 			stock[good] += amount
 			made[good] += amount
-	_move_inside(sys, minutes)
-	if freight:
-		_freight(sys, minutes)
 
 
-## Shuttles take from the shelves that can spare it to those that are short.
-func _move_inside(sys: Sys, minutes: float) -> void:
-	if sys.places.size() < 2:
-		return
-	for good in Industry.COUNT:
-		var spare := 0.0
-		var short := 0.0
-		for p in sys.places:
-			var keep := p.want[good] * (0.6 if p.make[good] > 0.0 else 1.0)
-			spare += maxf(p.stock[good] - keep, 0.0)
-			if p.make[good] <= 0.0:
-				short += maxf(p.want[good] - p.stock[good], 0.0)
-		var moved := minf(minf(spare, short), LOCAL_RATE * minutes)
-		if moved <= 0.0:
-			continue
-		for p in sys.places:
-			var keep := p.want[good] * (0.6 if p.make[good] > 0.0 else 1.0)
-			var over := maxf(p.stock[good] - keep, 0.0)
-			if p.make[good] <= 0.0:
-				p.stock[good] += maxf(p.want[good] - p.stock[good], 0.0) * moved / short
-			p.stock[good] -= over * moved / spare
+## -- the ships ------------------------------------------------------------------
+
+static func _mined(good: int) -> bool:
+	return good == Industry.ORE or good == Industry.GAS or good == Industry.CRYSTALS
 
 
-## Freighters through the gates, from the fuller system to the emptier. None cross
-## between powers at war. Each gate is worked from its lower end.
-func _freight(sys: Sys, minutes: float) -> void:
-	var owner := _faction(sys.id)
-	for other: int in sys.links:
-		if other < sys.id:
-			continue
-		var far: Sys = systems.get(other)
-		if far == null:
-			continue
-		if owner != null and not owner.wars.is_empty() and owner.wars.has(atlas.holder(other)):
-			continue
-		for good in Industry.COUNT:
-			var a := 0.0
-			var b := 0.0
-			for p in sys.places:
-				a += p.stock[good]
-			for p in far.places:
-				b += p.stock[good]
-			var gap := a / sys.want[good] - b / far.want[good]
-			if absf(gap) < 0.04:
+## Every mine has its miners, and every port that makes something has freighters.
+func _launch_fleets() -> void:
+	for id: int in _order:
+		for p: Place in systems[id].places:
+			var dug := 0.0
+			var made_here := 0.0
+			for good in Industry.COUNT:
+				if _mined(good):
+					dug += p.make[good]
+				made_here += p.make[good]
+			# A miner's round trip is some six minutes, a freighter's run some eight.
+			for i in ceili(dug * 6.0 / HOLD):
+				_christen(id, p.id, Job.MINER, _rng.randf_range(0.0, 90.0))
+			if made_here > 0.0:
+				for i in clampi(ceili(made_here * 10.0 / HOLD), 1, MOST_AT_A_PORT):
+					_christen(id, p.id, Job.FREIGHTER, _rng.randf_range(0.0, 90.0))
+
+
+func _christen(home: int, base: String, job: int, wait: float) -> Ship:
+	var ship := Ship.new()
+	_numbers += 1
+	ship.id = _numbers
+	ship.name = "%s %d" % [NAMES[_rng.randi() % NAMES.size()], _rng.randi_range(2, 89)]
+	ship.faction = _owner_of(home, base)
+	ship.job = job
+	ship.home = home
+	ship.base = base
+	_park(ship, home, base)
+	ships[ship.id] = ship
+	_index(ship)
+	_wake(ship, clock + wait)
+	return ship
+
+
+## Who a ship belongs to: whoever held the place it came from when it was bought.
+func _owner_of(system: int, port: String) -> int:
+	var culture := -1 if atlas == null or system < 0 else atlas.owner(system)
+	if culture < 0:
+		culture = Faction.Culture.COMBINE
+	# The rocks at home are the Clans'.
+	if StarSystem.outpost(port) and (atlas == null or system == atlas.home()):
+		culture = Faction.Culture.CLANS
+	return culture
+
+
+func _park(ship: Ship, system: int, port: String) -> void:
+	ship.sys = system
+	ship.dest = system
+	ship.source = port
+	ship.port = port
+	ship.from = port
+	ship.to = port
+	ship.load = 0
+	ship.progress = 0.0
+	ship.state = Trade.State.PORT
+
+
+func _index(ship: Ship) -> void:
+	for system: int in [ship.sys, ship.dest]:
+		if not _by_system.has(system):
+			_by_system[system] = {}
+		_by_system[system][ship.id] = ship
+
+
+func _unindex(ship: Ship) -> void:
+	for system: int in [ship.sys, ship.dest]:
+		if _by_system.has(system):
+			_by_system[system].erase(ship.id)
+
+
+func _wake(ship: Ship, at: float) -> void:
+	ship.due = at
+	var bucket := maxi(int(at / BUCKET), _bucket)
+	if not _queue.has(bucket):
+		_queue[bucket] = []
+	_queue[bucket].append(ship.id)
+
+
+## Sees to every ship whose time has come.
+func _fly(seconds: float) -> void:
+	clock += seconds
+	var last := int(clock / BUCKET)
+	while true:
+		var due: Array = _queue.get(_bucket, [])
+		_queue.erase(_bucket)
+		var i := 0
+		while i < due.size():
+			var ship: Ship = ships.get(due[i])
+			i += 1
+			if ship == null or int(ship.due / BUCKET) > _bucket:
 				continue
-			var from := sys if gap > 0.0 else far
-			var to := far if gap > 0.0 else sys
-			var have := a if gap > 0.0 else b
-			var moved := minf(absf(gap) * minf(sys.want[good], far.want[good]) * minf(GATE_PULL * minutes, 0.4), GATE_RATE * minutes)
-			moved = minf(moved, have * 0.5)
-			if moved <= 0.01:
-				continue
-			var share := moved / have
-			for p in from.places:
-				p.stock[good] -= p.stock[good] * share
-			var short := 0.0
-			for p in to.places:
-				short += maxf(p.want[good] - p.stock[good], 0.0)
-			if short > 0.0:
-				# One pass, worked from the shares as they were.
-				var each := moved / short
-				for p in to.places:
-					p.stock[good] += maxf(p.want[good] - p.stock[good], 0.0) * each
+			if ship.held or ship.state == Trade.State.ATTACKED:
+				_wake(ship, clock + 10.0)
 			else:
-				for p in to.places:
-					p.stock[good] += moved / to.places.size()
+				_arrive(ship)
+		if _bucket >= last:
+			break
+		_bucket += 1
+	while not _new_ships.is_empty() and _new_ships[0][0] <= clock:
+		var row: Array = _new_ships.pop_front()
+		_christen(row[1], row[2], row[3], 0.0)
 
 
-## Only the shelves are kept: everything else follows from the galaxy.
+## A ship's time is up: it has got where it was going, or has waited long enough.
+func _arrive(ship: Ship) -> void:
+	if ship.state == Trade.State.PORT:
+		_plan(ship)
+		return
+	if _rng.randf() < _risk(ship):
+		lose(ship)
+		return
+	var system := ship.dest
+	var port := ship.port
+	var there := place(system, port)
+	if ship.load > 0 and there != null:
+		there.stock[ship.good] += ship.load
+		delivered[ship.good] += ship.load
+		_expect(system, port, ship.good, -ship.load)
+	if ship.grudge:
+		ship.grudge = false
+		reports.append(ship)
+	if ship.job == Job.MINER and there == null:
+		# At the field: dig, then take it home.
+		_set_off(ship, system, port, ship.home, ship.base, DIG)
+		var mine := place(ship.home, ship.base)
+		var dug := 0.0
+		if mine != null:
+			var room := mine.want[ship.good] * 1.2 - mine.stock[ship.good] - _expected(ship.home, ship.base, ship.good)
+			dug = clampf(room, 0.0, HOLD)
+		ship.load = int(dug)
+		_expect(ship.home, ship.base, ship.good, ship.load)
+		made[ship.good] += ship.load
+		return
+	_unindex(ship)
+	_park(ship, system, port)
+	_index(ship)
+	_wake(ship, clock + _rng.randf_range(10.0, 30.0))
+
+
+func _risk(ship: Ship) -> float:
+	var owner := _faction(ship.dest)
+	var sys: Sys = systems.get(ship.dest)
+	return WAR_LOSS if (sys != null and sys.den) or (owner != null and not owner.wars.is_empty()) else LOSS
+
+
+## Starts a run. `from` and `to` are places in the two systems.
+func _set_off(ship: Ship, sys: int, from: String, dest: int, to: String, extra := 0.0) -> void:
+	_unindex(ship)
+	ship.sys = sys
+	ship.source = from
+	ship.dest = dest
+	ship.port = to
+	ship.from = from
+	ship.to = to
+	ship.progress = 0.0
+	ship.load = 0
+	ship.started = clock
+	ship.duration = _rng.randf_range(LEG_MIN, LEG_MAX) + extra
+	if sys != dest:
+		ship.duration += _rng.randf_range(LEG_MIN, LEG_MAX) + HOP * _gates_between(sys, dest)
+	ship.state = Trade.State.ROUTE
+	_index(ship)
+	_wake(ship, clock + ship.duration)
+
+
+## A ship waiting in port looks for work.
+func _plan(ship: Ship) -> void:
+	if ship.job == Job.MINER:
+		var mine := place(ship.home, ship.base)
+		if mine != null:
+			# Whatever it digs that the mine is shortest of.
+			var best := -1
+			var gap := HOLD / 2.0
+			for good in Industry.COUNT:
+				if _mined(good) and mine.make[good] > 0.0:
+					var short: float = mine.want[good] - mine.stock[good] - _expected(ship.home, ship.base, good)
+					if short > gap:
+						gap = short
+						best = good
+			if best >= 0:
+				ship.good = best
+				_set_off(ship, ship.home, ship.base, ship.home, _field(ship.home, best))
+				return
+		_wake(ship, clock + IDLE)
+		return
+	if ship.sys != ship.home:
+		# A load back for home if there is one, else fly home empty.
+		if not _load(ship, ship.sys, [[ship.home, _gates_between(ship.sys, ship.home)]]):
+			_set_off(ship, ship.sys, ship.source, ship.home, ship.base)
+		return
+	if not _load(ship, ship.home, _within(ship.home)):
+		_wake(ship, clock + IDLE * _rng.randf_range(0.7, 1.3))
+
+
+## The best load from a system to any of `where`: a lot of something worth much, not too far.
+func _load(ship: Ship, system: int, where: Array) -> bool:
+	var sys: Sys = systems.get(system)
+	if sys == null:
+		return false
+	var spare := {}             ## good -> [place, crates]
+	for p in sys.places:
+		for good in Industry.COUNT:
+			var over := p.stock[good] - p.want[good] * (0.5 if p.make[good] > 0.0 else 1.0)
+			if over >= 6.0 and (not spare.has(good) or over > spare[good][1]):
+				spare[good] = [p, over]
+	if spare.is_empty():
+		return false
+	var best := 0.0
+	var pick: Array = []
+	var mine := _power_of(ship.faction)
+	for row: Array in where:
+		var far: Sys = systems.get(row[0])
+		if far == null or (mine != null and row[0] != ship.home and mine.wars.has(atlas.holder(row[0]))):
+			continue
+		var slow: float = 1.0 + 0.35 * row[1]
+		for p: Place in far.places:
+			var coming: Variant = far.coming.get(p.id)
+			for good: int in spare:
+				if p.make[good] > 0.0:
+					continue
+				var short: float = p.want[good] - p.stock[good] - (0.0 if coming == null else coming[good])
+				if short < 6.0:
+					continue
+				var crates := minf(minf(short, spare[good][1]), HOLD)
+				var worth: float = crates * (short / p.want[good]) * sqrt(Economy.GOODS[good][1]) / slow
+				if worth > best:
+					best = worth
+					pick = [spare[good][0], good, row[0], p, crates]
+	if pick.is_empty():
+		return false
+	var source: Place = pick[0]
+	var there: Place = pick[3]
+	ship.good = pick[1]
+	_set_off(ship, system, source.id, pick[2], there.id)
+	ship.load = int(pick[4])
+	source.stock[ship.good] -= ship.load
+	_expect(pick[2], there.id, ship.good, ship.load)
+	return true
+
+
+## Where a miner goes for something: gas from the giant, ore from the belt where
+## there is one, and otherwise a moon.
+func _field(system: int, good: int) -> String:
+	if good == Industry.GAS:
+		return "giant"
+	if good == Industry.ORE and atlas != null:
+		if not _belts.has(system):
+			_belts[system] = atlas.belt(system) > 0.0
+		if _belts[system]:
+			return "belt"
+	return "moon"
+
+
+## Forgets the ships of everywhere else. For tools that only look at one neighbourhood.
+func keep_only(near: Dictionary) -> void:
+	_order = near.keys()
+	for ship: Ship in ships.values():
+		if not near.has(ship.home):
+			_unindex(ship)
+			ships.erase(ship.id)
+
+
+## Something true about a run in or out of a port, or nothing.
+func gossip(system: int, port: String, number: int) -> Ship:
+	var here: Dictionary = _by_system.get(system, {})
+	var list := here.values().filter(func(s: Ship) -> bool:
+		return s.state == Trade.State.ROUTE and s.load > 0 and (s.dest == system and s.port == port or s.sys == system and s.source == port))
+	return null if list.is_empty() else list[number % list.size()]
+
+
+func _power_of(culture: int) -> Faction:
+	if history == null or culture < 0 or culture >= history.sim.factions.size():
+		return null
+	return history.sim.factions[culture]
+
+
+func _expect(system: int, port: String, good: int, crates: float) -> void:
+	var sys: Sys = systems.get(system)
+	if sys == null:
+		return
+	if not sys.coming.has(port):
+		var none := PackedFloat32Array()
+		none.resize(Industry.COUNT)
+		sys.coming[port] = none
+	sys.coming[port][good] = maxf(sys.coming[port][good] + crates, 0.0)
+
+
+func _expected(system: int, port: String, good: int) -> float:
+	var sys: Sys = systems.get(system)
+	return sys.coming[port][good] if sys != null and sys.coming.has(port) else 0.0
+
+
+## [system, gates] for every system a freighter will go to from here, itself included.
+func _within(system: int) -> Array:
+	if not _reach.has(system):
+		var out: Array = [[system, 0]]
+		var seen := {system: true}
+		var i := 0
+		while i < out.size():
+			var row: Array = out[i]
+			i += 1
+			if row[1] >= REACH or not systems.has(row[0]):
+				continue
+			for other: int in systems[row[0]].links:
+				if not seen.has(other):
+					seen[other] = true
+					out.append([other, row[1] + 1])
+		_reach[system] = out
+	return _reach[system]
+
+
+func _gates_between(a: int, b: int) -> int:
+	for row: Array in _within(a):
+		if row[0] == b:
+			return row[1]
+	return REACH
+
+
+## The ship is gone and its load with it. The owner has another flying after a while.
+func lose(ship: Ship) -> void:
+	if ship.gone:
+		return
+	ship.gone = true
+	ship.state = Trade.State.PORT
+	lost += 1
+	if ship.load > 0:
+		_expect(ship.dest, ship.port, ship.good, -ship.load)
+	_unindex(ship)
+	ships.erase(ship.id)
+	_new_ships.append([clock + REPLACE, ship.home, ship.base, ship.job])
+
+
+## The ships under way that can be met in a system just now, with `from`, `to` and
+## `progress` as they look from there: to or from a gate, when the run goes further.
+func visible(system: int) -> Array:
+	var out: Array = []
+	var here: Dictionary = _by_system.get(system, {})
+	for ship: Ship in here.values():
+		if ship.state == Trade.State.PORT:
+			continue
+		if ship.state == Trade.State.ATTACKED or ship.held:
+			out.append(ship)     ## where it was stopped
+			continue
+		var gone := clock - ship.started
+		if ship.sys == ship.dest:
+			ship.from = ship.source
+			ship.to = ship.port
+			ship.progress = clampf(gone / maxf(ship.duration, 1.0), 0.0, 1.0)
+		else:
+			# Out to the gate, a long way out of sight, then in from the gate.
+			var leg := maxf((ship.duration - HOP * _gates_between(ship.sys, ship.dest)) / 2.0, 1.0)
+			if ship.sys == system and gone < leg:
+				ship.from = ship.source
+				ship.to = "gate:%d" % _next_gate(ship.sys, ship.dest)
+				ship.progress = clampf(gone / leg, 0.0, 1.0)
+			elif ship.dest == system and gone > ship.duration - leg:
+				ship.from = "gate:%d" % _next_gate(ship.dest, ship.sys)
+				ship.to = ship.port
+				ship.progress = clampf((gone - ship.duration + leg) / leg, 0.0, 1.0)
+			else:
+				continue
+		out.append(ship)
+	return out
+
+
+func _next_gate(from: int, to: int) -> int:
+	var path: Array = [] if atlas == null else atlas.route(from, to)
+	return to if path.is_empty() else path[0]
+
+
+## Pirates have it: it stands still until that is settled.
+func stop(ship: Ship) -> void:
+	ship.state = Trade.State.ATTACKED
+
+
+## And on it goes, from where it was.
+func release(ship: Ship) -> void:
+	ship.held = false
+	if ship.gone:
+		return
+	if ship.state == Trade.State.ATTACKED:
+		ship.state = Trade.State.ROUTE
+	# A run inside one system takes up exactly where it stopped.
+	if ship.sys == ship.dest:
+		ship.started = clock - ship.duration * clampf(ship.progress, 0.0, 1.0)
+	_wake(ship, maxf(ship.started + ship.duration, clock + 1.0))
+
+
+## The shelves and the ships are kept: everything else follows from the galaxy.
 func pack() -> Dictionary:
-	var out := {}
+	var shelves := {}
 	for id: int in systems:
 		var row := PackedFloat32Array()
 		for p: Place in systems[id].places:
 			row.append_array(PackedFloat32Array(p.stock))
-		out[id] = row
-	return out
+		shelves[id] = row
+	var list := []
+	for ship: Ship in ships.values():
+		list.append([ship.name, ship.faction, ship.job, ship.home, ship.base, ship.sys, ship.source, ship.dest,
+			ship.port, ship.good, ship.load, ship.state, clock - ship.started, ship.duration, ship.due - clock,
+			ship.grudge])
+	var waiting := _new_ships.map(func(r: Array) -> Array: return [r[0] - clock, r[1], r[2], r[3]])
+	return {"shelves": shelves, "ships": list, "waiting": waiting}
 
 
 func unpack(data: Dictionary) -> void:
-	for id: int in data:
+	# 0.38 kept the shelves alone.
+	var shelves: Dictionary = data.get("shelves", data)
+	for id: Variant in shelves:
 		var sys: Sys = systems.get(id)
-		var row: PackedFloat32Array = data[id]
-		if sys == null or row.size() != sys.places.size() * Industry.COUNT:
+		if sys == null:
+			continue
+		var row: PackedFloat32Array = shelves[id]
+		if row.size() != sys.places.size() * Industry.COUNT:
 			continue
 		var i := 0
 		for p in sys.places:
 			for good in Industry.COUNT:
 				p.stock[good] = row[i]
 				i += 1
+	if not data.has("ships"):
+		return
+	ships.clear()
+	_by_system.clear()
+	_queue.clear()
+	_new_ships.clear()
+	clock = 0.0
+	_bucket = 0
+	for sys: Sys in systems.values():
+		sys.coming.clear()
+	for row: Array in data.ships:
+		if not systems.has(row[3]):
+			continue
+		var ship := Ship.new()
+		_numbers += 1
+		ship.id = _numbers
+		ship.name = row[0]
+		ship.faction = row[1]
+		ship.job = row[2]
+		ship.home = row[3]
+		ship.base = row[4]
+		ship.sys = row[5]
+		ship.source = row[6]
+		ship.dest = row[7]
+		ship.port = row[8]
+		ship.from = row[6]
+		ship.to = row[8]
+		ship.good = row[9]
+		ship.load = row[10]
+		# An attack is not picked up again where it was left.
+		ship.state = Trade.State.ROUTE if row[11] == Trade.State.ATTACKED else row[11]
+		ship.started = -row[12]
+		ship.duration = row[13]
+		ship.grudge = row[15]
+		ships[ship.id] = ship
+		_index(ship)
+		_wake(ship, maxf(row[14], 1.0))
+		if ship.load > 0:
+			_expect(ship.dest, ship.port, ship.good, ship.load)
+	for row: Array in data.waiting:
+		_new_ships.append([row[0], row[1], row[2], row[3]])

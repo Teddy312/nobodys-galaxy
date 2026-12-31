@@ -1173,7 +1173,7 @@ func _meet() -> void:
 		var paid := t.reward(meeting)
 		economy.credits += paid
 		economy.law.like(meeting.faction, 6.0)
-		t.rescue(meeting)
+		t.rescue(meeting, economy.market)
 		combat.say("%s: THANK YOU! +%d CR" % [meeting.name, paid], 5.0)
 		sound.play("cleared")
 		_unmark()
@@ -1184,14 +1184,14 @@ func _meet() -> void:
 
 func _end_meeting() -> void:
 	combat.part_company()
-	economy.trade.part()
+	economy.trade.part(economy.market)
 	meeting = null
 
 
 ## Shot down where only you saw it: no bounty, and some of the load is yours.
 func _hauler_down(p: Combat.Pirate) -> void:
 	var h := p.trader
-	if h.state == Trade.State.PORT:
+	if h.state == Trade.State.PORT or h.gone:
 		return
 	var by_player := p.hits >= p.full_hull * 0.5
 	var taken := mini(h.load / 2, economy.hold() - economy.used()) if by_player else 0

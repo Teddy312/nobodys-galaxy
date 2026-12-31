@@ -31,7 +31,7 @@ const STATION_USE := {FOOD: 0.8, MEDICINE: 0.25, MACHINES: 0.15, FUEL: 0.35, ELE
 const OUTPOST_USE := {FOOD: 0.4, MEDICINE: 0.15, MACHINES: 0.15, FUEL: 0.2, HULL: 0.05, STIMS: 0.1}
 ## War eats these faster.
 const WAR_USE := {MEDICINE: 1.6, FUEL: 1.3, HULL: 1.6, WEAPONS: 2.0}
-const SPARE := 1.5          ## what the works could make, over what is asked of them
+const SPARE := 1.8          ## what the works could make, over what is asked of them
 
 ## How full a shelf is kept. A price is normal at Economy.USUAL, so much is cheap.
 const MADE_HERE := 115.0

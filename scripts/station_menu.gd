@@ -523,7 +523,15 @@ func _choose(what: String) -> void:
 				_say(who["chief"], ["THE %s IS UNDER ATTACK." % cry.name, "LAUNCH, POINT AT THE RED", "MARK AND CRUISE. THEY PAY."])
 				return
 			var talk: Array = PICKET_LINES if StarSystem.outpost(here()) else CHIEF_LINES
-			_say(who["chief"], talk[_chief_line % talk.size()])
+			# Every other time, word of a real ship on its way in or out.
+			var ship: Market.Ship = economy.market.gossip(economy.system, here(), _chief_line / 2) if _chief_line % 2 == 0 else null
+			if ship == null:
+				_say(who["chief"], talk[_chief_line / 2 % talk.size()])
+			else:
+				var into := ship.dest == economy.system and ship.port == here()
+				_say(who["chief"], ["%s IS %s" % [ship.name, "DUE IN" if into else "ON ITS WAY OUT"],
+					"WITH %d %s" % [ship.load, Economy.GOODS[ship.good][0]],
+					"FOR US." if into else "FOR %s." % (Economy.place_name(ship.port) if ship.dest == economy.system else atlas.stars[ship.dest].name.to_upper())])
 			_chief_line += 1
 		"BAR":
 			sound.play("click")

@@ -165,7 +165,7 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 			for id: int in near.keys():
 				for other: int in atlas.gates(id):
 					near[other] = true
-		market._order = near.keys()
+		market.keep_only(near)
 		e.join(market)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = n + 99

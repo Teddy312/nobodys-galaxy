@@ -197,8 +197,8 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			var h := economy.trade.mayday()
 			if h != null:
 				_lines(on, [["MAYDAY!", Holo.RED], [h.name, Holo.CREAM], [Law.SHORT[h.faction], Holo.BLUE],
-					["%s TO %s" % [Economy.GOODS[h.good][0], Economy.PORT_SHORT[h.to]], Holo.ORANGE],
-					["", Holo.BLUE], ["FOLLOW THE", Holo.CREAM], ["RED MARK.", Holo.CREAM]])
+					[Economy.GOODS[h.good][0], Holo.ORANGE],
+					["TO %s" % Economy.place_name(h.to).left(10), Holo.ORANGE], ["FOLLOW THE", Holo.CREAM], ["RED MARK.", Holo.CREAM]])
 			elif station.cleared:
 				_lines(on, [["%s:" % Economy.PORT_SHORT.kestrel, Holo.CYAN], ["DOOR IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
 					["WE DO THE REST.", Holo.CREAM], ["", Holo.BLUE], ["MAX %d M/S" % roundi(Docking.DOCK_SPEED), Holo.ORANGE]])
@@ -222,7 +222,7 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			for h in economy.trade.haulers:
 				if h.state == Trade.State.ROUTE:
 					rows.append([h.name, Holo.BLUE])
-					rows.append([" %s>%s" % [Economy.GOODS[h.good][0].left(5), Economy.PORT_SHORT[h.to].left(4)], Holo.BLUE])
+					rows.append([" %s>%s" % [Economy.GOODS[h.good][0].left(5), Economy.place_name(h.to).left(4)], Holo.BLUE])
 			_lines(on, rows.slice(0, 8))
 		"FLEET":
 			_lines(on, [["FLEET: 1", Holo.ORANGE], ["> THIS SHIP", Holo.CREAM], ["", Holo.BLUE],
