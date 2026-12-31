@@ -267,6 +267,7 @@ func _run_all() -> void:
 	_test_plans()
 	_test_company()
 	_test_settlers()
+	_test_star_kinds()
 	await _test_loop(main, c)
 	await _test_shipyard(main, c)
 	await _test_jobs(main, c)
@@ -971,6 +972,33 @@ func _test_plans() -> void:
 
 
 ## Settlers go out, the goods are hauled to them, and only then is the system settled.
+func _test_star_kinds() -> void:
+	var atlas := Atlas.new(5)
+	var find := func(name: String) -> int:
+		for i in atlas.stars.size():
+			if atlas.star(i).name == name:
+				return i
+		return -1
+	var giant: int = atlas.nearest(Vector3(-463, -78, -167))
+	var sirius: int = find.call("Sirius")
+	var alpha: int = find.call("Alpha Centauri")
+	check(atlas.kind(giant).kind == "RED_SUPERGIANT" and atlas.kind(sirius).kind == "A", "real stars are the kind they really are")
+	var sun := func(id: int) -> Dictionary:
+		return atlas.layout(id).filter(func(p: Dictionary) -> bool: return p.name == "sun")[0]
+	var big: float = sun.call(giant).radius
+	check(big > 3.0 * 1.496e11 and atlas.layout(giant).all(func(p: Dictionary) -> bool:
+		return p.parent != "sun" or p.kind == "gate" or p.distance > big), "a giant is its real size, and nothing circles inside it")
+	var far: Array = atlas.layout(alpha).filter(func(p: Dictionary) -> bool: return p.name == "sun2")
+	check(far.size() == 1 and far[0].distance > 8000.0 * 1.496e11, "a far companion is at its real distance")
+	var economy := Economy.new(5)
+	var wild: int = atlas.stars.size()
+	economy.travel(wild)
+	var again := Economy.new(6)
+	economy.save("user://test_kinds.cfg")
+	again.load_save("user://test_kinds.cfg")
+	check(again.visited.has(wild), "where you have been is kept")
+
+
 func _test_settlers() -> void:
 	var atlas := Atlas.new(5)
 	var history := History.new(atlas)
@@ -1929,7 +1957,7 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	main.docking.traffic.ships.clear()
 	_home(main)
 	var far: float = main.docking.picket().distance_to(main.docking.mouth())
-	check(far > 0.5 * StarSystem.AU, "the stations are far apart (%dLS)" % roundi(far / StarSystem.LS))
+	check(far > 0.1 * StarSystem.AU, "the stations are far apart (%dLS)" % roundi(far / StarSystem.LS))
 
 	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200), main.docking.picket())
 	_tap_art(c, Cockpit.CRUISE_HIT)

@@ -22,7 +22,7 @@ const SUN_RADIUS := 6.96e8
 const DENSITY := {"planet": 5500.0, "giant": 1330.0, "moon": 3000.0}
 ## How oval an orbit is when nobody has said: least and most.
 const OVAL := {"planet": [0.01, 0.09], "giant": [0.01, 0.06], "moon": [0.003, 0.03],
-	"station": [0.002, 0.012], "gate": [0.0, 0.0]}
+	"station": [0.002, 0.012], "gate": [0.0, 0.0], "star": [0.0, 0.0]}
 static var NAMES := {}          ## place -> what it is called here
 
 var time := 0.0:
@@ -67,7 +67,7 @@ static func calendar() -> float:
 ## What a sun or world pulls with: G times its mass, judged from its size.
 static func pull(p: Dictionary) -> float:
 	if p.kind == "star":
-		return SUN_PULL * pow(p.radius / SUN_RADIUS, 1.25)
+		return SUN_PULL * p.mass if p.has("mass") else SUN_PULL * pow(p.radius / SUN_RADIUS, 1.25)
 	return G * DENSITY[p.kind] * 4.0 / 3.0 * PI * pow(p.radius, 3)
 
 
@@ -180,7 +180,9 @@ func in_belt(at: Vector3) -> bool:
 	if belt <= 0.0:
 		return false
 	var from := at - local("sun")
-	return absf(Vector2(from.x, from.z).length() - belt) < 0.06 * AU and absf(from.y) < 0.02 * AU
+	# A belt drawn close round a small star is as much narrower.
+	var wide := minf(0.06 * AU, belt * 0.03)
+	return absf(Vector2(from.x, from.z).length() - belt) < wide and absf(from.y) < wide / 3.0
 
 
 ## The inner and outer edge of a ring, in the planet's radii, and how far above or below

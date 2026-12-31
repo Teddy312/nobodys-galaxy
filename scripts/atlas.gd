@@ -31,6 +31,7 @@ const STARS := 2400
 var seed_value := 0      ## this game's history
 var star_seed := 0       ## the map and what is in each system
 var _plots := {}        ## [from, to] -> the way, once worked out
+var _kinds := {}        ## id -> what StarKinds says of it
 var galaxy := MilkyWay.new()   ## every star beyond the simulation's
 var sim: GalaxySim
 var stars: Array[GalaxyMap.Star]
@@ -152,7 +153,10 @@ func _more_stations(out: Array, id: int) -> void:
 		var host: Dictionary = spots[rng.randi() % spots.size()]
 		if port.has("at") and by.has(port.at[0]):
 			# Put where whoever built it chose.
-			out.append(StarSystem.place(port.id, "station", port.at[0], port.at[1], port.at[2], 0.0, port.name, 0.3))
+			var away: float = port.at[1]
+			if port.at[0] == "sun":
+				away = maxf(away, by.sun.radius * 3.0)
+			out.append(StarSystem.place(port.id, "station", port.at[0], away, port.at[2], 0.0, port.name, 0.3))
 			continue
 		used[host.name] = true
 		# Starting on the day side, wherever its world is on its way round the sun.
@@ -468,6 +472,45 @@ func _moons(out: Array, rng: RandomNumberGenerator, richness: float) -> void:
 			made += 1
 
 
+## The class of a star, as an index into SUNS. `rng` is the star's own dice, thrown only
+## where nothing has settled it.
+func _sun_class(id: int, rng: RandomNumberGenerator) -> int:
+	var sun := 0
+	if star(id).sun >= 0:
+		sun = star(id).sun
+	elif REAL_SUNS.has(star(id).name):
+		sun = REAL_SUNS[star(id).name]
+	else:
+		var roll := rng.randf()
+		while roll > SUNS[sun][2] and sun < SUNS.size() - 1:
+			roll -= SUNS[sun][2]
+			sun += 1
+	return sun
+
+
+## What kind of star it is, and its partner if it has one: {kind, close, partner:
+## {kind, au, name}}. See StarKinds. Not for black holes.
+func kind(id: int) -> Dictionary:
+	if not _kinds.has(id):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash("%d star %d" % [_seed(id), id])
+		var sun := _sun_class(id, rng)
+		if _kinds.size() > 4000:
+			_kinds.clear()
+		if id >= stars.size() and id < MilkyWay.REAL:
+			_kinds[id] = StarKinds.made(id, sun, star(id).name)
+		else:
+			_kinds[id] = StarKinds.real(star(id).name, sun)
+	return _kinds[id]
+
+
+## How far from a system's sun water stays wet, in metres: where people build.
+func mild(id: int) -> float:
+	if star(id).name == "Sol" and id != home():
+		return StarSystem.AU
+	return float(StarKinds.KINDS[kind(id).kind].mild) * StarSystem.AU
+
+
 ## The system at its real size: what circles the sun, and where the stations and the
 ## gates are. Sol is laid out as it really is.
 func layout(id: int) -> Array:
@@ -481,23 +524,33 @@ func layout(id: int) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d worlds %d" % [_seed(id), id])
 	var name: String = star(id).name.to_upper()
-	var kind := 0
+	var class_at := 0
 	for i in SUNS.size():
 		if SUNS[i][0] == look["class"]:
-			kind = i
-	# Where water stays wet, which is where people build.
-	var mild: float = [0.3, 0.7, 1.0, 1.7, 3.0][kind] * au
+			class_at = i
+	var what: Dictionary = kind(id)
+	var sun_kind: String = what.kind
+	var mild: float = mild(id)
+	# Round a dead or a failed star only small worlds are left.
+	var small: float = 0.35 if ["WHITE_DWARF", "PULSAR", "BROWN_DWARF"].has(sun_kind) else 1.0
 	if id == home():
 		out = StarSystem.home_layout().filter(func(p: Dictionary) -> bool: return p.kind != "gate")
-		mild = 0.92 * au
+		# Kestrel's sun is a red dwarf: everything round it is drawn in close.
+		for p: Dictionary in out:
+			if p.name == "sun":
+				p.radius = StarKinds.radius(sun_kind)
+				p["mass"] = StarKinds.KINDS[sun_kind].mass
+				p["star_kind"] = sun_kind
+			elif p.parent == "sun":
+				p.distance *= mild / (0.92 * au)
 		_moons(out, rng, 1.0)
 	elif star(id).name == "Sol":
 		out = _sol()
-		mild = au
 	else:
-		out.append(StarSystem.place("sun", "star", "", 0.0, 0.0, [3.0e8, 5.5e8, 7.0e8, 1.2e9, 2.5e9][kind], "SUN"))
+		out.append(StarSystem.place("sun", "star", "", 0.0, 0.0, StarKinds.radius(sun_kind), "SUN", 0.0,
+			{"mass": StarKinds.KINDS[sun_kind].mass, "star_kind": sun_kind}))
 		# Red dwarfs keep small families, sun-like stars big ones, hot stars anything.
-		var span: Vector2i = [Vector2i(2, 5), Vector2i(4, 9), Vector2i(4, 9), Vector2i(2, 6), Vector2i(2, 6)][kind]
+		var span: Vector2i = [Vector2i(2, 5), Vector2i(4, 9), Vector2i(4, 9), Vector2i(2, 6), Vector2i(2, 6)][class_at]
 		var count := rng.randi_range(span.x, span.y)
 		var worlds: Array = []
 		var inner := rng.randi_range(0, mini(count - 2, 2))
@@ -513,9 +566,10 @@ func layout(id: int) -> Array:
 		worlds.sort_custom(func(x: Array, y: Array) -> bool: return x[2] < y[2])
 		for i in worlds.size():
 			var w: Array = worlds[i]
-			out.append(StarSystem.place(w[0], w[1], "sun", w[2], rng.randf() * TAU, w[3],
+			out.append(StarSystem.place(w[0], w[1], "sun", w[2], rng.randf() * TAU,
+				w[3] * (small if w[1] == "giant" else 1.0),
 				"%s %s" % [name, ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"][i]], rng.randf_range(-0.06, 0.06)))
-		_moons(out, rng, [0.6, 1.0, 1.0, 0.8, 0.8][kind])
+		_moons(out, rng, [0.6, 1.0, 1.0, 0.8, 0.8][class_at])
 		var world := 0.0
 		var rock := 0.0
 		for p: Dictionary in out:
@@ -530,6 +584,8 @@ func layout(id: int) -> Array:
 			look.station, 0.45))
 		out.append(StarSystem.place("picket", "station", "moon", rock + 3.0e5, day["giant"] + PI + rng.randf_range(-0.7, 0.7), 0.0,
 			(look.outpost as String).trim_suffix(" ROCK"), 0.3))
+	if not what.partner.is_empty():
+		_add_partner(out, id, what.partner, mild)
 	if settled(id) or extra.has(id):
 		_more_stations(out, id)
 	# One gate for each system this one is linked to, out on the side it lies.
@@ -540,6 +596,30 @@ func layout(id: int) -> Array:
 	Worlds.dress(out, hash("%d looks %d" % [_seed(id), id]), look["class"], mild, old,
 		id == home(), star(id).name == "Sol" and id != home())
 	return out
+
+
+## The second sun of a pair far apart, at its real distance: a long haul by super cruise.
+## Worlds that could not have lived through it being so near are drawn in.
+func _add_partner(out: Array, id: int, partner: Dictionary, mild: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d partner %d" % [_seed(id), id])
+	var far: float = float(partner.au) * StarSystem.AU
+	var giant := 0.0
+	for p: Dictionary in out:
+		if p.name == "giant" and p.parent == "sun":
+			giant = p.distance
+	if giant > far / 3.0:
+		var lock := 0.0
+		for p: Dictionary in out:
+			if p.name == "sun":
+				lock = p.radius * 1.6
+		for p: Dictionary in out:
+			if p.parent == "sun" and p.kind != "gate":
+				p.distance = maxf(p.distance * far / 3.0 / giant, lock * 1.5)
+	var angle := rng.randf() * TAU
+	out.append(StarSystem.place("sun2", "star", "sun", far, angle, StarKinds.radius(partner.kind),
+		(partner.name as String).to_upper(), rng.randf_range(-0.2, 0.2),
+		{"mass": StarKinds.KINDS[partner.kind].mass, "star_kind": partner.kind, "oval": 0.0}))
 
 
 ## Round a black hole: the hole where a sun would be, and a few burnt-out worlds that
@@ -568,14 +648,7 @@ func _hole_layout(id: int) -> Array:
 func belt(id: int) -> float:
 	if BlackHoles.is_hole(id):
 		return 0.0
-	var sun := 0
-	for i in SUNS.size():
-		if SUNS[i][0] == look(id)["class"]:
-			sun = i
-	var mild: float = [0.3, 0.7, 1.0, 1.7, 3.0][sun] * StarSystem.AU
-	if id == home():
-		mild = 0.92 * StarSystem.AU
-	return Worlds.belt(layout(id), hash("%d belt %d" % [_seed(id), id]), mild,
+	return Worlds.belt(layout(id), hash("%d belt %d" % [_seed(id), id]), mild(id),
 		star(id).name == "Sol" and id != home())
 
 
@@ -620,18 +693,10 @@ func look(id: int) -> Dictionary:
 			"moon": "%s IIA" % star(id).name}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d star %d" % [_seed(id), id])
-	var sun := 0
-	if star(id).sun >= 0:
-		sun = star(id).sun
-	elif REAL_SUNS.has(star(id).name):
-		sun = REAL_SUNS[star(id).name]
-	else:
-		var roll := rng.randf()
-		while roll > SUNS[sun][2] and sun < SUNS.size() - 1:
-			roll -= SUNS[sun][2]
-			sun += 1
+	var sun := _sun_class(id, rng)
 	var first := rng.randi() % PLACES.size()
-	var out := {"name": star(id).name, "class": SUNS[sun][0], "sun": SUNS[sun][1],
+	var what: String = kind(id).kind
+	var out := {"name": star(id).name, "class": SUNS[sun][0], "kind": what, "close": kind(id).close, "sun": StarKinds.colour(what),
 		"hue": rng.randf(), "moon_hue": rng.randf(), "turn": rng.randf() * TAU,
 		"planet": "%s I" % star(id).name.to_upper(), "moon": "%s IA" % star(id).name.to_upper(),
 		"station": PLACES[first], "outpost": "%s ROCK" % PLACES[(first + 1 + rng.randi() % (PLACES.size() - 1)) % PLACES.size()]}
