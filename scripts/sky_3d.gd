@@ -27,6 +27,13 @@ uniform sampler2D moon_map : filter_linear, repeat_enable;
 uniform float ringed = 0.0;       // the planet's rings
 uniform vec3 ring_axis = vec3(0.0, 1.0, 0.0);
 uniform vec3 ring_tint : source_color = vec3(0.85, 0.76, 0.6);
+uniform sampler2D milky : filter_nearest, repeat_enable;
+uniform sampler2D nebula : filter_nearest, repeat_enable;
+uniform vec3 neb_a : source_color = vec3(0.55, 0.12, 0.35);  // this region's two gases
+uniform vec3 neb_b : source_color = vec3(0.08, 0.35, 0.45);
+uniform mat3 neb_turn = mat3(1.0);
+uniform vec3 battle_dir = vec3(0.0, 0.0, 1.0);  // a fight too far off to see
+uniform float battle = 0.0;
 uniform vec3 dots[40];     // worlds too far off to show a face
 uniform int dot_count = 0;
 
@@ -130,14 +137,59 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float
 	return color;
 }
 
+vec2 globe(vec3 r) {
+	return vec2(atan(r.x, r.z) / TAU + 0.5, acos(clamp(r.y, -1.0, 1.0)) / PI);
+}
+
+float chance(float n) {
+	return fract(sin(n * 91.345) * 47453.5453);
+}
+
+// Flashes and tracer fire from a battle a long way off.
+vec3 far_battle(vec3 ray) {
+	vec3 side = normalize(cross(battle_dir, vec3(0.0, 1.0, 0.05)));
+	vec3 up = cross(side, battle_dir);
+	vec2 at = vec2(dot(ray, side), dot(ray, up)) / 0.0055;  // in sky pixels
+	if (dot(ray, battle_dir) < 0.99 || length(at) > 60.0) {
+		return vec3(0.0);
+	}
+	at = floor(at);
+	vec3 out_ = vec3(0.0);
+	for (int i = 0; i < 9; i++) {
+		float n = float(i);
+		float beat = TIME * (0.7 + chance(n) * 1.6) + chance(n + 3.0) * 7.0;
+		float turn = floor(beat);
+		vec2 spot = floor((vec2(chance(n * 7.0 + turn), chance(n * 13.0 + turn)) - 0.5) * vec2(46.0, 16.0));
+		float life = 1.0 - 0.8 * fract(beat);
+		float d = length(at - spot);
+		vec3 tone = i % 3 == 0 ? vec3(0.5, 0.8, 1.0) : vec3(1.0, 0.6, 0.25);
+		out_ += tone * life * life * (step(d, 1.0) * 1.8 + 0.7 * step(d, 2.2) + 0.2 * step(d, 4.5));
+		// Ships firing: a short bright line.
+		if (i < 4) {
+			vec2 from = floor(vec2(chance(n + 20.0) - 0.5, chance(n + 30.0) - 0.5) * vec2(40.0, 14.0));
+			vec2 rel = at - from;
+			float along = rel.x * (i % 2 == 0 ? 1.0 : -1.0);
+			float slope = (chance(n + 40.0) - 0.5) * 0.5;
+			float head = fract(TIME * (0.9 + chance(n)) + n * 0.3) * 22.0;
+			if (abs(rel.y - floor(rel.x * slope)) < 0.5 && along < head && along > head - 4.0) {
+				out_ += tone * 0.8;
+			}
+		}
+	}
+	return out_ * battle;
+}
+
 void sky() {
 	// Nothing is lit by the sky, so do not paint it a second time for reflections.
 	if (AT_CUBEMAP_PASS) {
 		COLOR = vec3(0.0);
 	} else {
 		vec3 ray = normalize(EYEDIR);
-		vec2 uv = vec2(atan(ray.x, ray.z) / TAU + 0.5, acos(clamp(ray.y, -1.0, 1.0)) / PI);
-		vec3 color = vec3(0.027, 0.035, 0.086) + textureLod(stars, uv, 0.0).rgb;
+		vec2 uv = globe(ray);
+		vec3 color = textureLod(milky, uv, 0.0).rgb;
+		vec3 gas = textureLod(nebula, globe(neb_turn * ray), 0.0).rgb;
+		color += neb_a * gas.r * 0.55 + neb_b * gas.g * 0.45;
+		color += textureLod(stars, uv, 0.0).rgb;
 		float sun = dot(ray, sun_dir);
 		float wide = asin(min(1.0 / sun_far, 0.99));
 		float edge = cos(wide);
@@ -149,6 +201,7 @@ void sky() {
 		vec3 ball = mix(sun_tint * vec3(0.85, 0.42, 0.12), sun_tint * vec3(1.05, 0.85, 0.45), smoothstep(0.38, 0.68, grains)) * (0.6 + 0.4 * sqrt(rim));
 		color = mix(color, mix(sun_tint, ball, near), disc);
 		color += sun_tint * pow(max(sun / max(edge, 0.01) * step(sun, edge), 0.0), 600.0 / (1.0 + 60.0 / sun_far)) * mix(0.5, 0.22, 1.0 - smoothstep(3.0, 14.0, sun_far));
+		color += sun_tint * (0.22 * pow(max(sun, 0.0), 40.0) + 0.05 * pow(max(sun, 0.0), 6.0));
 		for (int i = 0; i < dot_count; i++) {
 			color += vec3(0.85, 0.8, 0.95) * smoothstep(0.999990, 0.999996, dot(ray, dots[i]));
 		}
@@ -158,6 +211,9 @@ void sky() {
 		color = body(ray, color, planet_dir, planet_far, planet_kind, planet_turn, planet_hue, planet_map, ringed);
 		if (moon_in_front) {
 			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0);
+		}
+		if (battle > 0.0) {
+			color += far_battle(ray);
 		}
 		COLOR = color;
 	}
@@ -174,6 +230,8 @@ func build(sun_dir: Vector3) -> Sky:
 	material.shader = shader
 	material.set_shader_parameter("sun_dir", sun_dir)
 	material.set_shader_parameter("stars", _stars())
+	material.set_shader_parameter("milky", load("res://art/sky/milkyway.png"))
+	material.set_shader_parameter("nebula", load("res://art/sky/nebula.png"))
 	material.set_shader_parameter("grain", _noise(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.022))
 	# The worlds' ground is smoother than the sun's face: fewer layers, so coasts and
 	# patches do not break into speckle.
@@ -210,6 +268,16 @@ func _ground(x: float, y: float) -> float:
 ## Another system: the colour of its sun.
 func dress(look: Dictionary) -> void:
 	material.set_shader_parameter("sun_tint", look.sun)
+
+
+## The gas of this part of the galaxy: neighbours share it, far corners differ.
+func region(pos: Vector2) -> void:
+	var gases := [["#c0286e", "#1a7a96"], ["#2a9a78", "#5a3ab4"], ["#b4561e", "#7a2040"],
+		["#3c58c8", "#8a2aa0"], ["#8a9a26", "#1e6a80"], ["#a82a3a", "#b8782a"]]
+	var sector := posmod(int(floor(pos.angle() / TAU * gases.size() + pos.length() / 120.0)), gases.size())
+	material.set_shader_parameter("neb_a", Color(gases[sector][0]))
+	material.set_shader_parameter("neb_b", Color(gases[sector][1]))
+	material.set_shader_parameter("neb_turn", Basis(Vector3(0.3, 1.0, 0.2).normalized(), sector * 1.7))
 
 
 ## Call each frame with where the camera is. The two worlds that look biggest get a face,
@@ -285,18 +353,46 @@ static func _cracks() -> Texture2D:
 	return ImageTexture.create_from_image(image)
 
 
-## A third of the stars crowd into a band, like the Milky Way.
+## Thousands of faint stars, crowding into the Milky Way, some brighter and a few
+## great glowing ones, in the colours stars come in.
 static func _stars() -> Texture2D:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	var image := Image.create(2048, 1024, false, Image.FORMAT_RGB8)
-	var tints := [Color("#e8ecff"), Color("#9fb4ff"), Color("#ffd9a0"), Color("#8890b0")]
-	for i in 2600:
+	var tints := [Color("#ffffff"), Color("#dce4ff"), Color("#9fb8ff"), Color("#fff2c8"), Color("#ffcf8a"), Color("#ff9a78")]
+	# The same lean as the Milky Way's picture.
+	var pole := Vector3(-0.45, 0.85, 0.27).normalized()
+	for i in 17000:
 		var d := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
-		if i % 3 == 0:
-			d = Vector3(d.x, d.y * 0.12 + d.x * 0.3, d.z).normalized()
-		var x := int((atan2(d.x, d.z) / TAU + 0.5) * 2047.0)
-		var y := int(acos(clampf(d.y, -1.0, 1.0)) / PI * 1023.0)
-		var size := 2 if i % 9 == 0 else 1
-		image.fill_rect(Rect2i(x, y, size, size), tints[i % tints.size()])
+		if i % 2 == 0:
+			d = (d - pole * d.dot(pole) * 0.82).normalized()
+		var tint: Color = tints[rng.randi() % tints.size()]
+		var big := i < 36
+		var middle := i >= 36 and i < 420
+		var bright := 1.0 if big or middle else 0.12 + 0.6 * pow(rng.randf(), 3.0)
+		_star(image, d, tint * bright, 3 if big else (2 if middle else 1), rng.randf_range(0.5, 1.0) if big else 0.0)
 	return ImageTexture.create_from_image(image)
+
+
+## One star, kept round near the poles where the picture is stretched thin.
+static func _star(image: Image, d: Vector3, color: Color, size: int, halo: float) -> void:
+	var x := int((atan2(d.x, d.z) / TAU + 0.5) * 2047.0)
+	var y := int(acos(clampf(d.y, -1.0, 1.0)) / PI * 1023.0)
+	var stretch := 1.0 / maxf(sqrt(1.0 - d.y * d.y), 0.08)
+	var reach := 7 if halo > 0.0 else 0
+	for dy in range(-reach, size + reach):
+		if y + dy < 0 or y + dy > 1023:
+			continue
+		for dx in range(int(floor(-reach * stretch)), int(ceil((size + reach) * stretch))):
+			var u := (dx + 0.5) / stretch - size / 2.0
+			var v := dy + 0.5 - size / 2.0
+			var far := sqrt(u * u + v * v)
+			var light := 1.0 if absf(u) <= size / 2.0 and absf(v) <= size / 2.0 else 0.0
+			if halo > 0.0:
+				light = maxf(light, halo * 0.55 * pow(clampf(1.0 - far / 7.0, 0.0, 1.0), 2.0))
+				# Four short rays.
+				if (absf(u) < 0.6 or absf(v) < 0.6) and far < 8.0:
+					light = maxf(light, halo * 0.5 * (1.0 - far / 8.0))
+			if light > 0.01:
+				var px := posmod(x + dx, 2048)
+				image.set_pixel(px, y + dy, image.get_pixel(px, y + dy) + color * light)
