@@ -1334,7 +1334,21 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	check(e.yard.order(e, mine, 2, Shipyard.preset(0, 0.0)) == "", "a gunship can be ordered")
 	e.yard.away(e, 8.0 * 3600.0)
 	var big: Dictionary = e.yard.fleet.filter(func(s: Dictionary) -> bool: return s.hull == 2)[0]
-	check(main.board_ship(big.id) == "HER CAPTAIN FLIES HER FOR NOW.", "her captain flies a bigger ship")
+	check(main.board_ship(big.id) == "" and c.hull_size == Shipyard.Size.MEDIUM and c.hull_faction == mine,
+		"a bigger ship is yours to fly, from her own cockpit")
+	await process_frame
+	check(main.board_ship(old) == "" and c.hull_faction == -1, "and the fighter has the first cockpit")
+	big = e.yard.fleet.filter(func(s: Dictionary) -> bool: return s.hull == 2)[0]
+	var drawn := DebugMenu.cockpits().slice(1).all(func(p: String) -> bool:
+		return ResourceLoader.exists(p) and (load(p) as Texture2D).get_size() == Cockpit.ART)
+	check(drawn and DebugMenu.cockpits().size() == 21, "every power has a cockpit of every size")
+	c.try_cockpit("res://art/cockpits/meridian_capital.png")
+	await process_frame
+	await process_frame
+	main.save()
+	check(c.hull_size == Shipyard.Size.CAPITAL and c.hull_faction == 1, "the debug menu can look round any of them")
+	c.try_cockpit("")
+	check(c.hull_faction == -1, "and you are back in your own")
 	big.port = "picket"
 	var had := e.credits
 	check(e.yard.send_for(e, big.id, 0) == "" and e.credits == had - Shipyard.FERRY_PRICE, "a captain is paid to bring her")

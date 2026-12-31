@@ -212,6 +212,11 @@ arrives, and its owner takes a while to get another. `scripts/industry.gd` says 
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
 
+A ship you buy has its power's cockpit for its size, a bridge on a capital ship
+(`art/cockpits`, made by `tools/cockpit_art/hulls.py`), with the instruments in the same
+places and the screens in the power's colours. The debug menu's LOOK AT COCKPIT steps
+through all of them.
+
 ## Your company
 
 - COMPANY at any station sells miners and traders, each with a captain. They run
