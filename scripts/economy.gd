@@ -177,6 +177,7 @@ var follow := -1                 ## the ship of yours the GPS is keeping up with
 var wing_order := 1              ## what your wing does: 0 attack, 1 defend, 2 hold
 var notes: Array[String] = []   ## things to tell the player
 var law := Law.new()
+var yard := Shipyard.new()     ## the ships you own
 var war := 0.0                  ## 1 where war fleets are, 0.5 where the owner is at war
 var contracts: Array[Job] = []   ## what the war fleets are offering here
 var trade: Trade
@@ -375,6 +376,10 @@ func hunted_by(culture: int) -> bool:
 	return hunted.get(culture, 0.0) >= HUNTED - 0.5
 
 
+func ship_stats() -> Dictionary:
+	return Shipyard.stats(yard.own, levels)
+
+
 # --- prices and trading ---
 
 func price(p: String, good: int) -> int:
@@ -388,7 +393,7 @@ func sell_price(p: String, good: int) -> int:
 
 
 func hold() -> int:
-	return HOLD_SIZE[levels["HOLD"]]
+	return ship_stats().hold
 
 
 func used() -> int:
@@ -477,6 +482,7 @@ func tick(delta: float) -> void:
 		if hunted[culture] <= 0.0:
 			hunted.erase(culture)
 	clock += delta
+	yard.tick(self, delta)
 	market.player_at = system
 	market.listening = not wild and not trade.engaged and trade.mayday() == null
 	market.tick(delta, system)
@@ -1021,6 +1027,7 @@ func settle_fine() -> int:
 ## Gives the game its place in the galaxy: a new pilot, or a save from before there was one.
 func settle_in(id: int) -> void:
 	system = id
+	yard.settle_in(id)
 	visited[id] = true
 	var all: Array = jobs.duplicate()
 	for p in PORTS:
@@ -1141,6 +1148,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("ship", "jobs", jobs.map(_row))
 	cfg.set_value("ship", "loot", loot)
 	law.save_to(cfg)
+	yard.save_to(cfg)
 	cfg.set_value("galaxy", "seed", galaxy_seed)
 	cfg.set_value("galaxy", "stars", star_seed)
 	cfg.set_value("galaxy", "shape", SHAPE)
@@ -1180,6 +1188,7 @@ func load_save(path := SAVE_PATH) -> bool:
 	clock = cfg.get_value("world", "clock", 0.0)
 	seen = _full(cfg.get_value("world", "seen", seen))
 	law.load_from(cfg)
+	yard.load_from(cfg)
 	galaxy_seed = cfg.get_value("galaxy", "seed", galaxy_seed)
 	# Before 0.58 each game had stars of its own; such a save keeps them.
 	star_seed = cfg.get_value("galaxy", "stars", galaxy_seed)
@@ -1220,6 +1229,7 @@ func load_save(path := SAVE_PATH) -> bool:
 
 ## The galaxy has been laid out anew: keep the pilot and the ship, start again at home.
 func _move_house() -> void:
+	yard.move_house()
 	bookmarks = []
 	scanned = {}
 	stripped = {}
