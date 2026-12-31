@@ -79,10 +79,11 @@ paid, upgrade.
 
 - Four haulers carry goods from where they are cheap to where they are dear.
   The system map shows them as dots, and the TRADE monitor lists their cargo.
-- Now and then pirates jump one. It calls MAYDAY: point at the red mark, cruise,
-  and drive the pirates off. Its owners pay you.
-- Ignore the call and it usually never arrives, leaving that good short and dear
-  at its destination.
+- Pirates and raiders catch some of them part of the way. When that happens in
+  your system, there is an even chance the ship calls MAYDAY: point at the red
+  mark, cruise, and drive the pirates off. Its owners pay you.
+- A ship nobody helps usually never arrives, leaving that good short and dear at
+  its destination. More call for help where a war party is hunting.
 - You can rob a hauler yourself. Destroy it and nobody knows; if it gets away it
   reports you when it reaches port.
 - The rules are in `scripts/trade.gd`.
@@ -185,8 +186,13 @@ The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 - COMPANY at any station sells miners and traders, each with a captain. They run
   in the same economy as everyone else's and send you their profit; a captain
   who brings in many loads gets harder to catch. A lost ship stays lost.
-- One station of your own can be built in a settled system, and up to three works
-  put in it while you are docked there.
+- You can put a station of your own anywhere in any system (COMPANY, BUILD A
+  STATION). It starts as a building site: goods are hauled in, then the work takes
+  two hours, also with the game closed.
+- MODULES snaps factories, hangars (more ships), habitats (rent) and defences on
+  to it. Raiders warn you before they come, and never while the game is closed.
+- The powers build in their own time too, and found new stations when theirs are
+  full.
 - Sink three of a power's ships and its patrols hunt you until you pay.
 
 ## Jobs

@@ -451,7 +451,6 @@ func _read_war() -> void:
 	if name != economy.trade.raiders:
 		economy.trade.raiders = name
 		if name != "":
-			economy.trade.raid_in = minf(economy.trade.raid_in, 40.0)
 			combat.say("%s RAIDERS ARE HUNTING SHIPPING HERE" % name, 5.0)
 	var holder := atlas.holder(economy.system)
 	economy.war = 1.0 if not front.is_empty() else 0.5 if holder >= 0 and not history.sim.factions[holder].wars.is_empty() else 0.0

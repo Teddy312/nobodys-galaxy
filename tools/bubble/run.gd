@@ -67,10 +67,9 @@ func _raid(runs: int, upgrades: int) -> void:
 		roundi(saved * 100.0 / runs), roundi(lived * 100.0 / runs), time / maxi(saved, 1), roundi(hurt * 100.0 / maxi(saved, 1))])
 
 
-## An hour of the run with nobody helping: how often haulers are attacked and lost,
+## An hour of the run with nobody helping: how many haulers are lost
 ## and how far that moves prices.
 func _lanes(runs: int) -> void:
-	var maydays := 0
 	var lost := 0
 	var spread := 0.0
 	var samples := 0
@@ -79,15 +78,14 @@ func _lanes(runs: int) -> void:
 		for s in 3600:
 			e.tick(1.0)
 			for event in e.trade.events:
-				maydays += int(event[0] == "mayday")
 				lost += int(event[0] == "lost")
 			e.trade.events.clear()
 			if s % 60 == 0:
 				for good in 5:
 					spread += absf(e.price("kestrel", good) - e.price("picket", good)) / float(Economy.GOODS[good][1])
 					samples += 1
-	print("an hour unaided: %.1f maydays, %.1f haulers lost; price gap between the stations %d%% of base" % [
-		maydays / float(runs), lost / float(runs), roundi(spread * 100.0 / samples)])
+	print("an hour unaided: %.1f haulers lost; price gap between the stations %d%% of base" % [
+		lost / float(runs), roundi(spread * 100.0 / samples)])
 
 
 func _aim(f: Flight, at: Vector3, wobble: Vector2) -> void:
