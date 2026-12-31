@@ -531,7 +531,7 @@ func _why_not(job: Economy.Job) -> String:
 		return "MAKE ROOM IN THE HOLD FOR %s." % job.extra()
 	if not job.done and not job.courier():
 		return "THE GOAL IS NOT MET YET."
-	if job.system != economy.system:
+	if job.pay_system() != economy.system:
 		return "HAND IN AT %s, IN ITS SYSTEM." % _turn_in_name(job)
 	return "HAND IN AT %s." % _turn_in_name(job)
 
@@ -539,7 +539,7 @@ func _why_not(job: Economy.Job) -> String:
 func _turn_in_name(job: Economy.Job) -> String:
 	if job.courier():
 		return job.place
-	if job.system == economy.system and Economy.PORT_SHORT.has(job.from):
+	if job.pay_system() == economy.system and Economy.PORT_SHORT.has(job.from):
 		return Economy.PORT_SHORT[job.from]
 	return "THE STATION THAT ASKED"
 
@@ -821,8 +821,8 @@ func _draw_list() -> void:
 		Pixel.text(_list, box.position + Vector2(7, 19), line, 1, Holo.GREEN)
 		if job.bonus != "":
 			Pixel.text(_list, box.position + Vector2(7 + Pixel.width(line, 1) + 12, 19), "+ " + job.extra(), 1, Holo.ORANGE)
-		if job.kind == "WAR":
-			var far := history.hops(economy.system, job.system)
+		if job.kind == "WAR" or job.where() != economy.system:
+			var far := history.hops(economy.system, job.where())
 			var where := "HERE" if far == 0 else "%d GATE%s" % [far, "" if far == 1 else "S"]
 			Pixel.text(_list, Vector2(box.end.x - 7 - Pixel.width(where, 1), box.position.y + 6), where, 1, Holo.ORANGE)
 		var state := "READY!" if ready else "DONE" if job.done and not job.courier() else ">"
@@ -838,15 +838,19 @@ func _draw_list() -> void:
 func _describe(job: Economy.Job) -> Array:
 	var station := _turn_in_name(job)
 	match job.kind:
-		"HAUL":
-			return ["A TRADER NEEDS %d CRATES TAKEN TO %s." % [job.size, station],
-				"DOCK AT %s AND COMPLETE THE JOB THERE." % station]
-		"RUSH":
-			return ["THE CLINIC AT %s IS OUT OF MEDICINE." % station,
-				"DOCK AT %s IN TIME AND COMPLETE THE JOB THERE." % station]
+		"HAUL", "RUSH":
+			var goods: String = "GOODS" if job.good < 0 else Economy.GOODS[job.good][0]
+			var there := station
+			if job.system != economy.system:
+				there = "%s IN %s" % [station, economy.market.atlas.stars[job.system].name.to_upper()]
+			var why := "%s IS SHORT OF %s." if job.kind == "HAUL" else "%s IS RUNNING OUT OF %s."
+			return [why % [there, goods],
+				"TAKE %d CRATES THERE%s AND COMPLETE THE JOB." % [job.size, "" if job.kind == "HAUL" else " IN TIME"]]
 		"HUNT":
-			var where: String = Economy.PORT_SHORT.get(Economy.other(job.from), "THE OUTPOST")
-			return ["PIRATES ARE PREYING ON THE RUN TO %s." % where,
+			var band: Pirates.Band = economy.market.pirates.bands.get(job.band)
+			var who := "PIRATES" if band == null else "THE %sS" % band.name
+			var where := "THIS SYSTEM" if job.system == economy.system else economy.market.atlas.stars[job.system].name.to_upper()
+			return ["%s ARE PREYING ON SHIPPING IN %s." % [who, where],
 				"DESTROY THEM, THEN REPORT BACK TO %s." % station]
 		"SCAN":
 			return ["SURVEYORS WANT FRESH READINGS OF %s." % job.target_name,
@@ -887,6 +891,8 @@ func _draw_job() -> void:
 	_write(22, y, "REWARD", Holo.BLUE)
 	y += 15
 	var faction: int = Law.OWNERS.get(job.turn_in(), Law.LAWGIVER)
+	if job.courier() and job.system != economy.system:
+		faction = maxi(economy.market.atlas.owner(job.system), 0)
 	if job.kind == "WAR":
 		faction = history.sim.factions[job.size].culture
 	_write(22, y, "%d CREDITS" % job.pay, Holo.GREEN)

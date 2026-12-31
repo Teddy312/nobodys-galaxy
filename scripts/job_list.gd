@@ -101,7 +101,7 @@ func press(art: Vector2) -> void:
 ## Parked where this one is handed in: there is nowhere to lead you.
 func hand_in_here(job: Economy.Job) -> bool:
 	var e := game.economy
-	return game.docked and job.system == e.system and e.heading(job) == e.port and (job.done or job.courier())
+	return game.docked and job.where() == e.system and e.heading(job) == e.port and (job.done or job.courier())
 
 
 ## Where the job wants you next, in words.
@@ -115,7 +115,7 @@ func where(job: Economy.Job) -> String:
 			"WAR":
 				return "THE WAR FLEETS"
 	var to := game.economy.heading(job)
-	for p: Dictionary in game.atlas.ports(job.system):
+	for p: Dictionary in game.atlas.ports(job.where()):
 		if p.id == to:
 			return p.name
 	return job.place
@@ -124,10 +124,10 @@ func where(job: Economy.Job) -> String:
 ## Which system that is in, and how far off.
 func far(job: Economy.Job) -> String:
 	var e := game.economy
-	if job.system == e.system:
+	if job.where() == e.system:
 		return "IN THIS SYSTEM"
-	var star: String = game.atlas.stars[job.system].name.to_upper()
-	var path := game.atlas.plot(e.system, job.system)
+	var star: String = game.atlas.stars[job.where()].name.to_upper()
+	var path := game.atlas.plot(e.system, job.where())
 	if path.is_empty():
 		return "IN %s, OUT OF REACH" % star
 	return "IN %s, %d SYSTEM%s AWAY" % [star, path.size(), "" if path.size() == 1 else "S"]

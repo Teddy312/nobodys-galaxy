@@ -238,7 +238,7 @@ func _world_of(place: String) -> String:
 	if viewing == economy.system:
 		return system.sites[place].by if system.sites.has(place) else ""
 	for job in economy.jobs:
-		if job.system != viewing or economy.heading(job) != place:
+		if job.where() != viewing or economy.heading(job) != place:
 			continue
 		if job.kind == "FETCH":
 			return job.target
