@@ -159,14 +159,14 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 				_flash(event[1], Color(1.0, 0.45, 0.1, 0.9), 70.0, 8.0, 0.9)
 				_wave(event[1], 80.0, 0.55)
 
-	var flying: Array[Combat.Pirate] = combat.pirates + combat.allies + combat.neutrals
+	var flying: Array[Combat.Pirate] = combat.pirates + combat.allies + combat.neutrals + combat.wing
 	for p in _ships.keys():
 		if not flying.has(p):
 			_ships[p].queue_free()
 			_ships.erase(p)
 	for p in flying:
 		if not _ships.has(p):
-			_ships[p] = _build_ship(p.patrol, p.faction if p.side != 0 else -1)
+			_ships[p] = _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1)
 		var ship: Node3D = _ships[p]
 		var up := Vector3.UP if absf(p.forward.y) < 0.99 else Vector3.RIGHT
 		ship.transform = Transform3D(Basis.looking_at(p.forward, up), p.position)

@@ -29,6 +29,9 @@ const NAMES := ["AMBER", "GANNET", "PLODDER", "SECOND WIFE", "OXEN", "THRIFT", "
 	"LANTERN", "BRIAR", "ROOK", "MERCY", "HALCYON", "WREN", "SABLE", "ORCHID", "DRUDGE"]
 
 enum Job { MINER, FREIGHTER }
+## What the player's own ships can be told.
+enum Order { FREE, GOTO, MINE, ROUTE, AREA, FOLLOW, ESCORT, HOLD }
+const WING_MOST := 3
 
 
 ## A civilian ship: who owns it, what it does and what it has aboard. While it flies,
@@ -54,6 +57,13 @@ class Ship extends Trade.Hauler:
 	var idle := false             ## found nothing to do when it last looked
 	var bound := -1               ## the player's miner: where this dig is going
 	var bound_port := ""
+	var order := 0                ## Order, for the player's own
+	var at := -1                  ## the system the order is about
+	var at2 := -1                 ## and where a route sells
+	var charge := -1              ## the ship it escorts
+	var reach := REACH            ## how many gates from there it may go
+	var goods := 0                ## which goods it may carry, a bit each; 0 for any
+	var risk := 1                 ## 0 keeps out of war, 1 out of the enemy's, 2 goes anywhere
 
 
 class Place:
@@ -96,6 +106,7 @@ var _got := {}                   ## and what they could make of them
 var _turn := -1                  ## the sim's turn these belong to
 var earned := 0.0                ## made for the player and not yet handed over
 var fallen: Array[Ship] = []     ## the player's ships lost since last asked
+var player_at := -1              ## the system the player is in, for those told to follow
 var raided := {}                 ## system -> the power raiding its shipping
 var _typical := PackedFloat32Array()   ## what one works of each good makes in a minute
 var _short := {}                 ## power * COUNT + good -> gone without since it last looked
@@ -703,9 +714,14 @@ func _arrive(ship: Ship) -> void:
 		return
 	# A captain who has seen it all is harder to catch.
 	var skill := 1.0 if not ship.mine else 0.5 if ship.runs >= Industry.VETERAN else 0.7 if ship.runs >= Industry.ABLE else 1.0
-	if _rng.randf() < _risk(ship) * skill:
-		lose(ship)
-		return
+	var guard: Array = _escorts(ship) if ship.mine else []
+	if _rng.randf() < _risk(ship) * skill * pow(0.35, guard.size()):
+		# Half the time it is the escort that pays for it.
+		if not guard.is_empty() and _rng.randf() < 0.5:
+			lose(guard[0])
+		else:
+			lose(ship)
+			return
 	var system := ship.dest
 	var port := ship.port
 	var there := place(system, port)
@@ -772,6 +788,167 @@ func _set_off(ship: Ship, sys: int, from: String, dest: int, to: String, extra :
 	ship.state = Trade.State.ROUTE
 	_index(ship)
 	_wake(ship, clock + ship.duration)
+	if ship.mine and ship.order != Order.ESCORT:
+		# Its escorts leave with it, and arrive with it.
+		for other: Ship in _escorts(ship):
+			if other.sys == sys and other.state == Trade.State.PORT and other.load == 0:
+				_unindex(other)
+				other.sys = sys
+				other.source = from
+				other.dest = dest
+				other.port = to
+				other.from = from
+				other.to = to
+				other.started = ship.started
+				other.duration = ship.duration
+				other.state = Trade.State.ROUTE
+				other.idle = false
+				_index(other)
+				_wake(other, clock + other.duration)
+
+
+func _escorts(ship: Ship) -> Array:
+	return own_ships().filter(func(s: Ship) -> bool: return s.order == Order.ESCORT and s.charge == ship.id)
+
+
+## What the player tells a ship of theirs to do.
+func give(ship: Ship, order: int, at := -1, at2 := -1, charge := -1) -> void:
+	ship.order = order
+	ship.at = at
+	ship.at2 = at2
+	ship.charge = charge
+	ship.idle = false
+	if order == Order.MINE:
+		# It works out of there from now on.
+		var sys: Sys = systems.get(at)
+		if sys != null and not sys.places.is_empty():
+			ship.home = at
+			ship.base = sys.places[0].id
+	# With a load aboard it gets that in first; otherwise it turns round now.
+	if ship.load > 0:
+		return
+	if ship.state != Trade.State.PORT:
+		if ship.held:
+			return
+		var here := whereabouts(ship)
+		var from := ship.source if here == ship.sys else _port0(here)
+		_unindex(ship)
+		ship.sys = here
+		ship.source = from
+		ship.dest = here
+		ship.port = from
+		ship.state = Trade.State.PORT
+		_index(ship)
+	ship.bound = -1
+	_wake(ship, clock)
+
+
+## Your ships flying with you in a system.
+func wing(system: int) -> Array:
+	return own_ships().filter(func(s: Ship) -> bool:
+		return s.order == Order.FOLLOW and s.state == Trade.State.PORT and s.sys == system)
+
+
+## You have gone from one system to the next, and your wing with you.
+func move_wing(from: int, to: int) -> void:
+	player_at = to
+	for ship: Ship in wing(from):
+		_unindex(ship)
+		ship.sys = to
+		ship.dest = to
+		ship.source = _port0(to)
+		ship.port = ship.source
+		_index(ship)
+
+
+func _port0(system: int) -> String:
+	var sys: Sys = systems.get(system)
+	return "kestrel" if sys == null or sys.places.is_empty() else sys.places[0].id
+
+
+func _go(ship: Ship, system: int) -> void:
+	_set_off(ship, ship.sys, ship.source, system, _port0(system))
+
+
+## Whether a system is one this ship may go to.
+func _allowed(ship: Ship, system: int) -> bool:
+	if ship.risk >= 2:
+		return true
+	var mine := _power_of(ship.faction)
+	if mine != null and system != ship.home and mine.wars.has(atlas.holder(system)):
+		return false
+	if ship.risk == 0:
+		var owner := _faction(system)
+		var sys: Sys = systems.get(system)
+		return not raided.has(system) and not (sys != null and sys.den) and (owner == null or owner.wars.is_empty())
+	return true
+
+
+## The systems this ship may work from where it is: [system, gates].
+func _range(ship: Ship, centre: int) -> Array:
+	return _within(centre).filter(func(row: Array) -> bool: return row[1] <= ship.reach and _allowed(ship, row[0]))
+
+
+func _may_carry(ship: Ship, good: int) -> bool:
+	return ship.goods == 0 or ship.goods & (1 << good) != 0
+
+
+func _wait(ship: Ship, seconds := IDLE, idle := true) -> void:
+	ship.idle = idle
+	_wake(ship, clock + seconds)
+
+
+## A ship of the player's, in port, does what it was told.
+func _obey(ship: Ship) -> void:
+	ship.idle = false
+	match ship.order:
+		Order.HOLD:
+			_wait(ship, IDLE, false)
+		Order.GOTO:
+			if ship.sys != ship.at:
+				_go(ship, ship.at)
+			else:
+				ship.order = Order.HOLD
+				_wait(ship, IDLE, false)
+		Order.FOLLOW:
+			if player_at >= 0 and ship.sys != player_at:
+				_go(ship, player_at)
+			else:
+				_wait(ship, 3.0, false)
+		Order.ESCORT:
+			var other: Ship = ships.get(ship.charge)
+			if other == null or other.gone:
+				ship.order = Order.FREE
+				_wake(ship, clock)
+			elif ship.sys != other.sys and other.state == Trade.State.PORT:
+				_go(ship, other.sys)
+			else:
+				_wait(ship, 3.0, false)
+		Order.MINE:
+			if not _prospect(ship):
+				_wait(ship)
+		Order.ROUTE:
+			if ship.sys != ship.at:
+				_go(ship, ship.at)
+			elif not _load(ship, ship.at, [[ship.at2, _gates_between(ship.at, ship.at2)]]):
+				_wait(ship)
+		_:
+			if ship.job == Job.MINER:
+				if not _prospect(ship):
+					_wait(ship)
+				return
+			var centre := ship.at if ship.order == Order.AREA else ship.sys
+			if ship.order == Order.AREA and _gates_between(centre, ship.sys) > ship.reach:
+				_go(ship, centre)
+				return
+			var where := _range(ship, centre)
+			if not _load(ship, ship.sys, where):
+				# Nothing worth carrying here: go empty to where there is.
+				for row: Array in where:
+					if row[0] != ship.sys and _worthwhile(ship, row[0], where):
+						_go(ship, row[0])
+						return
+				_wait(ship)
 
 
 ## The player's miner digs where it is based and takes it to whoever within reach is
@@ -780,15 +957,16 @@ func _prospect(ship: Ship) -> bool:
 	if ship.sys != ship.home:
 		_set_off(ship, ship.sys, ship.source, ship.home, ship.base)
 		return true
-	var mine := _power_of(ship.faction)
 	var best := 0.0
 	var pick: Array = []
-	for row: Array in _within(ship.home):
+	for row: Array in _range(ship, ship.home):
 		var far: Sys = systems.get(row[0])
-		if far == null or (mine != null and row[0] != ship.home and mine.wars.has(atlas.holder(row[0]))):
+		if far == null:
 			continue
 		for p: Place in far.places:
 			for good: int in [Industry.ORE, Industry.GAS, Industry.CRYSTALS]:
+				if not _may_carry(ship, good):
+					continue
 				var short: float = p.want[good] * 1.2 - p.stock[good] - _expected(row[0], p.id, good)
 				if short < 6.0:
 					continue
@@ -808,20 +986,8 @@ func _prospect(ship: Ship) -> bool:
 ## A ship waiting in port looks for work.
 func _plan(ship: Ship) -> void:
 	ship.idle = false
-	if ship.mine and ship.job == Job.MINER:
-		if not _prospect(ship):
-			ship.idle = true
-			_wake(ship, clock + IDLE)
-		return
-	if ship.mine and ship.job == Job.FREIGHTER:
-		if not _load(ship, ship.sys, _within(ship.sys)):
-			# Nothing worth carrying here: go empty to where there is.
-			for row: Array in _within(ship.sys):
-				if row[1] > 0 and _worthwhile(ship, row[0]):
-					_set_off(ship, ship.sys, ship.source, row[0], systems[row[0]].places[0].id)
-					return
-			ship.idle = true
-			_wake(ship, clock + IDLE)
+	if ship.mine:
+		_obey(ship)
 		return
 	if ship.job == Job.MINER:
 		var mine := place(ship.home, ship.base)
@@ -851,16 +1017,15 @@ func _plan(ship: Ship) -> void:
 
 
 ## Whether there is a load at a system the player's trader could make money on.
-func _worthwhile(ship: Ship, system: int) -> bool:
+func _worthwhile(ship: Ship, system: int, where: Array) -> bool:
 	var sys: Sys = systems.get(system)
-	var mine := _power_of(ship.faction)
-	if sys == null or (mine != null and mine.wars.has(atlas.holder(system))):
+	if sys == null:
 		return false
 	for p in sys.places:
 		for good in Industry.COUNT:
-			if p.stock[good] - p.want[good] * (0.5 if p.make[good] > 0.0 else 1.0) < 6.0:
+			if not _may_carry(ship, good) or p.stock[good] - p.want[good] * (0.5 if p.make[good] > 0.0 else 1.0) < 6.0:
 				continue
-			for row: Array in _within(system):
+			for row: Array in where:
 				var far: Sys = systems.get(row[0])
 				if far == null:
 					continue
@@ -878,6 +1043,8 @@ func _load(ship: Ship, system: int, where: Array) -> bool:
 	var spare := {}             ## good -> [place, crates]
 	for p in sys.places:
 		for good in Industry.COUNT:
+			if ship.mine and not _may_carry(ship, good):
+				continue
 			var over := p.stock[good] - p.want[good] * (0.5 if p.make[good] > 0.0 else 1.0)
 			if over >= 6.0 and (not spare.has(good) or over > spare[good][1]):
 				spare[good] = [p, over]
@@ -888,7 +1055,7 @@ func _load(ship: Ship, system: int, where: Array) -> bool:
 	var mine := _power_of(ship.faction)
 	for row: Array in where:
 		var far: Sys = systems.get(row[0])
-		if far == null or (mine != null and row[0] != ship.home and mine.wars.has(atlas.holder(row[0]))):
+		if far == null or (not ship.mine and mine != null and row[0] != ship.home and mine.wars.has(atlas.holder(row[0]))):
 			continue
 		var slow: float = 1.0 + 0.35 * row[1]
 		for p: Place in far.places:
@@ -950,10 +1117,19 @@ func whereabouts(ship: Ship) -> int:
 ## What one of the player's ships is at, in words.
 func doing(ship: Ship) -> String:
 	var here: String = atlas.stars[whereabouts(ship)].name.to_upper()
+	match ship.order:
+		Order.FOLLOW:
+			return "IN YOUR WING" if ship.state == Trade.State.PORT and ship.sys == player_at else "COMING TO YOU, AT %s" % here
+		Order.ESCORT:
+			var other: Ship = ships.get(ship.charge)
+			if other != null:
+				return "ESCORTING %s" % other.name
 	if ship.state == Trade.State.PORT:
+		if ship.order == Order.HOLD:
+			return "HOLDING AT %s" % here
 		if not ship.idle:
 			return "LOADING AT %s" % here
-		return "%s NEAR %s" % ["NO BUYERS" if ship.job == Job.MINER else "NOTHING TO HAUL", here]
+		return "%s %s %s" % ["NO BUYERS" if ship.job == Job.MINER else "NOTHING TO HAUL", "AT" if ship.order == Order.ROUTE else "NEAR", here]
 	var load := ("%d %s" % [ship.load, Economy.GOODS[ship.good][0]]) if ship.load > 0 else "EMPTY"
 	return "%s FOR %s" % [load, atlas.stars[ship.dest].name.to_upper()]
 
@@ -1020,7 +1196,8 @@ func _gates_between(a: int, b: int) -> int:
 	for row: Array in _within(a):
 		if row[0] == b:
 			return row[1]
-	return REACH
+	var path: Array = [] if atlas == null else atlas.route(a, b)
+	return REACH if path.is_empty() else path.size()
 
 
 ## The ship is gone and its load with it. The owner has another flying after a while.
@@ -1108,7 +1285,8 @@ func pack() -> Dictionary:
 	for ship: Ship in ships.values():
 		list.append([ship.name, ship.faction, ship.job, ship.home, ship.base, ship.sys, ship.source, ship.dest,
 			ship.port, ship.good, ship.load, ship.state, clock - ship.started, ship.duration, ship.due - clock,
-			ship.grudge, ship.mine, ship.captain, ship.runs, ship.earned, ship.cost, ship.bound, ship.bound_port])
+			ship.grudge, ship.mine, ship.captain, ship.runs, ship.earned, ship.cost, ship.bound, ship.bound_port,
+			[ship.order, ship.at, ship.at2, ship.charge, ship.reach, ship.goods, ship.risk, ship.id]])
 	var waiting := _new_ships.map(func(r: Array) -> Array: return [r[0] - clock, r[1], r[2], r[3]])
 	var built := []
 	var wrecked := []
@@ -1159,6 +1337,10 @@ func unpack(data: Dictionary) -> void:
 		var ship := Ship.new()
 		_numbers += 1
 		ship.id = _numbers
+		if row.size() > 23:
+			# Kept, so that orders about another ship still mean that one.
+			ship.id = row[23][7]
+			_numbers = maxi(_numbers, ship.id)
 		ship.name = row[0]
 		ship.faction = row[1]
 		ship.job = row[2]
@@ -1186,6 +1368,15 @@ func unpack(data: Dictionary) -> void:
 		if row.size() > 22:
 			ship.bound = row[21]
 			ship.bound_port = row[22]
+		if row.size() > 23:
+			var told: Array = row[23]
+			ship.order = told[0]
+			ship.at = told[1]
+			ship.at2 = told[2]
+			ship.charge = told[3]
+			ship.reach = told[4]
+			ship.goods = told[5]
+			ship.risk = told[6]
 		ships[ship.id] = ship
 		_index(ship)
 		_wake(ship, maxf(row[14], 1.0))

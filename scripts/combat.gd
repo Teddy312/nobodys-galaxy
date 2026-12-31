@@ -65,6 +65,7 @@ class Pirate:
 	var trader: Trade.Hauler ## set for a hauler met on its run
 	var side := 0            ## in a war skirmish: 1 attacks, 2 defends
 	var home := Vector3.ZERO ## where a war fighter circles with nobody to chase
+	var wing_id := -1        ## the market's number for a ship of your wing
 
 	func alive() -> bool:
 		return parts["HULL"] > 0.0
@@ -95,6 +96,9 @@ var pirates: Array[Pirate] = []      ## everyone who is after you: pirates or a 
 var civilians: Array[Pirate] = []    ## ships outside the station that mind their own business
 var convoy: Pirate                   ## a hauler out on its run, when you are there
 var allies: Array[Pirate] = []       ## fighting on your side
+var wing: Array[Pirate] = []         ## your own ships, flying with you
+var wing_order := 1                  ## 0 attack, 1 defend, 2 hold
+var wing_lost: Array[int] = []       ## numbers of those shot down, until taken
 var neutrals: Array[Pirate] = []     ## a skirmish you have not joined
 var hulls: Array = []                ## the big ships of a war fleet: {position, forward, faction, side, size}
 var battle := false                  ## there are war fleets here
@@ -326,9 +330,9 @@ func _pick_targets() -> void:
 ## Positions are now measured from somewhere else.
 func shift_war(by: Vector3) -> void:
 	_war_at += by
-	for p in allies + neutrals:
+	for p in allies + neutrals + wing:
 		p.position += by
-	for p in allies + neutrals + pirates:
+	for p in allies + neutrals + pirates + wing:
 		p.home += by
 	for h: Dictionary in hulls:
 		h.position += by
@@ -625,12 +629,109 @@ func step(delta: float, flight: Flight, firing: bool, power: Array, rocks: Array
 		_fire(flight)
 
 	_war_step()
+	_draw_fire()
 	for p in pirates + allies + neutrals:
 		_fly(p, delta, flight, rocks)
+	for i in wing.size():
+		_fly_wing(wing[i], i, delta, flight)
 	_move_shots(delta, flight, power, rocks)
 	_move_missiles(delta)
 	_bury()
 	_give_up(flight)
+
+
+## Where a ship of the wing sits when there is nothing to do: off your shoulder.
+static func wing_slot(i: int, flight: Flight) -> Vector3:
+	var spot: Vector3 = [Vector3(-16, -5, -70), Vector3(16, -5, -70), Vector3(0, 11, -90)][i % 3]
+	return flight.position + flight.basis * spot
+
+
+## Makes the wing match the ships that are with you: [{"id", "name", "faction", "kind"}].
+func set_wing(ships: Array, flight: Flight) -> void:
+	var ids := ships.map(func(s: Dictionary) -> int: return s.id)
+	wing = wing.filter(func(p: Pirate) -> bool: return ids.has(p.wing_id))
+	var have := wing.map(func(p: Pirate) -> int: return p.wing_id)
+	for s: Dictionary in ships:
+		if have.has(s.id):
+			continue
+		var p := Pirate.new()
+		p.wing_id = s.id
+		p.name = s.name
+		p.faction = s.faction
+		p.full_shield = 60.0
+		p.shield = 60.0
+		p.full_hull = 140.0
+		p.parts["HULL"] = 140.0
+		p.position = wing_slot(wing.size(), flight)
+		p.forward = flight.forward()
+		p.home = p.position
+		wing.append(p)
+
+
+## Some of those after you turn on your wing instead.
+func _draw_fire() -> void:
+	if wing.is_empty():
+		return
+	for i in pirates.size():
+		var p := pirates[i]
+		if i % 2 == 1 and not p.patrol and not p.raid and p.hits <= 0.0 and (p.prey == null or not p.prey.alive()):
+			p.prey = wing[(i / 2) % wing.size()]
+
+
+func _wing_target(p: Pirate, flight: Flight) -> Pirate:
+	var foes := pirates.filter(func(f: Pirate) -> bool: return f.alive() and (not f.patrol or not hold_fire))
+	if foes.is_empty():
+		return null
+	if wing_order == 0 and target != null and foes.has(target):
+		return target
+	# Attack: whoever is nearest to it. Defend: whoever is nearest to you.
+	var from := p.position if wing_order != 1 else flight.position
+	var best: Pirate = null
+	for f: Pirate in foes:
+		if best == null or from.distance_to(f.position) < from.distance_to(best.position):
+			best = f
+	return best if wing_order != 1 or flight.position.distance_to(best.position) < 700.0 else null
+
+
+func _fly_wing(p: Pirate, i: int, delta: float, flight: Flight) -> void:
+	var slot := p.home if wing_order == 2 else wing_slot(i, flight)
+	if wing_order != 2:
+		p.home = p.position
+		# Left far behind, by the drive or a gate: it catches up at once.
+		if p.position.distance_to(flight.position) > 1500.0:
+			p.position = slot
+	var foe := _wing_target(p, flight)
+	p.cooldown -= delta
+	p.breaking -= delta
+	if foe == null or wing_order == 2:
+		var before := p.position
+		p.position = p.position.lerp(slot + (flight.velocity * 0.3 if wing_order != 2 else Vector3.ZERO), 1.0 - exp(-2.5 * delta))
+		p.velocity = (p.position - before) / maxf(delta, 0.001)
+		var face := flight.forward() if foe == null else (foe.position - p.position).normalized()
+		p.forward = p.forward.slerp(face, 1.0 - exp(-3.0 * delta)).normalized()
+	else:
+		var to := foe.position - p.position
+		if to.length() < 70.0 and p.breaking <= 0.0:
+			p.breaking = 2.0
+		var wanted := -to.normalized() if p.breaking > 0.0 else to.normalized()
+		p.forward = p.forward.slerp(wanted, 1.0 - exp(-2.5 * delta)).normalized()
+		p.velocity = p.velocity.lerp(p.forward * PIRATE_SPEED * 1.2, 1.0 - exp(-1.5 * delta))
+		p.position += p.velocity * delta
+	if foe == null or p.cooldown > 0.0:
+		return
+	var away := foe.position - p.position
+	if away.length() < PIRATE_RANGE and p.forward.angle_to(away) < deg_to_rad(22.0):
+		var s := Shot.new()
+		s.mine = false
+		s.friendly = true
+		s.victim = foe
+		s.position = p.position + p.forward * 8.0
+		s.velocity = (lead(s.position, foe.position, foe.velocity, PIRATE_SHOT_SPEED) - s.position).normalized() * PIRATE_SHOT_SPEED
+		s.life = 2.0
+		shots.append(s)
+		events.append(["pirate_shot", s.position])
+		p.burst = (p.burst + 1) % 3
+		p.cooldown = 0.3 if p.burst != 0 else 1.2
 
 
 ## Ambushers left far enough behind stop following.
@@ -840,6 +941,11 @@ func _bury() -> void:
 				convoy = null
 			if target == p:
 				target = null
+	for p in wing.duplicate():
+		if not p.alive():
+			events.append(["boom", p.position, p])
+			wing_lost.append(p.wing_id)
+			wing.erase(p)
 	for list: Array[Pirate] in [allies, neutrals]:
 		for p in list.duplicate():
 			if not p.alive():
