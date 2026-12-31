@@ -6,10 +6,14 @@ extends RefCounted
 var _st := SurfaceTool.new()
 var _tile := 1.0            ## world units covered by one copy of the texture
 var count := 0
+var _bake := Callable()     ## light at a point of a face, in place of the plain shading
+var _step := 0.0            ## how finely faces are cut up to hold that light
 
 
-func _init(tile := 1.0) -> void:
+func _init(tile := 1.0, bake := Callable(), step := 20.0) -> void:
 	_tile = tile
+	_bake = bake
+	_step = step
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 
@@ -19,6 +23,9 @@ static func shade(normal: Vector3) -> float:
 
 ## A flat four cornered face, corners in order round its edge.
 func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, normal: Vector3) -> void:
+	if _bake.is_valid():
+		_lit_quad(a, b, c, d, color, normal)
+		return
 	var light := shade(normal)
 	var tint := Color(color.r * light, color.g * light, color.b * light)
 	var axis := normal.abs().max_axis_index()
@@ -27,6 +34,33 @@ func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, normal: 
 		_st.set_color(tint)
 		_st.set_uv(uv / _tile)
 		_st.add_vertex(v)
+	count += 1
+
+
+## The face as a grid, each corner with the light that falls on it.
+func _lit_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, normal: Vector3) -> void:
+	var wide := maxi(ceili(maxf(a.distance_to(b), d.distance_to(c)) / _step), 1)
+	var tall := maxi(ceili(maxf(a.distance_to(d), b.distance_to(c)) / _step), 1)
+	var points := PackedVector3Array()
+	var tints := PackedColorArray()
+	for j in tall + 1:
+		var left := a.lerp(d, float(j) / tall)
+		var right := b.lerp(c, float(j) / tall)
+		for i in wide + 1:
+			var v := left.lerp(right, float(i) / wide)
+			var light: Color = _bake.call(v, normal)
+			points.append(v)
+			tints.append(Color(color.r * light.r, color.g * light.g, color.b * light.b).clamp())
+	var axis := normal.abs().max_axis_index()
+	for j in tall:
+		for i in wide:
+			var q := j * (wide + 1) + i
+			for at: int in [q, q + 1, q + wide + 2, q, q + wide + 2, q + wide + 1]:
+				var v := points[at]
+				var uv := Vector2(v.x, v.z) if axis == 1 else (Vector2(v.z, -v.y) if axis == 0 else Vector2(v.x, -v.y))
+				_st.set_color(tints[at])
+				_st.set_uv(uv / _tile)
+				_st.add_vertex(v)
 	count += 1
 
 
