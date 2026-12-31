@@ -1009,7 +1009,6 @@ func _physics_process(delta: float) -> void:
 		"taken":
 			_station_takes_over()
 			sound.play("cleared")
-			combat.say("STATION HAS CONTROL")
 		"exited":
 			combat.say("CLEAR OF %s" % Economy.PORT_NAMES[economy.port])
 		"slow down":

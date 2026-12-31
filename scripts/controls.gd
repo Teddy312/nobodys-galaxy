@@ -354,10 +354,8 @@ func _draw_card() -> void:
 	Pixel.plate(self, r, Color("#b8551a"), Color("#ffb340"), Color("#5a2408"))
 	var top := "SURRENDER: ALL CR AND CARGO" if short else "PAY BOUNTY: %d CR" % economy.law.fine
 	Pixel.centred(self, r.get_center() + Vector2(0, -6), top, 1, Holo.CREAM)
-	var under := "OR RUN, OR FIGHT"
 	if combat.hold_fire:
-		under = "THEY FIRE IN %dS" % ceili(answer_left.call())
-	Pixel.centred(self, r.get_center() + Vector2(0, 7), under, 1, Holo.CREAM)
+		Pixel.centred(self, r.get_center() + Vector2(0, 7), "THEY FIRE IN %dS" % ceili(answer_left.call()), 1, Holo.CREAM)
 
 
 func side_rect(side: int) -> Rect2:
@@ -681,8 +679,6 @@ func _draw_controls() -> void:
 	for k in 10:
 		var lit := flight.throttle > (k + 0.5) / 10.0
 		draw_rect(Rect2(readout.position + Vector2(26 + k * 6, 4), Vector2(5, 11)), Holo.GREEN if lit else Color(Holo.GREEN, 0.15))
-	var percent := "%d" % roundi(flight.throttle * 100)
-	Pixel.text(self, Vector2(readout.end.x - 3 - Pixel.width(percent, 1), readout.position.y + 6), percent, 1, Holo.CREAM)
 
 	if flight.drifting:
 		draw_colored_polygon(PackedVector2Array(Cockpit.DRIFT_CAP), Color(1, 1, 1, 0.45))
@@ -708,7 +704,6 @@ func _draw_hud() -> void:
 		if docking.phase != Docking.Phase.PARKED:
 			var landing := "LANDING AT %s" % Economy.PORT_NAMES[docking.port] if StarSystem.outpost(docking.port) else "LANDING ON PAD %02d" % (docking.pad + 1)
 			var doing := "LIFTING OFF" if docking.phase == Docking.Phase.LIFTING else landing
-			Pixel.centred(self, Vector2(180, top_row() + 92), "STATION HAS CONTROL", 1, Holo.GREEN)
 			Pixel.centred(self, Vector2(180, top_row() + 110), doing, 1, Holo.CREAM)
 		return
 	if jumping > 0.0:
@@ -716,7 +711,7 @@ func _draw_hud() -> void:
 		return
 	_draw_cruise()
 	if not combat.fighting() and not cruise.active():
-		if course_text != "":
+		if jump_ly > 0.0 and course_text != "":
 			Pixel.centred(self, Vector2(180, top_row() + 174), course_text, 1, Holo.CYAN)
 		if economy.wild or jump_ly > 0.0:
 			draw_rect(Rect2(144, top_row() + 179, 72, 13), Color(Holo.INK, 0.75))
@@ -726,9 +721,6 @@ func _draw_hud() -> void:
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
 		Pixel.centred(self, Vector2(180, top_row() + 158), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
-	var status := "DRIFT LOCKED" if drift_locked else ("DRIFTING" if flight.drifting else ("WEAPONS ARMED" if armed else ""))
-	if status != "":
-		Pixel.centred(self, Vector2(180, top_row() + 92), status, 1, Holo.RED if armed else Holo.ORANGE)
 	if combat.message != "":
 		Pixel.centred(self, Vector2(180, top_row() + 110), combat.message, 2 if combat.message.length() < 18 else 1, Holo.CREAM)
 	if armed or combat.fighting() or combat.shield < 100.0 or combat.hull < 100.0:
@@ -740,9 +732,8 @@ func _draw_hud() -> void:
 		_button(Cockpit.DOCK_HIT, "REQUEST DOCK", Holo.CYAN)
 	elif docking.cleared and not docking.inside:
 		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
-		var way := "FLY INTO THE HANGAR" if StarSystem.hangar(docking.cleared_for) else "FLY CLOSE TO THE DECK"
-		var advice := way if slow else "SLOW TO %d" % roundi(Docking.DOCK_SPEED)
-		Pixel.centred(self, Vector2(180, 390), advice, 1, Holo.GREEN if slow else Holo.ORANGE)
+		if not slow:
+			Pixel.centred(self, Vector2(180, 390), "SLOW TO %d" % roundi(Docking.DOCK_SPEED), 1, Holo.ORANGE)
 	var set_to := speed_text(flight.throttle * flight.top_speed)
 	if cruise.cruising():
 		set_to = "HOLD"
@@ -750,7 +741,9 @@ func _draw_hud() -> void:
 			set_to = "ACC"
 		elif flight.throttle < Cruise.HOLD_LOW:
 			set_to = "BRK"
-	var readouts := [[88.0, "M/S", speed_text(flight.velocity.length())], [222.0, "SET", set_to]]
+	var readouts := [[88.0, "M/S", speed_text(flight.velocity.length())]]
+	if cruise.cruising():
+		readouts.append([222.0, "SET", set_to])
 	for r in readouts:
 		var box := Rect2(r[0], Cockpit.AIM.y - 7, 50, 13)
 		Pixel.plate(self, box, Color(Holo.GLASS, 0.85), Holo.BLUE, Holo.DIM)
@@ -762,8 +755,6 @@ func _draw_hud() -> void:
 		var origin := to_art(_stick_origin) - sway.offset
 		draw_arc(origin, reach, 0, TAU, 48, Color(Holo.BLUE, 0.7), 1)
 		Pixel.disc(self, origin + (to_art(_stick_at) - sway.offset - origin).limit_length(reach), 18, Color(Holo.CYAN, 0.55))
-	elif not (tuning_open or firing or missile_held):
-		Pixel.centred(self, Vector2(180, 416), "DRAG TO STEER", 1, Color(Holo.LIGHT, 0.75))
 
 
 func _draw_cruise() -> void:

@@ -19,6 +19,7 @@ paid, upgrade.
 - FIRE (hold) and MSL. Aim assist bends shots onto a pirate near the gunsight.
 - Tap a pirate to target it. Tap the right screen to aim at hull, guns or engines.
 - Left screen when armed: tap a column to move power to weapons, shields or engines.
+- DEBUG: testing shortcuts, including a frame counter that stays on every screen.
 - TUNE: change how the ship handles, and the sound and music volume, while
   flying. Settings are saved.
 

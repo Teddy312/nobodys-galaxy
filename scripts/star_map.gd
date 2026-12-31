@@ -342,7 +342,6 @@ func _draw() -> void:
 		_draw_target(places[target()])
 
 	Pixel.centred(self, Vector2(180, _top() + 20), "TELEPORT" if teleporting else "STAR MAP", 2, Holo.LIGHT)
-	Pixel.centred(self, Vector2(180, _top() + 36), "DRAG TO TURN. PINCH TO ZOOM.", 1, Holo.BLUE)
 	Pixel.centred(self, Vector2(180, _top() + 48), "FUEL %d/%d LY" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
 	_button(zoom_out_rect(), "-", true, 2)
 	_button(zoom_in_rect(), "+", true, 2)
@@ -356,7 +355,6 @@ func _draw_info() -> void:
 	if selected < 0:
 		return
 	var star: GalaxyMap.Star = atlas.stars[selected]
-	var look := atlas.look(selected)
 	Pixel.text(self, r.position + Vector2(8, 8), star.name.to_upper(), 2, Holo.CREAM)
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
 	var colour := DARK
@@ -372,8 +370,7 @@ func _draw_info() -> void:
 			var war := "AT WAR"
 			Pixel.text(self, Vector2(r.end.x - 8 - Pixel.width(war, 1), r.position.y + 42), war, 1, Holo.RED)
 	Pixel.text(self, r.position + Vector2(8, 28), owner, 1, colour)
-	Pixel.text(self, r.position + Vector2(8, 42), "%s SUN  %d LY FROM SOL" % [look["class"], roundi(atlas.at(selected).length())], 1, Holo.BLUE)
-	Pixel.text(self, r.position + Vector2(8, 56), _way(), 1, Holo.ORANGE)
+	Pixel.text(self, r.position + Vector2(8, 42), _way(), 1, Holo.ORANGE)
 	_button(system_rect(), "SYSTEM MAP", true)
 	if teleporting:
 		_button(course_rect(), "TELEPORT HERE", true)
