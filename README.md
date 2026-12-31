@@ -153,6 +153,8 @@ capital system.
 - Tap the **NAV** monitor for a list of everything in the system, and tap a place
   to set your course. A long trip takes about three and a half minutes on
   autopilot. `tools/cruise/run.gd` flies 200 of them.
+- The real nebulae are in the sky, in their real directions: a faint patch from
+  far off, a great soft cloud of colour up close and all round you inside.
 - Stars without gates are reached by jump drive: up to 17 light years at a time,
   burning fuel from a 50 light year tank. Set a course, line the nose up with the
   star marked in the window, tap **JUMP** and hold the line for ten seconds while
