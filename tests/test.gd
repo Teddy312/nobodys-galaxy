@@ -735,7 +735,9 @@ func _test_economy() -> void:
 	e.arrive("picket")
 	check(e.credits == money and e.jobs.size() == 1 and e.can_complete(job), "docking does not hand it in for you")
 	var standing: float = e.law.standing[Law.OWNERS.picket]
-	check(not e.complete(job).is_empty() and e.jobs.is_empty() and e.credits == money + job.pay, "COMPLETE pays")
+	var told := e.complete(job)
+	check(not told.is_empty() and e.jobs.is_empty() and e.credits == money + job.pay, "COMPLETE pays")
+	check(told.has("DRIFT CLANS REPUTATION +%d" % job.rep), "and names the faction in full")
 	check(e.law.standing[Law.OWNERS.picket] == standing + job.rep, "and earns reputation")
 	var rush := Economy.Job.new()
 	rush.kind = "RUSH"
@@ -1754,7 +1756,6 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	_home(main)
 	main.economy.port = "kestrel"
 	# No cry for help on the way, or the drive would go to that instead.
-	main.economy.trade.raid_in = 10000.0
 	for hauler in main.economy.trade.haulers:
 		hauler.state = Trade.State.ROUTE
 	main._unmark()
@@ -2004,7 +2005,25 @@ func _test_trade(main: Node, c: Controls) -> void:
 	main.docking.traffic.ships.clear()
 	_home(main)
 	var t: Trade = main.economy.trade
-	t.raid_in = 10000.0
+	for i in 60 * 120:
+		t.tick(1.0, main.economy)
+	check(t.mayday() == null and not main.docking.system.marked, "no distress call comes up without a raid")
+	var war := Economy.new(6)
+	war.market.raided[war.system] = 0
+	var called: Market.Ship = null
+	for i in 3600:
+		war.tick(1.0)
+		if war.trade.mayday() != null:
+			called = war.trade.mayday()
+			break
+	check(called != null and war.market.ships.get(called.id) == called and war.market.visible(war.system).has(called),
+		"a real raid on a ship in your system sends a mayday")
+	if called != null:
+		check(called.progress > 0.0 and called.progress < 1.0, "from where it was caught, part of the way along")
+		war.market.listening = false
+		for i in int(Trade.RAID_TIME) + 5:
+			war.trade.tick(1.0, war)
+		check(called.gone or called.state != Trade.State.ATTACKED, "and unanswered it is lost or gets away")
 	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
 	var h := _jumped(main)
 	var system: StarSystem = main.docking.system

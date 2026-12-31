@@ -6,9 +6,6 @@ extends RefCounted
 
 enum State { PORT, ROUTE, ATTACKED }
 
-const FIRST_RAID := 70.0
-const RAID_MIN := 150.0          ## seconds between pirate attacks
-const RAID_MAX := 270.0
 const RAID_TIME := 360.0         ## how long a ship holds out on its own
 const LOSS_CHANCE := 0.7         ## if nobody comes
 
@@ -29,7 +26,6 @@ class Hauler:
 
 
 var haulers: Array = []          ## Market.Ship: those under way here
-var raid_in := FIRST_RAID
 var engaged := false             ## the player is there: the game settles it, not the clock
 var news: Array[String] = []     ## newest last
 ## [kind, ship] for the game to react to: "mayday", "lost", "escaped", "report".
@@ -66,6 +62,10 @@ func tick(delta: float, economy: Economy) -> void:
 		_tell("%s REPORTED YOU FOR FIRING" % ship.name)
 		events.append(["report", ship])
 	economy.market.reports.clear()
+	for ship: Market.Ship in economy.market.calls:
+		if not ship.gone:
+			attack(ship, economy)
+	economy.market.calls.clear()
 	var h := mayday()
 	if h != null and not engaged:
 		h.wait -= delta
@@ -78,9 +78,6 @@ func tick(delta: float, economy: Economy) -> void:
 				_under = null
 				_tell("%s GOT AWAY ON ITS OWN" % h.name)
 				events.append(["escaped", h])
-	raid_in -= delta
-	if raid_in <= 0.0:
-		_raid(economy)
 
 
 ## The player has arrived; the clock stops for this one.
@@ -102,19 +99,7 @@ func part(market: Market) -> void:
 	_found = null
 
 
-## Pirates find a ship somewhere in the middle of its run.
-func _raid(economy: Economy) -> void:
-	if mayday() != null or engaged:
-		raid_in = 30.0
-		return
-	var open := haulers.filter(func(h: Market.Ship) -> bool: return h.state == State.ROUTE and h.progress > 0.2 and h.progress < 0.8)
-	if open.is_empty():
-		raid_in = 15.0
-		return
-	attack(open[_rng.randi() % open.size()], economy)
-	raid_in = _rng.randf_range(RAID_MIN, RAID_MAX) * (1.0 if raiders == "" else 0.4)
-
-
+## Pirates have jumped this ship and it calls for help. The market's raids decide when.
 func attack(h: Market.Ship, economy: Economy) -> void:
 	economy.market.stop(h)
 	h.wait = RAID_TIME
@@ -160,10 +145,8 @@ func _tell(text: String) -> void:
 
 
 func save_to(cfg: ConfigFile) -> void:
-	cfg.set_value("trade", "raid_in", raid_in)
 	cfg.set_value("trade", "news", news)
 
 
 func load_from(cfg: ConfigFile) -> void:
-	raid_in = cfg.get_value("trade", "raid_in", FIRST_RAID)
 	news.assign(cfg.get_value("trade", "news", []))
