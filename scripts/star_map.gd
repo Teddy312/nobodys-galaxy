@@ -30,6 +30,7 @@ var pitch := 0.85               ## 0 is edge on, a right angle is straight down
 var zoom := 3.2                 ## art pixels per light year
 var focus := Vector3.ZERO
 var top_row: Callable           ## highest art row clear of the notch
+var gps: Callable               ## the system the GPS leads to, or -1
 
 var _fingers := {}              ## index -> where it is, in art pixels
 var _start := Vector2.ZERO
@@ -238,11 +239,27 @@ func _process(delta: float) -> void:
 func _rank(id: int) -> int:
 	if id == selected:
 		return 0
-	if id == here or id == course:
+	if id == here or id == course or id == target():
 		return 1
 	if Atlas.REAL_SUNS.has((atlas.stars[id] as GalaxyMap.Star).name):
 		return 3
 	return 4 if atlas.settled(id) else 5
+
+
+## The system the GPS leads to, or -1.
+func target() -> int:
+	return gps.call() if gps.is_valid() else -1
+
+
+## A pulsing orange diamond, tagged, round the system the GPS leads to.
+func _draw_target(p: Vector2) -> void:
+	var beat := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 220.0)
+	var r := 13.0 + roundf(beat * 4.0)
+	Pixel.disc(self, p, r, Color(Holo.ORANGE, 0.10 + 0.12 * beat))
+	draw_polyline(PackedVector2Array([p + Vector2(0, -r), p + Vector2(r, 0), p + Vector2(0, r),
+		p + Vector2(-r, 0), p + Vector2(0, -r)]), Holo.ORANGE, 2)
+	draw_rect(Rect2(p + Vector2(-9, 19), Vector2(18, 10)), Color(0.015, 0.025, 0.07, 1.0))
+	Pixel.centred(self, p + Vector2(0, 24), "GPS", 1, Holo.ORANGE)
 
 
 func _button(r: Rect2, text: String, on: bool, scale := 1) -> void:
@@ -320,6 +337,9 @@ func _draw() -> void:
 			for y in [-1.0, 1.0]:
 				draw_line(p + Vector2(x * 9, y * 9), p + Vector2(x * 4, y * 9), Holo.CREAM, 1)
 				draw_line(p + Vector2(x * 9, y * 9), p + Vector2(x * 9, y * 4), Holo.CREAM, 1)
+
+	if places.has(target()):
+		_draw_target(places[target()])
 
 	Pixel.centred(self, Vector2(180, _top() + 20), "TELEPORT" if teleporting else "STAR MAP", 2, Holo.LIGHT)
 	Pixel.centred(self, Vector2(180, _top() + 36), "DRAG TO TURN. PINCH TO ZOOM.", 1, Holo.BLUE)

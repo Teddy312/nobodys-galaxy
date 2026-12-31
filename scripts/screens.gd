@@ -175,7 +175,7 @@ static func ship_art(on: CanvasItem, c: Vector2, engine: float) -> void:
 	on.draw_rect(Rect2(c.x - 1, c.y - 13, 2, 7), Holo.LIGHT)
 
 
-static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool, combat: Combat, station: Docking, economy: Economy) -> void:
+static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool, combat: Combat, station: Docking, economy: Economy, gps_far := "") -> void:
 	clear(on, size)
 	var name: String = PAGES[index]
 	Pixel.centred(on, Vector2(size.x / 2.0, 7), "< %s >" % name, 1, Holo.LIGHT)
@@ -192,7 +192,7 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			Pixel.centred(on, Vector2(size.x / 2.0, 74), "WEAPONS %s" % ("HOT" if armed else "SAFE"), 1,
 				Holo.RED if armed else Holo.GREEN)
 		"MAP":
-			_map(on, Rect2(3, 17, size.x - 6, size.y - 24), flight, space, economy)
+			_map(on, Rect2(3, 17, size.x - 6, size.y - 24), flight, space, economy, gps_far)
 		"COMMS":
 			var h := economy.trade.mayday()
 			if h != null:
@@ -234,10 +234,40 @@ static func _lines(on: CanvasItem, rows: Array) -> void:
 		Pixel.text(on, Vector2(4, 18 + i * (9 if rows.size() < 8 else 8)), rows[i][0], 1, rows[i][1])
 
 
+## What the GPS leads to on the map page, or "" for nowhere here.
+static func gps(space: Space, economy: Economy) -> String:
+	var system := space.docking.system
+	var to: String = space.cruise.target if space.cruise != null and space.cruise.active() else economy.gps_here()
+	var known := system.places.has(to) or system.sites.has(to) or (to == "distress" and system.marked)
+	return "" if not known or (system.wild and system.is_station(to)) else to
+
+
+## Blinking brackets round the GPS target, and its name along the bottom.
+static func _gps_mark(on: CanvasItem, area: Rect2, at: Vector2, text: String) -> void:
+	if at.is_finite():
+		var p := at.clamp(area.position + Vector2(6, 6), area.end - Vector2(6, 14)).round()
+		var colour := Holo.ORANGE if int(Time.get_ticks_msec() / 400) % 2 == 0 else Holo.CREAM
+		for x in [-1.0, 1.0]:
+			for y in [-1.0, 1.0]:
+				var corner := p + Vector2(x * 6 - (1.0 if x > 0 else 0.0), y * 6 - (1.0 if y > 0 else 0.0))
+				on.draw_rect(Rect2(corner + Vector2(-3 if x > 0 else 0, -1 if y > 0 else 0), Vector2(4, 2)), colour)
+				on.draw_rect(Rect2(corner + Vector2(-1 if x > 0 else 0, -3 if y > 0 else 0), Vector2(2, 4)), colour)
+	if text == "":
+		return
+	while text.length() > 1 and Pixel.width(text, 1) > area.size.x - 4:
+		text = text.left(-1)
+	var wide := Pixel.width(text, 1) + 4.0
+	on.draw_rect(Rect2(area.get_center().x - wide / 2.0, area.end.y - 8, wide, 9), Color(Holo.GLASS, 0.9))
+	Pixel.centred(on, Vector2(area.get_center().x, area.end.y - 4), text, 1, Holo.ORANGE)
+
+
 ## The space around Kestrel seen from above.
-static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space, economy: Economy) -> void:
+static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space, economy: Economy, gps_far := "") -> void:
+	var to := gps(space, economy)
+	var tag: String = StarSystem.NAMES[to] if to != "" else "" if gps_far == "" else "JUMP: %s" % gps_far
 	if space.docking.system.wild or flight.position.distance_to(space.docking.mouth()) > LOCAL_MAP:
-		_system_map(on, area, flight, space.docking.system, economy.trade.haulers)
+		var found := _system_map(on, area, flight, space.docking.system, economy.trade.haulers, to)
+		_gps_mark(on, area, found, tag)
 		return
 	var low := Vector2(-1000, -2000)
 	var high := Vector2(400, 420)
@@ -259,11 +289,21 @@ static func _map(on: CanvasItem, area: Rect2, flight: Flight, space: Space, econ
 	nose = nose.normalized() if nose.length() > 0.05 else Vector2.UP
 	var side := nose.orthogonal() * 3
 	on.draw_colored_polygon(PackedVector2Array([me + nose * 6, me - nose * 3 + side, me - nose * 3 - side]), Holo.GREEN)
+	# Something far off is marked at the edge of the glass it lies beyond.
+	var mark := Vector2.INF
+	if to == "kestrel":
+		mark = port
+	elif to == "picket":
+		mark = picket
+	elif to != "":
+		mark = place.call(space.docking.system.local(to))
+	_gps_mark(on, area, mark, tag)
 
 
 ## Far from a station the map draws back to the whole system, with the sun in the middle.
 ## Distances are squeezed, or everything but the outer worlds would be one dot.
-static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: StarSystem, haulers: Array) -> void:
+## Returns where the GPS target `to` is on it, or INF.
+static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: StarSystem, haulers: Array, to := "") -> Vector2:
 	var middle := area.get_center()
 	var half := minf(area.size.x, area.size.y) / 2.0 - 3.0
 	var most := 1.0
@@ -309,7 +349,7 @@ static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: Sta
 	nose = nose.normalized() if nose.length() > 0.05 else Vector2.UP
 	var side := nose.orthogonal() * 3
 	on.draw_colored_polygon(PackedVector2Array([me + nose * 6, me - nose * 3 + side, me - nose * 3 - side]), Holo.GREEN)
-
+	return place.call(to) if to != "" else Vector2.INF
 
 
 ## Power to weapons, shields and engines, one column each.

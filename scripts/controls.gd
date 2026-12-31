@@ -36,6 +36,7 @@ var sides: Callable         ## the two war fleets to choose between, or []
 var join: Callable          ## takes side 1 or 2
 var hunting := false        ## armed near a station: pirates find you once you are clear
 var map_open := false       ## the star map has the screen
+var gps_far := ""           ## the star the GPS wants a jump to
 var open_map: Callable
 var open_places: Callable
 var jumping := 0.0          ## seconds left in a gate tunnel
@@ -543,7 +544,7 @@ func _draw_monitors() -> void:
 	if armed:
 		Screens.power_panel(self, left, power)
 	else:
-		Screens.page(self, left, page, flight, space, armed, combat, docking, economy)
+		Screens.page(self, left, page, flight, space, armed, combat, docking, economy, gps_far)
 	_art_space(Cockpit.on_screen(Cockpit.RIGHT))
 	var right := Vector2(Cockpit.RIGHT.w, Cockpit.RIGHT.h)
 	if armed or (combat.target != null and combat.target.civil != null and not docking.cleared):

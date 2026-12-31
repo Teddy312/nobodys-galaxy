@@ -670,6 +670,23 @@ func usual_course() -> String:
 	return other(port)
 
 
+## The system the GPS leads to, or -1 if it has been sent nowhere in particular.
+func gps_system() -> int:
+	return goal_system if goal_system >= 0 else course
+
+
+## What the GPS leads to among the places here; "" while it wants a jump by drive.
+func gps_here() -> String:
+	if course >= 0 and not by_gate and picked == "":
+		return ""
+	return usual_course()
+
+
+## Whether the GPS was sent where this job wants the ship.
+func gps_on(job: Job) -> bool:
+	return goal_system == job.system and goal_place == heading(job)
+
+
 ## Pays what it can. The mechanic never leaves a pilot stuck.
 func pay(amount: int) -> int:
 	var paid := mini(amount, credits)

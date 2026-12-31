@@ -75,7 +75,7 @@ func open(id: int) -> void:
 	_finger = -1
 	# Start on where you are, else on where the GPS leads, else at the sun.
 	scroll = Vector2.ZERO
-	var on := here() if here() != "" else gps()
+	var on := gps() if economy.goal_system == id and gps() != "" else here() if here() != "" else gps()
 	if nodes.has(on):
 		var view := view_rect()
 		var at: Vector2 = nodes[on].at
@@ -217,12 +217,44 @@ func here() -> String:
 	return best
 
 
-## What the GPS leads to in the system on the glass, or "".
+## The body or station the GPS leads to in the system on the glass, or "". A cargo
+## pod or a war fleet shows as the world it hangs over.
 func gps() -> String:
+	var to := _gps_place()
+	if nodes.has(to):
+		return to
+	var world := _world_of(to)
+	return world if nodes.has(world) else ""
+
+
+func _gps_place() -> String:
 	if viewing == economy.system:
-		var to: String = cruise.target if cruise != null and cruise.active() else economy.usual_course()
-		return to if nodes.has(to) else ""
-	return economy.goal_place if economy.goal_system == viewing and nodes.has(economy.goal_place) else ""
+		return cruise.target if cruise != null and cruise.active() else economy.gps_here()
+	return economy.goal_place if economy.goal_system == viewing else ""
+
+
+## The world something adrift hangs over, or "".
+func _world_of(place: String) -> String:
+	if viewing == economy.system:
+		return system.sites[place].by if system.sites.has(place) else ""
+	for job in economy.jobs:
+		if job.system != viewing or economy.heading(job) != place:
+			continue
+		if job.kind == "FETCH":
+			return job.target
+		if job.kind == "WAR":
+			# The same choice of world as when the fleets are placed there.
+			var worlds := atlas.layout(viewing).filter(func(p: Dictionary) -> bool: return p.radius > 0.0 and p.kind != "star")
+			return worlds[job.serial % worlds.size()].name if not worlds.is_empty() else ""
+	return ""
+
+
+## "CARGO POD OVER " or "WAR FLEETS AT ", when the GPS is after something adrift.
+func _adrift() -> String:
+	var to := _gps_place()
+	if nodes.has(to) or _world_of(to) == "":
+		return ""
+	return "WAR FLEETS AT " if to == "front" else "CARGO POD OVER "
 
 
 func on_glass(name: String) -> Vector2:
@@ -373,6 +405,18 @@ func _brackets(c: Vector2, r: float, colour: Color) -> void:
 			draw_line(corner, corner - Vector2(0, y * 6), colour, 2)
 
 
+## The GPS target: a pulsing glow and brackets, tagged so it stands out.
+func _target(c: Vector2, r: float, under_you: bool) -> void:
+	var beat := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 220.0)
+	var out := r + 5.0 + roundf(beat * 3.0)
+	Pixel.disc(self, c, out + 2.0, Color(Holo.ORANGE, 0.10 + 0.12 * beat))
+	_brackets(c, out, Holo.ORANGE)
+	# Above it, or to the left where YOU already stands above.
+	var at := c + (Vector2(-out - 12.0, 0) if under_you else Vector2(0, -r - 17.0))
+	draw_rect(Rect2(at - Vector2(9, 5), Vector2(18, 10)), Holo.ORANGE)
+	Pixel.centred(self, at, "GPS", 1, Holo.INK)
+
+
 func _button(r: Rect2, text: String) -> void:
 	Pixel.plate(self, r, Holo.GLASS, Holo.BLUE, Holo.INK)
 	Pixel.centred(self, r.get_center(), text, 2, Holo.LIGHT)
@@ -411,7 +455,7 @@ func _draw() -> void:
 			writing = Holo.CYAN
 		if name == picked:
 			writing = Holo.ORANGE
-			_brackets(p, maxf(r, 9.0) + 5.0, Holo.ORANGE)
+			_target(p, maxf(r, 9.0), name == you)
 		if name == you:
 			draw_colored_polygon(PackedVector2Array([p + Vector2(-5, -r - 14), p + Vector2(5, -r - 14), p + Vector2(0, -r - 7)]), Holo.GREEN)
 			Pixel.centred(self, p + Vector2(0, -r - 21), "YOU", 1, Holo.GREEN)
@@ -445,11 +489,16 @@ func _draw_info(picked: String) -> void:
 	var r := info_rect()
 	Pixel.plate(self, r, Color(Holo.INK, 0.95), Holo.BLUE, Holo.DIM)
 	var at := r.position + Vector2(8, 8)
+	if picked == "" and viewing == economy.system and economy.gps_here() == "":
+		Pixel.text(self, at, "GPS:", 1, Holo.ORANGE)
+		Pixel.text(self, at + Vector2(0, 14), "%s SYSTEM" % atlas.stars[economy.course].name.to_upper(), 2, Holo.CREAM)
+		Pixel.text(self, at + Vector2(0, 38), "JUMP FROM THE COCKPIT.", 1, Holo.ORANGE)
+		return
 	if picked == "":
 		Pixel.text(self, at, "GPS: NOTHING HERE YET", 1, Holo.BLUE)
 		Pixel.text(self, at + Vector2(0, 16), _way(), 1, Holo.ORANGE)
 		return
-	var full: String = nodes[picked].full
+	var full: String = _adrift() + nodes[picked].full
 	Pixel.text(self, at, "GPS:", 1, Holo.ORANGE)
 	Pixel.text(self, at + Vector2(0, 14), full, 2 if Pixel.width(full, 2) <= r.size.x - 16 else 1, Holo.CREAM)
 	Pixel.text(self, at + Vector2(0, 38), _way(picked), 1, Holo.ORANGE)

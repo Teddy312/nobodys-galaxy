@@ -56,6 +56,7 @@ var today: Callable = StarSystem.calendar  ## tests give a day that stands still
 var star_map := StarMap.new()
 var place_list := PlaceList.new()
 var system_map := SystemMap.new()
+var job_list := JobList.new()
 var jumping := 0.0               ## seconds left in the gate tunnel
 var jump_to := -1
 var _by_gate := true             ## how the jump under way is made
@@ -150,6 +151,18 @@ func _ready() -> void:
 		controls.map_open = false)
 	controls.open_places = func() -> void: place_list.open(cruise.target if cruise.active() else economy.usual_course())
 	layer.add_child(place_list)
+	star_map.gps = func() -> int: return economy.gps_system()
+	job_list.game = self
+	job_list.top_row = controls.top_row
+	job_list.picked.connect(set_job_gps)
+	job_list.opened.connect(func() -> void:
+		controls.release_all()
+		controls.map_open = true
+		hangar.map_open = true)
+	job_list.closed.connect(func() -> void:
+		controls.map_open = false
+		hangar.map_open = false)
+	layer.add_child(job_list)
 	if DebugMenu.ENABLED:
 		debug = DebugMenu.new()
 		debug.game = self
@@ -237,6 +250,7 @@ func restart() -> void:
 	star_map.close()
 	system_map.close()
 	place_list.close()
+	job_list.close()
 	_begin(fresh)
 	combat.wave = 0
 	dock("kestrel")
@@ -879,6 +893,7 @@ func _layout() -> void:
 	star_map.size = size
 	system_map.size = size
 	place_list.size = size
+	job_list.size = size
 	if debug != null:
 		debug.size = size
 	var view := controls.view_rect()
@@ -913,6 +928,8 @@ func _physics_process(delta: float) -> void:
 	star_map.fuel = economy.fuel
 	star_map.stranded = economy.wild and not economy.scoopable and economy.fuel < Atlas.JUMP_MAX
 	controls.fuel = economy.fuel
+	# A jump by drive has no place here to point at: the map names the star instead.
+	controls.gps_far = atlas.stars[economy.course].name.to_upper() if economy.gps_here() == "" else ""
 	if jumping > 0.0:
 		jumping -= delta
 		controls.jumping = jumping
