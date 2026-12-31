@@ -33,6 +33,19 @@ const OUTPOST_USE := {FOOD: 0.4, MEDICINE: 0.15, MACHINES: 0.15, FUEL: 0.2, HULL
 const WAR_USE := {MEDICINE: 1.6, FUEL: 1.3, HULL: 1.6, WEAPONS: 2.0}
 const SPARE := 1.8          ## what the works could make, over what is asked of them
 
+## The player's own company.
+const MINER_PRICE := 2000
+const TRADER_PRICE := 3000
+const OUTPOST_PRICE := 8000
+const OWN_WORKS_PRICE := 3000
+const SHIPS_MOST := 8
+const SHIP_SHARE := 0.6      ## of what a run makes; the rest is the captain, the crew and the upkeep
+const WORKS_SHARE := 1.0       ## and of what a works of yours adds
+const CAPTAINS := ["ADA", "BREN", "CASS", "DOV", "ESME", "FINN", "GRETA", "HOLT", "INES", "JONAH",
+	"KIRA", "LEV", "MAREN", "NILS", "OONA", "PIET", "RHEA", "SOREN", "TAMSIN", "VIGGO"]
+const ABLE := 10              ## runs
+const VETERAN := 30
+
 ## What goes into one unit of warship: a corvette is one, a frigate three, a capital nine.
 const WARSHIP := {HULL: 20.0, WEAPONS: 8.0, FUEL: 8.0, ELECTRONICS: 3.0}
 ## Units all the navies ask of their yards in a minute, for sizing the works.

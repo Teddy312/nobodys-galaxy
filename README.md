@@ -177,6 +177,15 @@ arrives, and its owner takes a while to get another. `scripts/industry.gd` says 
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
 
+## Your company
+
+- COMPANY at any station sells miners and traders, each with a captain. They run
+  in the same economy as everyone else's and send you their profit; a captain
+  who brings in many loads gets harder to catch. A lost ship stays lost.
+- One station of your own can be built in a settled system, and up to three works
+  put in it while you are docked there.
+- Sink three of a power's ships and its patrols hunt you until you pay.
+
 ## Jobs
 
 A station's job board lists work by sort: courier, hunting, scanning and retrieval.

@@ -13,7 +13,7 @@ signal star_asked(system: int)   ## a headline was tapped: show where it happene
 ## In the cockpit picture's own 360x780 pixels.
 const PANEL := Rect2(14, 456, 332, 262)
 const TALK := Rect2(20, 482, 320, 66)
-const BUTTONS := ["MECHANIC", "DOCK CHIEF", "MARKET", "JOB BOARD", "BAR", "YOUR SHIP", "GALAXY NEWS"]
+const BUTTONS := ["MECHANIC", "DOCK CHIEF", "MARKET", "JOB BOARD", "BAR", "YOUR SHIP", "COMPANY", "GALAXY NEWS"]
 const LAUNCH_HIT := Rect2(90, 668, 180, 42)     ## also BACK on the inner pages
 const RESTART_HIT := Rect2(236, 640, 100, 20)
 ## The job board needs more room than the rest.
@@ -24,6 +24,7 @@ const NEWS_LINE := 11.0
 const LIST := Rect2(20, 286, 320, 372)
 const ROW := 34.0
 const HEADING := 18.0
+const BUY_ROW := 24.0
 const NO_HIT := Rect2(20, 624, 156, 36)      ## DECLINE, or SET GPS
 const YES_HIT := Rect2(184, 624, 156, 36)    ## ACCEPT, or COMPLETE
 const DRAG := 8.0               ## a finger that moves further than this is scrolling
@@ -131,7 +132,68 @@ func job_rows() -> Array:
 static func _height(row: Dictionary) -> float:
 	if row.has("item"):
 		return (row.lines.size() + 1) * NEWS_LINE + 10.0
+	if row.has("buy"):
+		return BUY_ROW
 	return HEADING if row.has("heading") else NEWS_LINE + 2.0 if row.has("war") else ROW
+
+
+## Your own ships and stations: {"heading"}, {"buy", "text", "price"} and {"war"} lines.
+func company_rows() -> Array:
+	var rows: Array = []
+	var market := economy.market
+	rows.append({"heading": "BUY"})
+	rows.append({"buy": "miner", "text": "MINER AND CAPTAIN", "price": Industry.MINER_PRICE})
+	rows.append({"buy": "trader", "text": "TRADER AND CAPTAIN", "price": Industry.TRADER_PRICE})
+	if atlas.settled(economy.system) and not economy.has_outpost():
+		rows.append({"buy": "outpost", "text": "STATION IN THIS SYSTEM", "price": Industry.OUTPOST_PRICE})
+	var at := market.place(economy.system, here())
+	if at != null and at.owned and at.works.size() < Industry.WORKS_AT_A_PORT:
+		for n in Industry.WORKS.size():
+			if not at.works.has(n):
+				rows.append({"buy": "works", "works": n, "text": Industry.WORKS[n].name, "price": Industry.OWN_WORKS_PRICE})
+	var own: Array = market.own_ships()
+	if not own.is_empty():
+		rows.append({"heading": "SHIPS %d/%d" % [own.size(), Industry.SHIPS_MOST]})
+		for ship: Market.Ship in own:
+			rows.append({"war": "%s  %s %s, %s  +%d" % [ship.name, Market.rank(ship), "MINER" if ship.job == Market.Job.MINER else "TRADER",
+				ship.captain, ship.earned], "colour": Holo.CREAM})
+			var doing := "WAITING AT %s" % atlas.stars[ship.sys].name.to_upper()
+			if ship.state != Trade.State.PORT:
+				doing = "%s FOR %s" % [("%d %s" % [ship.load, Economy.GOODS[ship.good][0]]) if ship.load > 0 else "EMPTY",
+					atlas.stars[ship.dest].name.to_upper()]
+			rows.append({"war": "  " + doing, "colour": Holo.BLUE})
+	if not economy.outposts.is_empty():
+		rows.append({"heading": "STATIONS"})
+		for system: int in economy.outposts:
+			var port: Dictionary = economy.outposts[system][0]
+			var place := market.place(system, port.id)
+			rows.append({"war": "%s AT %s  +%d" % [port.name, atlas.stars[system].name.to_upper(), place.earned], "colour": Holo.CREAM})
+			var works := ", ".join(Industry.names(place.works)) if not place.works.is_empty() else "NO WORKS YET"
+			for line: String in _wrap(works, 48):
+				rows.append({"war": "  " + line, "colour": Holo.BLUE})
+			if place.damage > 0.0:
+				rows.append({"war": "  WRECKED, REBUILT %d%%" % roundi((1.0 - place.damage) * 100.0), "colour": Holo.RED})
+	return rows
+
+
+func _buy_from_company(row: Dictionary) -> void:
+	var no := ""
+	match row.buy:
+		"miner":
+			no = economy.buy_ship(Market.Job.MINER)
+		"trader":
+			no = economy.buy_ship(Market.Job.FREIGHTER)
+		"outpost":
+			no = economy.build_outpost(economy.system)
+		"works":
+			no = economy.build_works(row.works)
+	note = no if no != "" else "BOUGHT."
+	if no == "" and row.buy == "outpost":
+		note = "IT WILL BE THERE WHEN YOU NEXT COME IN."
+	sound.play("deny" if no != "" else "repair")
+	if no == "":
+		changed.emit()
+	queue_redraw()
 
 
 ## The news page, top to bottom: the wars you have heard of, then the headlines.
@@ -197,7 +259,7 @@ func news_changed() -> void:
 
 
 func _rows() -> Array:
-	return news_rows() if page == "GALAXY NEWS" else job_rows()
+	return news_rows() if page == "GALAXY NEWS" else company_rows() if page == "COMPANY" else job_rows()
 
 
 func _longest_scroll() -> float:
@@ -276,7 +338,7 @@ func tick(delta: float) -> void:
 
 ## Keeps the list's own window over its place on the panel.
 func _process(_delta: float) -> void:
-	_list.visible = visible and (page == "JOB BOARD" and viewing == null or page == "GALAXY NEWS") and economy != null
+	_list.visible = visible and (page == "JOB BOARD" and viewing == null or page == "GALAXY NEWS" or page == "COMPANY") and economy != null
 	if not _list.visible:
 		return
 	_list.position = to_canvas(LIST.position)
@@ -340,7 +402,7 @@ func press(at: Vector2) -> void:
 			_press_jobs(art)
 		"YOUR SHIP":
 			_press_ship(art)
-		"GALAXY NEWS":
+		"GALAXY NEWS", "COMPANY":
 			if LIST.has_point(art):
 				_touch_list(art)
 	queue_redraw()
@@ -448,7 +510,7 @@ func release(at: Vector2) -> void:
 	drag(at)
 	var art: Vector2 = _down
 	_down = null
-	if _dragged or page != "JOB BOARD" and page != "GALAXY NEWS":
+	if _dragged or page != "JOB BOARD" and page != "GALAXY NEWS" and page != "COMPANY":
 		return
 	var rows := _rows()
 	for i in rows.size():
@@ -459,6 +521,9 @@ func release(at: Vector2) -> void:
 		if rows[i].has("at") and row_rect(i).has_point(art):
 			sound.play("click")
 			star_asked.emit(rows[i].at)
+			return
+		if rows[i].has("buy") and row_rect(i).has_point(art):
+			_buy_from_company(rows[i])
 			return
 		if rows[i].has("job") and row_rect(i).has_point(art):
 			viewing = rows[i].job
@@ -624,7 +689,7 @@ func _draw() -> void:
 	var s := art_scale()
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	var panel := FRONT if page == "" else PANEL
-	if page == "JOB BOARD" or page == "GALAXY NEWS" or page == "MARKET":
+	if page == "JOB BOARD" or page == "GALAXY NEWS" or page == "MARKET" or page == "COMPANY":
 		panel = TALL
 	Pixel.plate(self, panel, Color(Holo.INK, 0.94), Holo.BLUE, Holo.DIM)
 	var title: String = Economy.PORT_NAMES[here()] if page == "" else page
@@ -645,6 +710,8 @@ func _draw() -> void:
 			_draw_ship()
 		"GALAXY NEWS":
 			_write(22, 270, "TAP A HEADLINE TO SEE WHERE.", Holo.CYAN)
+		"COMPANY":
+			_write(22, 270, note, Holo.CYAN)
 
 	Pixel.plate(self, LAUNCH_HIT, Color("#b8551a"), Color("#ffb340"), Color("#5a2408"))
 	Pixel.centred(self, LAUNCH_HIT.get_center(), "LAUNCH" if page == "" else "BACK", 3, Holo.CREAM)
@@ -749,6 +816,14 @@ func _draw_list() -> void:
 				Pixel.text(_list, Vector2(plate.position.x + 6, y), line, 1, Holo.LIGHT if item.weight >= 2 else Holo.CREAM)
 				y += NEWS_LINE
 			Pixel.text(_list, Vector2(plate.position.x + 6, y), rows[i].when, 1, Holo.BLUE)
+			continue
+		if rows[i].has("buy"):
+			var box := Rect2(r.position, Vector2(r.size.x - 6, r.size.y - 3))
+			var can: bool = economy.credits >= rows[i].price
+			Pixel.plate(_list, box, Holo.GLASS, Holo.CYAN if can else Holo.DIM, Holo.INK)
+			Pixel.text(_list, box.position + Vector2(7, 7), rows[i].text, 1, Holo.CREAM)
+			var price := "%d CR" % rows[i].price
+			Pixel.text(_list, Vector2(box.end.x - 7 - Pixel.width(price, 1), box.position.y + 7), price, 1, Holo.GREEN if can else Holo.DIM)
 			continue
 		if rows[i].has("heading"):
 			Pixel.text(_list, Vector2(r.position.x + 2, r.position.y + 7), rows[i].heading, 1, Holo.ORANGE)

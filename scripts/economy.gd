@@ -156,6 +156,10 @@ var law := Law.new()
 var war := 0.0                  ## 1 where war fleets are, 0.5 where the owner is at war
 var contracts: Array[Job] = []   ## what the war fleets are offering here
 var trade: Trade
+var outposts := {}                ## system -> [port]: the stations you have built
+var hunted := {}                  ## culture -> how much of its shipping you have sunk lately
+const HUNTED := 3.0               ## this much and they come after you
+const FORGET := 1200.0            ## seconds until one ship is forgotten
 var _saved_market := {}
 var _spoil := SPOIL_EVERY
 var _rng := RandomNumberGenerator.new()
@@ -235,6 +239,67 @@ func open_ports() -> void:
 			boards[p] = kept[p]
 	else:
 		_shelves()
+
+
+# --- your company ---
+
+## Your captains and works hand over what they have made.
+func collect() -> int:
+	var whole := int(market.earned)
+	market.earned -= whole
+	credits += whole
+	return whole
+
+
+func buy_ship(job: int) -> String:
+	var price := Industry.MINER_PRICE if job == Market.Job.MINER else Industry.TRADER_PRICE
+	if market.own_ships().size() >= Industry.SHIPS_MOST:
+		return "%d SHIPS IS THE MOST." % Industry.SHIPS_MOST
+	if credits < price:
+		return "YOU CAN'T AFFORD THAT YET."
+	credits -= price
+	market.buy_ship(system, port, job, Law.LAWGIVER)
+	return ""
+
+
+func has_outpost() -> bool:
+	return outposts.has(system)
+
+
+func build_outpost(number: int) -> String:
+	if has_outpost():
+		return "YOU HAVE ONE HERE."
+	if credits < Industry.OUTPOST_PRICE:
+		return "YOU CAN'T AFFORD THAT YET."
+	credits -= Industry.OUTPOST_PRICE
+	outposts[system] = [{"id": "picket9", "name": "%s'S HOLD" % Industry.CAPTAINS[number % Industry.CAPTAINS.size()],
+		"hub": false, "den": false, "own": true}]
+	market.add_outpost(system, "picket9")
+	return ""
+
+
+## Works for the station of yours you are docked at.
+func build_works(number: int) -> String:
+	var at := market.place(system, port)
+	if at == null or not at.owned:
+		return "NOT YOUR STATION."
+	if at.works.size() >= Industry.WORKS_AT_A_PORT or at.works.has(number):
+		return "NO ROOM FOR THAT."
+	if credits < Industry.OWN_WORKS_PRICE:
+		return "YOU CAN'T AFFORD THAT YET."
+	credits -= Industry.OWN_WORKS_PRICE
+	market.put_up(system, port, number)
+	return ""
+
+
+## You sank one of their ships. True once they are coming for you.
+func offend(culture: int) -> bool:
+	hunted[culture] = hunted.get(culture, 0.0) + 1.0
+	return hunted[culture] >= HUNTED - 0.5
+
+
+func hunted_by(culture: int) -> bool:
+	return hunted.get(culture, 0.0) >= HUNTED - 0.5
 
 
 # --- prices and trading ---
@@ -333,6 +398,11 @@ func rumour() -> Array:
 # --- time ---
 
 func tick(delta: float) -> void:
+	collect()
+	for culture: int in hunted.keys():
+		hunted[culture] -= delta / FORGET
+		if hunted[culture] <= 0.0:
+			hunted.erase(culture)
 	clock += delta
 	market.tick(delta, system)
 	if not wild:
@@ -826,6 +896,8 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("ship", "last_settled", last_settled)
 	cfg.set_value("world", "clock", clock)
 	cfg.set_value("world", "market", market.pack())
+	cfg.set_value("world", "outposts", outposts)
+	cfg.set_value("world", "hunted", hunted)
 	cfg.set_value("world", "seen", seen)
 	cfg.set_value("ship", "jobs", jobs.map(_row))
 	cfg.set_value("ship", "loot", loot)
@@ -870,6 +942,8 @@ func load_save(path := SAVE_PATH) -> bool:
 	elsewhere = cfg.get_value("galaxy", "elsewhere", {})
 	trade.load_from(cfg)
 	_saved_market = cfg.get_value("world", "market", {})
+	outposts = cfg.get_value("world", "outposts", {})
+	hunted = cfg.get_value("world", "hunted", {})
 	market.unpack(_saved_market)
 	_shelves()
 	jobs.clear()
@@ -898,6 +972,8 @@ func _move_house() -> void:
 	seen = {}
 	port = "kestrel"
 	_saved_market = {}
+	outposts = {}
+	hunted = {}
 	market = Market.new()
 	stock = {}
 	boards = {}

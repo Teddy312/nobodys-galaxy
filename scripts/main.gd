@@ -207,6 +207,7 @@ func _begin(fresh: Economy) -> void:
 		economy.last_settled = economy.system
 	elif economy.last_settled < 0:
 		economy.last_settled = atlas.home()
+	atlas.extra = economy.outposts.duplicate(true)
 	_name_places(economy.system)
 	var market := Market.new(atlas)
 	market.history = history
@@ -702,6 +703,7 @@ func _come_out() -> void:
 	var from := economy.system
 	if atlas.settled(jump_to):
 		economy.last_settled = jump_to
+	atlas.extra = economy.outposts.duplicate(true)
 	_name_places(jump_to)
 	if economy.goal_system == from:
 		_forget_goal()
@@ -768,6 +770,7 @@ func rescue() -> void:
 func _back_to_settled() -> void:
 	if economy.system != economy.last_settled:
 		var to := economy.last_settled
+		atlas.extra = economy.outposts.duplicate(true)
 		_name_places(to)
 		economy.travel(to)
 		_dress_system()
@@ -947,6 +950,9 @@ func _physics_process(delta: float) -> void:
 	controls.tick(delta)
 	_volumes()
 	economy.tick(delta)
+	for ship: Market.Ship in economy.market.fallen:
+		combat.say("YOUR %s IS LOST, CAPTAIN %s WITH IT" % [ship.name, ship.captain], 6.0)
+	economy.market.fallen.clear()
 	_galaxy_step()
 	_turn_sky(delta)
 	_traffic_news()
@@ -1220,6 +1226,9 @@ func _hauler_down(p: Combat.Pirate) -> void:
 	if by_player:
 		message = "SCOOPED %d %s" % [taken, Economy.GOODS[h.good][0]] if taken > 0 else "NO ROOM FOR THE CARGO"
 	economy.trade.lose(h, economy)
+	if by_player and not h.mine and economy.offend(h.faction):
+		economy.law.destroyed(h.faction)
+		message += ". YOU ARE HUNTED"
 	combat.say(message, 5.0)
 	_unmark()
 	save()
@@ -1227,7 +1236,8 @@ func _hauler_down(p: Combat.Pirate) -> void:
 
 ## Kestrel's law: sends the patrol out, and runs the clock on its offer.
 func _police(delta: float) -> void:
-	var near := flight.position.distance_to(docking.mouth()) < PATROL_REACH
+	# Once you have sunk enough of theirs, their patrols find you anywhere.
+	var near := flight.position.distance_to(docking.mouth()) < PATROL_REACH or economy.hunted_by(Law.LAWGIVER)
 	if combat.hold_fire:
 		answer_left -= delta
 		if answer_left <= 0.0 or not combat.patrolled():
@@ -1261,6 +1271,7 @@ func _send_patrol() -> void:
 ## The player pays what they owe.
 func settle() -> void:
 	var paid := economy.settle_fine()
+	economy.hunted.erase(Law.LAWGIVER)
 	combat.stand_down()
 	combat.forgive()
 	patrol_due = -1.0
@@ -1308,10 +1319,16 @@ func _shot_down(p: Combat.Pirate) -> void:
 	elif p.civil != null:
 		docking.traffic.destroy(p.civil)
 		economy.law.destroyed(p.faction)
+		economy.offend(p.faction)
 		combat.say("%s DESTROYED. BOUNTY %d" % [p.name, economy.law.fine])
 	elif p.patrol:
 		economy.law.patrol_destroyed()
 		patrol_due = PATROL_AGAIN
+		# A patrol ship is a real one: its navy is one corvette short.
+		var holder := atlas.holder(economy.system)
+		if holder >= 0:
+			var power: Faction = history.sim.factions[holder]
+			power.ships = maxf(power.ships - history.sim.strike(power, power.navy, 1), 0.0)
 	else:
 		economy.law.pirate_down()
 		combat.say("SALVAGE +%d CR" % economy.killed())
