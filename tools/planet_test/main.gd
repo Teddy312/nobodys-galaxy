@@ -196,6 +196,7 @@ func _start_test() -> void:
 
 func _finish() -> void:
 	testing = -1.0
+	_level_off()
 	var sorted := Array(frames)
 	sorted.sort()
 	var total := 0.0
@@ -243,6 +244,16 @@ func _measure(real: float) -> void:
 		_count = 0
 
 
+func _level_off() -> void:
+	at = Vector3(0, 450, -4300)
+	heading = 0.0
+	pitch = -0.05
+	bank = 0.0
+	speed = 2
+	world.follow(at, true)
+	_last = Time.get_ticks_usec()
+
+
 func _go_to() -> void:
 	var places := [World.CITY, World.WRECK, World.OUTPOST]
 	var place: Vector3 = places[next_place % places.size()]
@@ -281,6 +292,7 @@ func _input(event: InputEvent) -> void:
 						_press(b[0])
 					elif b[0] == "SPEED TEST":
 						testing = -1.0
+						_level_off()
 					return
 			_finger = event.index
 			_from = p

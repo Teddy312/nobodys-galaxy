@@ -36,7 +36,7 @@ vec3 linear(vec3 c) {
 void fragment() {
 	vec3 wn = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	if (wn.y < 0.0) { wn = -wn; }
-	vec3 light = vec3(0.40, 0.45, 0.56) + vec3(0.85, 0.79, 0.66) * max(dot(wn, normalize(sun_way)), 0.0);
+	vec3 light = vec3(0.66, 0.70, 0.84) + vec3(0.62, 0.57, 0.46) * max(dot(wn, normalize(sun_way)), 0.0);
 	float side = max(6.0, exp2(floor(log2(max(length(VERTEX) * 0.008, 0.01)))));
 	float speck = 0.93 + 0.14 * floor(hash(floor(at.xz / side)) * 4.0) / 3.0;
 	vec3 c = floor(COLOR.rgb * light * speck * 24.0 + 0.5) / 24.0;
