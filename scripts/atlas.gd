@@ -26,6 +26,7 @@ var sim: GalaxySim
 var stars: Array[GalaxyMap.Star]
 var _gates := {}               ## settled id -> Array[int]
 var hubs := {}                 ## system id -> true
+var extra := {}                ## system -> [port]: stations the player has built
 ## Borders move as the game goes on; these stay as they were when the galaxy was made.
 var _capitals := {}
 var _home := 0
@@ -94,7 +95,7 @@ func ports(id: int) -> Array:
 		out.append({"id": "picket%d" % n, "name": free.pop_back(), "hub": false, "den": false})
 	if rocks > 1 and id != home() and rng.randf() < 0.25:
 		out[-1].den = true
-	return out
+	return out + extra.get(id, [])
 
 
 ## Puts the stations beyond the first two round worlds and moons of their own.

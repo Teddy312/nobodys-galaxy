@@ -20,6 +20,7 @@ const IDLE := 45.0            ## a freighter with nothing to carry looks again a
 const MOST_AT_A_PORT := 8     ## freighters based at one port
 const LOSS := 0.004           ## share of runs that never arrive: pirates and bad luck
 const WAR_LOSS := 0.02        ## and where there is war or a den
+const REPLACE_PRICE := 5.0    ## what a power pays for a new civilian ship
 const RAID_LOSS := 0.25       ## and where a war party is hunting
 const REPLACE := 600.0        ## seconds until an owner has a new ship flying
 const BUCKET := 2.0           ## ships due within this many seconds are seen to together
@@ -45,6 +46,11 @@ class Ship extends Trade.Hauler:
 	var due := 0.0                ## when it next needs seeing to
 	var held := false             ## the player is with it: the clock does not move it
 	var gone := false
+	var mine := false             ## the player's own
+	var captain := ""             ## who flies it for them
+	var runs := 0                 ## runs that got in
+	var earned := 0.0             ## credits it has brought the player
+	var cost := 0.0               ## what the load now aboard was bought for
 
 
 class Place:
@@ -56,6 +62,8 @@ class Place:
 	var use := PackedFloat32Array()       ## what people use up in a minute
 	var damage := 0.0                     ## 1 when just wrecked: the works stand idle
 	var added: Array = []                 ## works its owner has put up since
+	var owned := false                    ## the player's own station
+	var earned := 0.0                     ## and what its works have made them
 
 
 class Sys:
@@ -83,6 +91,8 @@ var yard_count := {}             ## power -> shipyards it holds
 var _asked := {}                 ## power -> units its yards asked for this turn
 var _got := {}                   ## and what they could make of them
 var _turn := -1                  ## the sim's turn these belong to
+var earned := 0.0                ## made for the player and not yet handed over
+var fallen: Array[Ship] = []     ## the player's ships lost since last asked
 var raided := {}                 ## system -> the power raiding its shipping
 var _typical := PackedFloat32Array()   ## what one works of each good makes in a minute
 var _short := {}                 ## power * COUNT + good -> gone without since it last looked
@@ -136,6 +146,7 @@ func _add(id: int, ports: Array, food: float, ore: float, home: bool, links: Arr
 		place.want.resize(Industry.COUNT)
 		place.make.resize(Industry.COUNT)
 		place.use.resize(Industry.COUNT)
+		place.owned = p.get("own", false)
 		var use := Industry.use_of(Economy.kind(p.id))
 		for good in Industry.COUNT:
 			place.use[good] = use.get(good, 0.0) * (2.0 if p.hub else 1.0)
@@ -305,6 +316,13 @@ func _work(sys: Sys, minutes: float) -> void:
 				used[need] += amount * needs[need]
 			stock[good] += amount
 			made[good] += amount
+			if p.owned:
+				var gain := amount * value(good, stock[good])
+				for need: int in needs:
+					gain -= amount * needs[need] * value(need, stock[need])
+				var share := maxf(gain, 0.0) * Industry.WORKS_SHARE
+				p.earned += share
+				earned += share
 	_build(sys, minutes)
 
 
@@ -382,6 +400,48 @@ func yard_short(system: int) -> int:
 		if worst < 0 or at.stock[good] / Industry.WARSHIP[good] < at.stock[worst] / Industry.WARSHIP[worst]:
 			worst = good
 	return worst
+
+
+## -- the player's company ---------------------------------------------------------
+
+## What a crate is worth where the shelf holds so many: scarce is dear.
+static func value(good: int, stock: float) -> float:
+	return Economy.GOODS[good][1] * clampf(Economy.USUAL / maxf(stock, 1.0), 0.45, 2.2)
+
+
+## A ship of the player's own, based at this port, with a captain to fly it.
+func buy_ship(system: int, port: String, job: int, culture: int) -> Ship:
+	var ship := _christen(system, port, job, 5.0)
+	ship.faction = culture
+	ship.mine = true
+	ship.captain = Industry.CAPTAINS[_rng.randi() % Industry.CAPTAINS.size()]
+	return ship
+
+
+func own_ships() -> Array:
+	return ships.values().filter(func(s: Ship) -> bool: return s.mine)
+
+
+## A station of the player's own: somewhere to put works.
+func add_outpost(system: int, port: String) -> void:
+	shelf(system, port)
+	var at := place(system, port)
+	at.owned = true
+	for good: int in Industry.OUTPOST_USE:
+		at.use[good] = Industry.OUTPOST_USE[good]
+
+
+static func rank(ship: Ship) -> String:
+	return "VETERAN" if ship.runs >= Industry.VETERAN else "ABLE" if ship.runs >= Industry.ABLE else "NEW"
+
+
+## A load is in: the captain sends the player their share.
+func _pay(ship: Ship, good: int, crates: float, stock: float) -> void:
+	var share := maxf(crates * value(good, stock) - ship.cost, 0.0) * Industry.SHIP_SHARE
+	ship.cost = 0.0
+	ship.runs += 1
+	ship.earned += share
+	earned += share
 
 
 ## -- what the powers do about it ------------------------------------------------
@@ -623,6 +683,13 @@ func _fly(seconds: float) -> void:
 		_bucket += 1
 	while not _new_ships.is_empty() and _new_ships[0][0] <= clock:
 		var row: Array = _new_ships.pop_front()
+		# A new ship costs its owner: a power bled dry is slow to find the money.
+		var owner := _faction(row[1])
+		if owner != null and owner.money < REPLACE_PRICE:
+			_new_ships.append([clock + REPLACE, row[1], row[2], row[3]])
+			continue
+		if owner != null:
+			owner.money -= REPLACE_PRICE
 		_christen(row[1], row[2], row[3], 0.0)
 
 
@@ -631,13 +698,17 @@ func _arrive(ship: Ship) -> void:
 	if ship.state == Trade.State.PORT:
 		_plan(ship)
 		return
-	if _rng.randf() < _risk(ship):
+	# A captain who has seen it all is harder to catch.
+	var skill := 1.0 if not ship.mine else 0.5 if ship.runs >= Industry.VETERAN else 0.7 if ship.runs >= Industry.ABLE else 1.0
+	if _rng.randf() < _risk(ship) * skill:
 		lose(ship)
 		return
 	var system := ship.dest
 	var port := ship.port
 	var there := place(system, port)
 	if ship.load > 0 and there != null:
+		if ship.mine:
+			_pay(ship, ship.good, ship.load, there.stock[ship.good])
 		there.stock[ship.good] += ship.load
 		delivered[ship.good] += ship.load
 		_expect(system, port, ship.good, -ship.load)
@@ -750,6 +821,9 @@ func _load(ship: Ship, system: int, where: Array) -> bool:
 					continue
 				var crates := minf(minf(short, spare[good][1]), HOLD)
 				var worth: float = crates * (short / p.want[good]) * sqrt(Economy.GOODS[good][1]) / slow
+				if ship.mine:
+					# The player's captains go by what it will fetch.
+					worth = crates * (value(good, p.stock[good]) - value(good, spare[good][0].stock[good])) / slow
 				if worth > best:
 					best = worth
 					pick = [spare[good][0], good, row[0], p, crates]
@@ -760,6 +834,7 @@ func _load(ship: Ship, system: int, where: Array) -> bool:
 	ship.good = pick[1]
 	_set_off(ship, system, source.id, pick[2], there.id)
 	ship.load = int(pick[4])
+	ship.cost = ship.load * value(ship.good, source.stock[ship.good]) if ship.mine else 0.0
 	source.stock[ship.good] -= ship.load
 	_expect(pick[2], there.id, ship.good, ship.load)
 	return true
@@ -854,7 +929,10 @@ func lose(ship: Ship) -> void:
 		_expect(ship.dest, ship.port, ship.good, -ship.load)
 	_unindex(ship)
 	ships.erase(ship.id)
-	_new_ships.append([clock + REPLACE, ship.home, ship.base, ship.job])
+	if ship.mine:
+		fallen.append(ship)
+	else:
+		_new_ships.append([clock + REPLACE, ship.home, ship.base, ship.job])
 
 
 ## The ships under way that can be met in a system just now, with `from`, `to` and
@@ -925,7 +1003,7 @@ func pack() -> Dictionary:
 	for ship: Ship in ships.values():
 		list.append([ship.name, ship.faction, ship.job, ship.home, ship.base, ship.sys, ship.source, ship.dest,
 			ship.port, ship.good, ship.load, ship.state, clock - ship.started, ship.duration, ship.due - clock,
-			ship.grudge])
+			ship.grudge, ship.mine, ship.captain, ship.runs, ship.earned, ship.cost])
 	var waiting := _new_ships.map(func(r: Array) -> Array: return [r[0] - clock, r[1], r[2], r[3]])
 	var built := []
 	var wrecked := []
@@ -994,6 +1072,12 @@ func unpack(data: Dictionary) -> void:
 		ship.started = -row[12]
 		ship.duration = row[13]
 		ship.grudge = row[15]
+		if row.size() > 20:
+			ship.mine = row[16]
+			ship.captain = row[17]
+			ship.runs = row[18]
+			ship.earned = row[19]
+			ship.cost = row[20]
 		ships[ship.id] = ship
 		_index(ship)
 		_wake(ship, maxf(row[14], 1.0))

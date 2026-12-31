@@ -264,6 +264,7 @@ func _run_all() -> void:
 	_test_market()
 	_test_warships()
 	_test_plans()
+	_test_company()
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
@@ -885,6 +886,52 @@ func _test_plans() -> void:
 	var count := sim.raids.size()
 	sim.from_state(saved)
 	check(sim.raids.size() == count and sim.raids[0].hulls.size() > 0, "raiders are saved")
+
+
+func _test_company() -> void:
+	var atlas := Atlas.new(11)
+	var h := History.new(atlas)
+	h.begin(0.0)
+	var home: int = atlas.home()
+	var market := Market.new(atlas)
+	var e := Economy.new(3)
+	e.system = home
+	e.port = "kestrel"
+	e.join(market)
+	market.attach(h)
+	e.credits = 100
+	check(e.buy_ship(Market.Job.FREIGHTER) != "" and market.own_ships().is_empty(), "a trader of your own costs money")
+	e.credits = 100000
+	check(e.buy_ship(Market.Job.FREIGHTER) == "" and e.buy_ship(Market.Job.MINER) == "" and market.own_ships().size() == 2,
+		"buy a trader and a miner, each with a captain")
+	check(e.build_outpost(3) == "" and atlas.ports(home).size() > 0 and e.build_outpost(3) != "", "one station to a system")
+	atlas.extra = e.outposts.duplicate(true)
+	check(atlas.ports(home).any(func(p: Dictionary) -> bool: return p.id == "picket9")
+		and atlas.layout(home).any(func(p: Dictionary) -> bool: return p.name == "picket9"), "it has its place in the system")
+	e.port = "picket9"
+	check(e.build_works(Industry.WORKS.find_custom(func(w: Dictionary) -> bool: return w.makes == Industry.METAL)) == "",
+		"and works you choose")
+	var spent := e.credits
+	for i in 60 * 60:
+		h.advance(i * 2.0)
+		market.tick(2.0, home)
+		e.collect()
+	var ships: Array = market.own_ships()
+	check(e.credits > spent, "in two hours they have paid you %d credits" % (e.credits - spent))
+	var again := Market.new(atlas)
+	again.unpack(market.pack())
+	check(again.own_ships().size() == ships.size() and again.place(home, "picket9").owned
+		and again.place(home, "picket9").works.size() == 1, "your ships and station are saved")
+	if not ships.is_empty():
+		var lost := ships.size()
+		var row: int = market._new_ships.size()
+		market.lose(ships[0])
+		check(market.own_ships().size() == lost - 1 and market.fallen.size() == 1 and market._new_ships.size() == row,
+			"a ship of yours that is lost stays lost")
+	# Sink enough of somebody's shipping and they come for you.
+	check(not e.offend(2) and not e.offend(2) and e.offend(2) and e.hunted_by(2), "three of their ships and you are hunted")
+	e.tick(Economy.FORGET * 2.0)
+	check(not e.hunted_by(2), "in time it is forgotten")
 
 
 func _test_loop(main: Node, c: Controls) -> void:
