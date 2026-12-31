@@ -99,19 +99,20 @@ func _burst(at: Vector3, count: int, speed: float, size: float, life: float) -> 
 		_bits.append([mi, dir * speed * _rng.randf_range(0.3, 1.0), life, life])
 
 
-const HULL_LENGTH := {1: 140.0, 2: 290.0}
+const HULL_LENGTH := {0: 55.0, 1: 140.0, 2: 290.0}
 
 
 ## The big ships of the war fleets, trading fire over the heads of the fighters.
 ## Each is one baked mesh, so six of them cost very little to draw.
 func _fleets(combat: Combat, delta: float) -> void:
+	var ids := combat.hulls.map(func(h: Dictionary) -> int: return h.id)
 	for id: int in _hulls.keys():
-		if id >= combat.hulls.size():
+		if not ids.has(id):
 			_hulls[id].queue_free()
 			_hulls.erase(id)
 	for h: Dictionary in combat.hulls:
 		if not _hulls.has(h.id):
-			var baked := Designs.ship(h.faction, Designs.CAPITAL if h.size == 2 else Designs.LARGE, HULL_LENGTH[h.size])
+			var baked := Designs.ship(h.faction, [Designs.SMALL, Designs.LARGE, Designs.CAPITAL][h.size], HULL_LENGTH[h.size])
 			var model := MeshInstance3D.new()
 			model.mesh = baked.mesh
 			Glow.add(model, Color(1.0, 0.6, 0.2, 0.8), 22.0 * h.size, Vector3(0, 0, baked.stern))

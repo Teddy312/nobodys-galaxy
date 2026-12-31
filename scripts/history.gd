@@ -299,6 +299,26 @@ func _guard(f: Faction) -> Array:
 	return Warship.count(f.navy).map(func(n: int) -> int: return ceili(n * 0.7 / maxi(1, f.wars.size())))
 
 
+## The warships in a system that are not in a fight there: a fleet passing through on
+## its way, or the guard at a capital. {"power", "next", "force"}; next is the system
+## the passing fleet is making for, or -1 for a guard.
+func present(system: int, atlas: Atlas) -> Array:
+	var out: Array = []
+	for fleet in sim.fleets + sim.raids:
+		var way: Array = [fleet.from] + atlas.route(fleet.from, fleet.target)
+		if way.size() < 2:
+			continue
+		var span := maxi(fleet.arrives - fleet.left, 1)
+		var along := clampf((sim.month - fleet.left + 0.5) / span, 0.0, 0.999)
+		var i := int(along * (way.size() - 1))
+		if way[i] == system and not fleet.hulls.is_empty():
+			out.append({"power": fleet.faction, "next": way[i + 1], "force": Warship.count(fleet.hulls)})
+	for f in sim.factions:
+		if f.alive and f.capital == system and not f.navy.is_empty():
+			out.append({"power": f.id, "next": -1, "force": Warship.count(f.navy)})
+	return out
+
+
 ## The raiding parties out just now: star -> the power they belong to.
 func raided() -> Dictionary:
 	var out := {}

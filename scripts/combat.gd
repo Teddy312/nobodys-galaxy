@@ -101,6 +101,7 @@ var wing_order := 1                  ## 0 attack, 1 defend, 2 hold
 var wing_lost: Array[int] = []       ## numbers of those shot down, until taken
 var neutrals: Array[Pirate] = []     ## a skirmish you have not joined
 var hulls: Array = []                ## the big ships of a war fleet: {position, forward, faction, side, size}
+var _hull_no := 100
 var battle := false                  ## there are war fleets here
 var joined := 0                      ## the side you fight for, 1 or 2; 0 for none
 var won := false
@@ -245,6 +246,28 @@ func _big_ships(force: Array, toward: float, near: Vector3) -> Array:
 	return out
 
 
+## Warships that are only passing, or standing guard: hulls with nobody to fight.
+## Each row is {"at", "heading", "faction", "force": [corvettes, frigates, capital ships]}.
+func set_fleets(rows: Array) -> void:
+	if battle:
+		return
+	hulls.clear()
+	for row: Dictionary in rows:
+		var ahead: Vector3 = (row.heading as Vector3).normalized()
+		var side := ahead.cross(Vector3.UP).normalized()
+		var spots: Array = []
+		for i in mini(row.force[2], 1):
+			spots.append([Vector3.ZERO, 2])
+		for i in mini(row.force[1], 2):
+			spots.append([side * (-1.0 if i == 0 else 1.0) * 170.0 - ahead * 80.0, 1])
+		for i in mini(row.force[0], 4):
+			spots.append([side * (i - 1.5) * 80.0 - ahead * 200.0 + Vector3(0, 60, 0), 0])
+		for spot: Array in spots:
+			_hull_no += 1
+			hulls.append({"position": (row.at as Vector3) + spot[0], "forward": ahead, "faction": row.faction,
+				"side": 0, "size": spot[1], "id": _hull_no})
+
+
 ## Two war fleets meet around `at`, lined up along `axis`: the attackers at one end
 ## and the defenders at the other. `cultures` is [attackers, defenders].
 ## Each force is [corvettes, frigates, capital ships]: what you see is what is there,
@@ -252,6 +275,7 @@ func _big_ships(force: Array, toward: float, near: Vector3) -> Array:
 func open_battle(at: Vector3, axis: Vector3, cultures: Array, forces: Array = [[40, 2, 1], [40, 2, 1]]) -> void:
 	close_battle()
 	leave()
+	hulls.clear()
 	battle = true
 	_war_at = at
 	_war_axis = axis.normalized()

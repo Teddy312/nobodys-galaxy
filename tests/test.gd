@@ -270,6 +270,7 @@ func _run_all() -> void:
 	await _test_job_list(main, c)
 	await _test_company_list(main, c)
 	await _test_orders(main, c)
+	await _test_travel(main)
 	await _test_cruise(main, c)
 	await _test_debug(main, c)
 	await _test_history(main, c)
@@ -1331,6 +1332,7 @@ func _test_orders(main: Node, c: Controls) -> void:
 
 	# Mine at a named system, only one good.
 	list.telling = miner.id
+	miner.load = 0
 	list.press(list.order_rect(2).get_center())
 	main.star_map.show_star(next)
 	main.star_map.touch(3, main.star_map.course_rect().get_center())
@@ -1353,7 +1355,8 @@ func _test_orders(main: Node, c: Controls) -> void:
 			ends[[trader.sys, trader.dest]] = true
 	check(trader.gone or ends.is_empty() or ends.keys() == [[home, next]], "a route only carries from one end to the other (%s)" % str(ends.keys()))
 
-	# The wing.
+	# The wing, with a new ship: an old one may have met pirates by now.
+	guard = market.buy_ship(home, "kestrel", Market.Job.FREIGHTER, Law.LAWGIVER)
 	market.give(guard, Market.Order.FOLLOW)
 	guard.load = 0
 	for i in 600:
@@ -1403,6 +1406,76 @@ func _test_orders(main: Node, c: Controls) -> void:
 	market.unpack(market.pack())
 	var kept: Array = market.own_ships().filter(func(s: Market.Ship) -> bool: return s.order == Market.Order.ESCORT)
 	check(kept.size() == 1 and market.ships.has(kept[0].charge), "orders are kept in the save")
+
+
+func _test_travel(main: Node) -> void:
+	main.port_real = true
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var market: Market = e.market
+	var atlas: Atlas = main.atlas
+	var home: int = e.system
+	# A run three gates long can be met in every system on the way.
+	var far := -1
+	for id: int in market.systems:
+		if atlas.route(home, id).size() == 3:
+			far = id
+			break
+	var way: Array = atlas.route(home, far)
+	var ship := market.buy_ship(home, "kestrel", Market.Job.FREIGHTER, Law.LAWGIVER)
+	market._set_off(ship, home, "kestrel", far, market._port0(far))
+	var leg: float = (ship.duration - Market.HOP * 3) / 2.0
+	var met := []
+	for k in 2:
+		ship.started = market.clock - leg - Market.HOP * (k + 0.5)
+		if market.visible(way[k]).has(ship):
+			met.append([ship.from, ship.to, market.whereabouts(ship)])
+	check(met == [["gate:%d" % home, "gate:%d" % way[1], way[0]], ["gate:%d" % way[0], "gate:%d" % far, way[1]]], "a ship is met in each system it passes through (%s)" % str(met))
+
+	# The ships at the station are the market's.
+	market._unindex(ship)
+	market._park(ship, home, "kestrel")
+	market._index(ship)
+	main.docking.traffic.ships = Traffic.new(3).ships      ## earlier tests empty the station
+	main.docking.traffic._taken.clear()
+	main._sync_port(true)
+	var here: Array = main.docking.traffic.ships.filter(func(s: Traffic.Ship) -> bool: return s.id >= 0)
+	var mine: Array = here.filter(func(s: Traffic.Ship) -> bool: return s.id == ship.id)
+	check(mine.size() == 1 and mine[0].name == ship.name and mine[0].state == Traffic.State.PARKED, "your ship is on a pad at the station")
+	check(here.all(func(s: Traffic.Ship) -> bool: return market.ships.has(s.id)), "and every other ship there is a real one")
+	for i in 900:
+		main.docking.traffic.step(0.1)
+	check(mine[0].state == Traffic.State.PARKED, "it stays until it really leaves")
+	market._set_off(ship, home, "kestrel", far, market._port0(far))
+	main._sync_port()
+	check(mine[0].state == Traffic.State.LEAVING, "and then you watch it go")
+	for i in 900:
+		main.docking.traffic.step(0.1)
+	main._sync_port()
+	ship.started = market.clock - 1.0
+	ship.sys = far
+	market._set_off(ship, far, market._port0(far), home, "kestrel")
+	ship.started = market.clock - ship.duration + 20.0
+	main._sync_port()
+	var back: Array = main.docking.traffic.ships.filter(func(s: Traffic.Ship) -> bool: return s.id == ship.id)
+	check(back.size() == 1 and back[0].state == Traffic.State.ARRIVING, "and come in again")
+	var pilot := Combat.Pirate.new()
+	pilot.civil = back[0]
+	pilot.faction = ship.faction
+	main._shot_down(pilot)
+	check(ship.gone, "shooting it down loses the real ship")
+
+	# Warships: the guard at a capital, and fleets passing through.
+	var capital: int = main.history.sim.factions[0].capital
+	var rows: Array = main.history.present(capital, atlas)
+	check(rows.any(func(r: Dictionary) -> bool: return r.power == 0 and r.next == -1), "a capital has its navy standing guard")
+	main.combat.set_fleets([{"at": Vector3.ZERO, "heading": Vector3.RIGHT, "faction": 1, "force": [9, 3, 2]}])
+	check(main.combat.hulls.size() == 7, "drawn as hulls, as many as a phone can take")
+	main.combat.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[0, 1, 0], [0, 1, 0]])
+	check(main.combat.hulls.size() == 2, "a battle clears them away")
+	main.combat.close_battle()
+	main.docking.traffic.ships.clear()      ## as it was found
 
 
 func _tap_art(c: Controls, r: Rect2) -> void:
@@ -1682,6 +1755,10 @@ func _test_real_ships(main: Node) -> void:
 func _bystander(main: Node, kind: int) -> Traffic.Ship:
 	var t: Traffic = main.docking.traffic
 	var ship: Traffic.Ship = t.ships[kind]
+	main.port_real = false      ## a stand-in, not one of the market's ships
+	t.real = false
+	ship.id = -1
+	ship.faction = Traffic.CALLERS[kind]
 	for other in t.ships:
 		other.state = Traffic.State.AWAY
 		other.wait = 10000.0
@@ -2598,7 +2675,7 @@ func _war_fleets(main: Node) -> void:
 	main.flight.position += Vector3(0, 0, 6000)
 	for i in 3:
 		main._physics_process(1.0 / 60.0)
-	check(not k.battle and k.hulls.is_empty() and k.allies.is_empty(), "fly off and the fleets are left behind")
+	check(not k.battle and k.hulls.all(func(x: Dictionary) -> bool: return x.side == 0) and k.allies.is_empty(), "fly off and the fleets are left behind")
 	k.invulnerable = false
 
 	# A volunteer chooses on the spot.

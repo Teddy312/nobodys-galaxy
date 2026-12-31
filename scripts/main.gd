@@ -58,6 +58,8 @@ var place_list := PlaceList.new()
 var system_map := SystemMap.new()
 var job_list := JobList.new()
 var company_list := CompanyList.new()
+var _port_wait := 0.0
+var port_real := true            ## tests of the station alone turn the market's ships off
 var jumping := 0.0               ## seconds left in the gate tunnel
 var jump_to := -1
 var _by_gate := true             ## how the jump under way is made
@@ -387,6 +389,8 @@ func _dress_system() -> void:
 	_holder = atlas.holder(economy.system)
 	history.witness(economy.system)
 	_update_war()
+	_sync_port(true)
+	_show_fleets()
 	space.dress(look, atlas.power(economy.last_settled if wild else economy.system).to_upper())
 
 
@@ -449,6 +453,7 @@ func _update_war() -> void:
 	var live: Array = []
 	for f: Dictionary in history.fronts(economy.clock):
 		live.append(f.id)
+	_show_fleets()
 	# A fight you are in the middle of is not taken from under you.
 	if combat.battle:
 		live.append(fighting_for.id)
@@ -670,6 +675,38 @@ func _wing_step() -> void:
 		if ship != null:
 			economy.market.lose(ship)
 	combat.wing_lost.clear()
+
+
+## The ships at the station are the market's own: they come and go as they really do.
+func _port_step(delta: float) -> void:
+	_port_wait -= delta
+	if _port_wait > 0.0:
+		return
+	_port_wait = 0.5
+	_sync_port()
+
+
+func _sync_port(instant := false) -> void:
+	if not port_real:
+		return
+	docking.traffic.real = true
+	economy.market.player_at = economy.system
+	var rows: Array = economy.market.at_port(economy.system, "kestrel") if atlas.settled(economy.system) else []
+	docking.traffic.sync(rows, instant)
+
+
+## Warships here that are not fighting: passing through by the gates, or on guard.
+func _show_fleets() -> void:
+	var rows: Array = []
+	for row: Dictionary in history.present(economy.system, atlas):
+		var at := docking.mouth() + Vector3(1100.0, 350.0, -1400.0)
+		var heading := Vector3(-1, 0, -0.3)
+		if row.next >= 0 and docking.system.places.has("gate:%d" % row.next):
+			var gate := docking.system.local("gate:%d" % row.next)
+			heading = gate - docking.mouth()
+			at = gate - heading.normalized() * 900.0 + Vector3(0, 250, 0)
+		rows.append({"at": at, "heading": heading, "faction": history.sim.factions[row.power].culture, "force": row.force})
+	combat.set_fleets(rows)
 
 
 ## Scanning a world, or picking up a pod, while flying by hand.
@@ -1138,6 +1175,7 @@ func _physics_process(delta: float) -> void:
 	_finished_jobs()
 	_follow_step()
 	_wing_step()
+	_port_step(delta)
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
@@ -1401,6 +1439,10 @@ func _shot_down(p: Combat.Pirate) -> void:
 	if p.trader != null:
 		_hauler_down(p)
 	elif p.civil != null:
+		var real: Market.Ship = economy.market.ships.get(p.civil.id)
+		if real != null:
+			economy.market.lose(real)
+		p.civil.id = -1
 		docking.traffic.destroy(p.civil)
 		economy.law.destroyed(p.faction)
 		economy.offend(p.faction)
