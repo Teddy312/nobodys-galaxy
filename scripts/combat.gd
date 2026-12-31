@@ -95,6 +95,7 @@ class Shot:
 	var friendly := false       ## fired by someone on your side
 	var damage := PIRATE_SHOT_DAMAGE
 	var heavy := false          ## a big gun
+	var power := 1.0         ## of the gun it came from
 
 
 class Missile:
@@ -141,6 +142,9 @@ var ambush := 0               ## pirates lying in wait for cargo; they can be ou
 var band: Pirates.Band        ## whose they are
 var gun_power := 1.0          ## from upgrades
 var shield_power := 1.0
+var taken := 1.0              ## share of a hit a hull this size feels
+## The two guns, left and right: damage, seconds between shots and reach, against the usual.
+var guns: Array = [{"damage": 1.0, "every": 1.0, "reach": 1.0}, {"damage": 1.0, "every": 1.0, "reach": 1.0}]
 var message := ""
 ## [name, position, ...] for the view, the speakers and the phone to react to.
 ## "hit" gives the direction the shot came from and whether it reached the hull.
@@ -802,7 +806,7 @@ func _give_up(flight: Flight) -> void:
 
 
 func _fire(flight: Flight) -> void:
-	_shot_wait = SHOT_EVERY
+	_shot_wait = SHOT_EVERY * (guns[0].every + guns[1].every) / 2.0
 	energy -= SHOT_ENERGY
 	var dir := aim(flight)
 	for side in [-1.0, 1.0]:
@@ -811,7 +815,9 @@ func _fire(flight: Flight) -> void:
 		# The two guns meet in the middle, at the range of whatever they aim at.
 		var reach := 200.0 if target == null else clampf(flight.position.distance_to(aim_point(target, flight.position)), 40.0, 400.0)
 		s.velocity = (flight.position + dir * reach - s.position).normalized() * SHOT_SPEED
-		s.life = SHOT_LIFE
+		var gun: Dictionary = guns[0 if side < 0.0 else 1]
+		s.life = SHOT_LIFE * gun.reach
+		s.power = gun.damage
 		shots.append(s)
 	events.append(["shot", flight.position])
 
@@ -888,7 +894,7 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 				elif _crosses(from, s.position, p.position, p.radius):
 					at = s.position
 				if at != null:
-					var damage: float = SHOT_DAMAGE * (0.5 + 0.25 * power[0]) * gun_power
+					var damage: float = SHOT_DAMAGE * (0.5 + 0.25 * power[0]) * gun_power * s.power
 					hit(p, damage, at, PARTS[part % PARTS.size()] if p == target else "HULL")
 					_struck(p, damage)
 					events.append(["spark", at, p])
@@ -976,6 +982,7 @@ func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 	if lost > 0.0 or invulnerable:
 		return
 	_since_hit = 0.0
+	damage *= taken
 	# Better shields lose less for the same hit.
 	var soaked := minf(shield * shield_power, damage)
 	var had_shield := shield > 0.0

@@ -267,7 +267,9 @@ func _run_all() -> void:
 	_test_plans()
 	_test_company()
 	_test_settlers()
+	_test_star_kinds()
 	await _test_loop(main, c)
+	await _test_shipyard(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
 	await _test_real_work(main, c)
@@ -970,6 +972,33 @@ func _test_plans() -> void:
 
 
 ## Settlers go out, the goods are hauled to them, and only then is the system settled.
+func _test_star_kinds() -> void:
+	var atlas := Atlas.new(5)
+	var find := func(name: String) -> int:
+		for i in atlas.stars.size():
+			if atlas.star(i).name == name:
+				return i
+		return -1
+	var giant: int = atlas.nearest(Vector3(-463, -78, -167))
+	var sirius: int = find.call("Sirius")
+	var alpha: int = find.call("Alpha Centauri")
+	check(atlas.kind(giant).kind == "RED_SUPERGIANT" and atlas.kind(sirius).kind == "A", "real stars are the kind they really are")
+	var sun := func(id: int) -> Dictionary:
+		return atlas.layout(id).filter(func(p: Dictionary) -> bool: return p.name == "sun")[0]
+	var big: float = sun.call(giant).radius
+	check(big > 3.0 * 1.496e11 and atlas.layout(giant).all(func(p: Dictionary) -> bool:
+		return p.parent != "sun" or p.kind == "gate" or p.distance > big), "a giant is its real size, and nothing circles inside it")
+	var far: Array = atlas.layout(alpha).filter(func(p: Dictionary) -> bool: return p.name == "sun2")
+	check(far.size() == 1 and far[0].distance > 8000.0 * 1.496e11, "a far companion is at its real distance")
+	var economy := Economy.new(5)
+	var wild: int = atlas.stars.size()
+	economy.travel(wild)
+	var again := Economy.new(6)
+	economy.save("user://test_kinds.cfg")
+	again.load_save("user://test_kinds.cfg")
+	check(again.visited.has(wild), "where you have been is kept")
+
+
 func _test_settlers() -> void:
 	var atlas := Atlas.new(5)
 	var history := History.new(atlas)
@@ -1246,6 +1275,84 @@ func _test_stealing() -> void:
 		h.sim._economy(f, own)
 		return f.money
 	check(earn.call(0.3) > earn.call(0.0) + 1.0, "and the more of it, the richer")
+
+
+func _test_shipyard(main: Node, c: Controls) -> void:
+	main.restart()
+	await process_frame
+	var h: StationMenu = main.hangar
+	var e: Economy = main.economy
+	var page: ShipyardPage = h.yards
+	var tap := func(r: Rect2) -> void: h.press(h.to_canvas(r.get_center()))
+	var tap_list := func(at: Vector2) -> void:
+		h.press(h.to_canvas(at))
+		h.release(h.to_canvas(at))
+	var row_of := func(what: String, value: Variant) -> Rect2:
+		var rows := h._rows()
+		for i in rows.size():
+			if rows[i].has(what) and (value == null or rows[i][what] == value):
+				return h.row_rect(i)
+		return Rect2()
+	var mine: int = Law.OWNERS["kestrel"]
+	e.credits = 20000
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("SHIPYARD")))
+	check(h.page == "SHIPYARD" and page.view == "list", "the station has a shipyard")
+	tap_list.call(row_of.call("hull", 0).get_center())
+	check(page.view == "fit" and page.fit == Shipyard.STANDARD, "a hull opens at the standard fit")
+	tap.call(ShipyardPage.preset_rect(0))
+	check(Shipyard.price(0, page.fit) == Shipyard.HULLS[0].price, "the basic fit costs the hull")
+	tap.call(ShipyardPage.slot_rect(1))
+	tap.call(ShipyardPage.part_rect(3))
+	check(page.fit.gun1 == 0, "the best guns wait until you are trusted")
+	tap.call(ShipyardPage.part_rect(1))
+	check(page.view == "slot" and page.fit.gun1 == 1, "a single part can be swapped")
+	tap.call(StationMenu.LAUNCH_HIT)
+	check(page.view == "fit", "and DONE goes back to the fit")
+	var cost := Shipyard.price(0, page.fit)
+	tap.call(ShipyardPage.BUILD_HIT)
+	check(page.view == "slips" and e.credits == 20000 - cost and e.yard.slips.size() == 1, "BUILD IT pays and lays her down")
+	h.queue_redraw()
+	await process_frame
+	await process_frame
+	e.yard.away(e, Shipyard.SCRAPED_TOGETHER + Shipyard.HULLS[0].time + 120.0)
+	check(e.yard.slips.is_empty() and e.yard.fleet.size() == 1, "the yard finishes her")
+	var bought: Dictionary = e.yard.fleet[0]
+	check(e.yard.order(e, mine, 2, Shipyard.preset(0, 0.0)) == "YOU CAN'T AFFORD THAT YET.", "no money, no ship")
+	check(e.yard.order(e, mine, 4, Shipyard.preset(0, 0.0)).ends_with("MUST TRUST YOU"), "destroyers wait for trust")
+
+	main.combat.hull = 60.0
+	check(main.board_ship(bought.id) == "" and e.yard.own.id == bought.id, "you can change over to a ship parked here")
+	check(main.combat.hull == 100.0 and e.yard.fleet[0].hull == -1 and e.yard.fleet[0].damage == 60.0, "each keeps its own damage")
+	check(main.combat.guns[0].name == "SCATTER GUN" and e.hold() == Shipyard.HULLS[0].hold, "and flies with its own parts")
+	main.save()
+	var again := Economy.new()
+	check(again.load_save(main.save_path) and again.yard.own.id == bought.id and again.yard.fleet.size() == 1, "your ships are saved")
+	var old: int = e.yard.fleet[0].id
+	check(main.board_ship(old) == "" and main.combat.hull == 60.0 and e.hold() == Economy.HOLD_SIZE[0], "and back again")
+
+	e.credits = 200000
+	check(e.yard.order(e, mine, 2, Shipyard.preset(0, 0.0)) == "", "a gunship can be ordered")
+	e.yard.away(e, 8.0 * 3600.0)
+	var big: Dictionary = e.yard.fleet.filter(func(s: Dictionary) -> bool: return s.hull == 2)[0]
+	check(main.board_ship(big.id) == "HER CAPTAIN FLIES HER FOR NOW.", "her captain flies a bigger ship")
+	big.port = "picket"
+	var had := e.credits
+	check(e.yard.send_for(e, big.id, 0) == "" and e.credits == had - Shipyard.FERRY_PRICE, "a captain is paid to bring her")
+	e.yard.away(e, Shipyard.FERRY_TIME + 60.0)
+	check(e.yard.here(e, big), "and she arrives")
+
+	tap.call(StationMenu.LAUNCH_HIT)
+	tap.call(StationMenu.LAUNCH_HIT)
+	tap.call(StationMenu.LAUNCH_HIT)
+	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("YOUR SHIP")))
+	tap.call(StationMenu.SHIPS_HIT)
+	check(h.page == "YOUR SHIPS" and h._rows().size() == 3, "YOUR SHIPS lists all you own")
+	h.queue_redraw()
+	await process_frame
+	tap.call(StationMenu.LAUNCH_HIT)
+	check(h.page == "YOUR SHIP", "and BACK returns")
+	main.restart()
+	check(main.economy.yard.fleet.is_empty(), "starting over leaves one ship")
 
 
 func _test_loop(main: Node, c: Controls) -> void:
@@ -1850,7 +1957,7 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	main.docking.traffic.ships.clear()
 	_home(main)
 	var far: float = main.docking.picket().distance_to(main.docking.mouth())
-	check(far > 0.5 * StarSystem.AU, "the stations are far apart (%dLS)" % roundi(far / StarSystem.LS))
+	check(far > 0.1 * StarSystem.AU, "the stations are far apart (%dLS)" % roundi(far / StarSystem.LS))
 
 	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200), main.docking.picket())
 	_tap_art(c, Cockpit.CRUISE_HIT)

@@ -352,7 +352,8 @@ static func _system_map(on: CanvasItem, area: Rect2, flight: Flight, system: Sta
 		var d := sqrt(x * x + z * z)
 		if d < 1.0:
 			return middle
-		var r := clampf(log(d / 2.0e9) / log(most / 2.0e9), 0.04, 1.0) * half
+		var least := minf(2.0e9, most / 500.0)
+		var r := clampf(log(d / least) / log(most / least), 0.04, 1.0) * half
 		return (middle + Vector2(x, z) / d * r).round()
 	var place := func(name: String) -> Vector2:
 		var at := system.absolute(name)
