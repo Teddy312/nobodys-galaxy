@@ -105,6 +105,8 @@ func height(row: Dictionary) -> float:
 		return HULL_ROW
 	if row.has("slips"):
 		return 34.0
+	if row.has("heading"):
+		return StationMenu.HEADING
 	if row.has("ship") and not row.flying and row.ship.id == picked:
 		return OPEN_ROW
 	return SHIP_ROW
