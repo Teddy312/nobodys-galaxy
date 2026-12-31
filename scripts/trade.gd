@@ -15,7 +15,6 @@ const RAID_MIN := 150.0          ## seconds between pirate attacks
 const RAID_MAX := 270.0
 const RAID_TIME := 360.0         ## how long a hauler holds out on its own
 const LOSS_CHANCE := 0.7         ## if nobody comes
-const SHORTAGE := 25.0           ## how much dearer a lost load leaves its destination
 const NAMES := ["AMBER", "GANNET", "PLODDER", "SECOND WIFE", "OXEN", "THRIFT", "MULE", "JUNIPER",
 	"TINKER", "HERON", "BARLEY", "STUBBORN"]
 
@@ -124,7 +123,9 @@ func _depart(h: Hauler, economy: Economy) -> void:
 	# The best load there is: cheap here, dear there. Never stims.
 	var best := 0
 	var gain := -INF
-	for good in Economy.GOODS.size() - 1:
+	for good in Economy.GOODS.size():
+		if good == Economy.STIMS:
+			continue
 		var g: float = float(economy.price(h.to, good) - economy.price(h.from, good)) / float(Economy.GOODS[good][1]) \
 			+ _rng.randf_range(0.0, 0.15)
 		if g > gain:
@@ -177,7 +178,6 @@ func rescue(h: Hauler) -> void:
 
 ## The hauler is destroyed, and its load never arrives. Another takes its place later.
 func lose(h: Hauler, economy: Economy) -> void:
-	economy.go_short(h.to, h.good, h.load)
 	_tell("%s LOST. %s SHORT AT %s" % [h.name, Economy.GOODS[h.good][0], Economy.PORT_SHORT[h.to]])
 	_christen(h)
 	h.state = State.PORT

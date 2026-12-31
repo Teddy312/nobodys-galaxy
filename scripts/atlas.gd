@@ -429,31 +429,3 @@ func look(id: int) -> Dictionary:
 		out.merge({"hue": 0.0, "moon_hue": 0.0, "turn": 0.0, "sun": Color("#ffe3b8"),
 			"planet": "TALLOW", "moon": "CINDER", "station": "KESTREL", "outpost": "PICKET ROCK"}, true)
 	return out
-
-
-## What a system's places normally hold, per good. Rich soil and ore show in the shops.
-func natural(id: int) -> Dictionary:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%d goods %d" % [seed_value, id])
-	var out := {}
-	var food := stars[id].food / 3.0
-	var ore := stars[id].ore / 3.0
-	for port: Dictionary in ports(id):
-		var base: Array = Economy.HOME_NATURAL[Economy.kind(port.id)]
-		if id == home() and port.id == Economy.kind(port.id):
-			out[port.id] = base.duplicate()
-			continue
-		var shelf := []
-		for good in Economy.GOODS.size():
-			var usual: float = base[good] * rng.randf_range(0.75, 1.25)
-			if port.hub:
-				usual *= 1.3
-			if port.den and good == 5:
-				usual = 170.0
-			if good == 0:
-				usual *= 0.7 + food * 0.8
-			elif good == 1:
-				usual *= 0.7 + ore * 0.8
-			shelf.append(clampf(roundf(usual), 20.0, 180.0))
-		out[port.id] = shelf
-	return out

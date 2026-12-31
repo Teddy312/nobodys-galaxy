@@ -6,11 +6,15 @@ const LEG := 215.0         ## seconds from one menu to the next by cruise, as me
 const MENU := 20.0         ## seconds a player spends shopping
 const DT := 1.0 / 30.0
 
+var galaxies: Array = []
+
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	var players := int(args[0]) if args.size() > 0 else 200
 	var fights := int(args[1]) if args.size() > 1 else 200
+	for i in 5:
+		galaxies.append(Atlas.new(i + 1))
 	var odds := {}
 	for upgrades in [0, 2]:
 		for size in [1, 2, 3]:
@@ -132,10 +136,10 @@ func _shop(e: Economy, style: String, rng: RandomNumberGenerator) -> void:
 		return
 	var away := Economy.other(e.port)
 	if style == "careless":
-		e.buy(rng.randi() % 6, e.hold())
+		e.buy(rng.randi() % Industry.COUNT, e.hold())
 		return
 	# Best profit per space first, going by the other place's usual prices.
-	var order := [0, 1, 2, 3, 4]
+	var order := range(Industry.COUNT).filter(func(g: int) -> bool: return g != Economy.STIMS)
 	order.sort_custom(func(a: int, b: int) -> bool: return e.sell_price(away, a) - e.price(e.port, a) > e.sell_price(away, b) - e.price(e.port, b))
 	for good in order:
 		while e.sell_price(away, good) > e.price(e.port, good) * 1.12 and e.buy(good, 1) == 1:
@@ -151,6 +155,18 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 	var broke := 0
 	for n in count:
 		var e := Economy.new(n + 1)
+		# The shelves of a whole galaxy, as in the game, starting at home.
+		var atlas: Atlas = galaxies[n % galaxies.size()]
+		e.settle_in(atlas.home())
+		var market := Market.new(atlas)
+		# Only the neighbourhood: nothing further off reaches these shelves in two hours.
+		var near := {e.system: true}
+		for i in 2:
+			for id: int in near.keys():
+				for other: int in atlas.gates(id):
+					near[other] = true
+		market._order = near.keys()
+		e.join(market)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = n + 99
 		var t := 0.0
@@ -158,7 +174,7 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 		var got_all := -1.0
 		var marks := [5, 15, 30]
 		while t < 7200.0 and got_all < 0.0:
-			for good in 6:
+			for good in Industry.COUNT:
 				e.sell(good, 99)
 			# Upgrades before cargo, keeping enough back to trade with.
 			for part in ["HOLD", "ENGINE", "GUNS", "SHIELDS"]:
@@ -194,8 +210,8 @@ func _players(count: int, style: String, odds: Dictionary) -> void:
 						e.pay(e.repair_cost(o.hull, roundi(o.missiles)))
 						for i in size:
 							e.killed()
-			for i in int(time):
-				e.tick(1.0)
+			for i in int(time / 5.0):   # five seconds at a time is close enough
+				e.tick(5.0)
 			t += time
 			e.arrive(away)
 			for job: Economy.Job in e.jobs.duplicate():

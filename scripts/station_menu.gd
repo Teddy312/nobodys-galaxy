@@ -94,15 +94,15 @@ static func button_rect(i: int) -> Rect2:
 
 
 static func buy_rect(good: int) -> Rect2:
-	return Rect2(218, 496 + good * 23, 56, 20)
+	return Rect2(218, 328 + Economy.SHOWN.find(good) * 24, 56, 21)
 
 
 static func sell_rect(good: int) -> Rect2:
-	return Rect2(280, 496 + good * 23, 56, 20)
+	return Rect2(280, 328 + Economy.SHOWN.find(good) * 24, 56, 21)
 
 
 static func loot_rect(i: int) -> Rect2:
-	return Rect2(268, 420 + i * 18, 68, 16)
+	return Rect2(268, 268 + i * 15, 68, 14)
 
 
 ## The job list, top to bottom: {"heading"} or {"job", "slot"}. Slot -1 is one of yours.
@@ -591,10 +591,8 @@ func _draw() -> void:
 	var s := art_scale()
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	var panel := FRONT if page == "" else PANEL
-	if page == "JOB BOARD" or page == "GALAXY NEWS":
+	if page == "JOB BOARD" or page == "GALAXY NEWS" or page == "MARKET":
 		panel = TALL
-	elif page == "MARKET" and not economy.loot.is_empty():
-		panel = Rect2(PANEL.position.x, 388, PANEL.size.x, PANEL.end.y - 388)
 	Pixel.plate(self, panel, Color(Holo.INK, 0.94), Holo.BLUE, Holo.DIM)
 	var title: String = Economy.PORT_NAMES[here()] if page == "" else page
 	_write(panel.position.x + 8, panel.position.y + 9, title, Holo.LIGHT)
@@ -651,26 +649,33 @@ func _draw_front() -> void:
 func _draw_market() -> void:
 	for i in mini(economy.loot.size(), 3):
 		var r := loot_rect(i)
-		_write(22, r.position.y + 5, "RARE: %s" % economy.loot[i], Holo.ORANGE)
-		_write(196, r.position.y + 5, "%d CR" % Economy.loot_price(economy.loot[i]), Holo.GREEN)
+		_write(22, r.position.y + 4, "RARE: %s" % economy.loot[i], Holo.ORANGE)
+		_write(196, r.position.y + 4, "%d CR" % Economy.loot_price(economy.loot[i]), Holo.GREEN)
 		_button(r, "SELL", true)
 	var away := Economy.other(here())
 	var old := economy.age(away)
-	_write(82, 483, "HERE", Holo.BLUE)
+	_write(100, 314, "HERE", Holo.BLUE)
 	var there: String = Economy.PORT_SHORT[away] + ("" if old < 1 else " %dM" % old)
-	_write(114, 483, there, Holo.BLUE)
-	_write(186, 483, "HELD", Holo.BLUE)
+	_write(132, 314, there, Holo.BLUE)
+	_write(196, 314, "HELD", Holo.BLUE)
+	var works := economy.market.place(economy.system, here())
 	for i in Economy.GOODS.size():
-		var y := buy_rect(i).position.y + 7
+		var y := buy_rect(i).position.y + 8
 		var theirs: int = economy.seen[away]["prices"][i] if economy.seen.has(away) else 0
 		var mine := economy.price(here(), i)
-		_write(22, y, Economy.GOODS[i][0], Holo.RED if i == 5 else Holo.CREAM)
-		_write(82, y, str(mine), Holo.LIGHT)
-		_write(124, y, str(theirs) if theirs > 0 else "?", Holo.GREEN if theirs > mine * 1.15 else Holo.BLUE)
-		_write(192, y, str(economy.cargo[i]), Holo.ORANGE if economy.cargo[i] > 0 else Holo.DIM)
-		_button(buy_rect(i), "BUY", economy.used() < economy.hold() and economy.credits >= mine)
+		var colour := Holo.LIGHT
+		if works != null and works.make[i] > 0.0:
+			colour = Holo.GREEN
+		elif works != null and works.want[i] < Economy.USUAL * 0.95:
+			colour = Holo.ORANGE
+		_write(22, y, Economy.GOODS[i][0], Holo.RED if i == Economy.STIMS else Holo.CREAM)
+		_write(100, y, str(mine), colour)
+		_write(140, y, str(theirs) if theirs > 0 else "?", Holo.GREEN if theirs > mine * 1.15 else Holo.BLUE)
+		_write(198, y, str(economy.cargo[i]), Holo.ORANGE if economy.cargo[i] > 0 else Holo.DIM)
+		_button(buy_rect(i), "BUY", economy.used() < economy.hold() and economy.credits >= mine and economy.stock[here()][i] >= 1.0)
 		_button(sell_rect(i), "SELL %d" % economy.sell_price(here(), i), economy.cargo[i] > 0)
-	_write(22, 638, "HOLD %d/%d   %d AT A TAP" % [economy.used(), economy.hold(), Economy.LOT], Holo.ORANGE)
+	_write(22, 624, "HOLD %d/%d   %d AT A TAP" % [economy.used(), economy.hold(), Economy.LOT], Holo.ORANGE)
+	_write(22, 638, "GREEN IS MADE HERE, ORANGE IS WANTED", Holo.DIM)
 	var foot: String = "STIMS: ILLEGAL AT %s." % Economy.PORT_SHORT.kestrel
 	if economy.war > 0.0:
 		foot = "WAR PRICES. THE FLEETS ARE BUYING."

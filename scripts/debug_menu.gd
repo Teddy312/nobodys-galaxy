@@ -279,7 +279,7 @@ func teleport(to: int) -> void:
 		game._name_places(to)
 		if e.goal_system == from:
 			game._forget_goal()
-		e.travel(to, game.atlas.natural(to))
+		e.travel(to)
 		e.port = "kestrel"
 		if e.course == to:
 			e.course = -1
