@@ -407,6 +407,7 @@ func tick(delta: float) -> void:
 			hunted.erase(culture)
 	clock += delta
 	market.player_at = system
+	market.listening = not wild and not trade.engaged and trade.mayday() == null
 	market.tick(delta, system)
 	if not wild:
 		trade.tick(delta, self)
@@ -652,7 +653,7 @@ func complete(job: Job) -> Array[String]:
 	var owner: int = Law.OWNERS.get(port, Law.LAWGIVER)
 	law.like(owner, job.rep)
 	news.append("JOB DONE: +%d CR" % job.pay)
-	news.append("%s REPUTATION +%d" % [Law.SHORT[owner], job.rep])
+	news.append("%s REPUTATION +%d" % [Faction.NAMES[owner].to_upper(), job.rep])
 	if loot_price(job.bonus) > 0:
 		loot.append(job.bonus)
 		news.append("RARE FIND: %s" % job.bonus)
