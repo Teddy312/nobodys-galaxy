@@ -319,7 +319,7 @@ func place() -> void:
 			nearest = at.distance_to(camera.position)
 			gate.position = at
 	gate.visible = nearest < SEEN
-	_picket.visible = not system.wild and docking.picket().distance_to(camera.position) < SEEN
+	_picket.visible = system.places.has(docking.rock) and system.open(docking.rock) and docking.picket().distance_to(camera.position) < SEEN
 	station.visible = not system.wild and docking.mouth().distance_to(camera.position) < SEEN
 	for ship in ships:
 		ship.visible = station.visible

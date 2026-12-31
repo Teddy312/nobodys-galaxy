@@ -186,8 +186,13 @@ The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 - COMPANY at any station sells miners and traders, each with a captain. They run
   in the same economy as everyone else's and send you their profit; a captain
   who brings in many loads gets harder to catch. A lost ship stays lost.
-- One station of your own can be built in a settled system, and up to three works
-  put in it while you are docked there.
+- You can put a station of your own anywhere in any system (COMPANY, BUILD A
+  STATION). It starts as a building site: goods are hauled in, then the work takes
+  two hours, also with the game closed.
+- MODULES snaps factories, hangars (more ships), habitats (rent) and defences on
+  to it. Raiders warn you before they come, and never while the game is closed.
+- The powers build in their own time too, and found new stations when theirs are
+  full.
 - Sink three of a power's ships and its patrols hunt you until you pay.
 
 ## Jobs

@@ -20,6 +20,7 @@ const TAP_SLOP := 8.0
 var atlas: Atlas
 var history: History
 var here := 0
+var pick_anywhere := false       ## the star being chosen need not be settled
 var picking := ""          ## the words on the button while a star is being chosen
 var course := -1
 var fuel := 0.0
@@ -109,9 +110,10 @@ func open(at: int, set_to: int) -> void:
 
 
 ## Opens the map to have a system chosen for `what`.
-func choose(at: int, what: String) -> void:
+func choose(at: int, what: String, anywhere := false) -> void:
 	open(at, -1)
 	picking = what
+	pick_anywhere = anywhere
 
 
 func close() -> void:
@@ -186,7 +188,7 @@ func touch(finger: int, art: Vector2) -> void:
 		zoom = clampf(zoom / 1.4, ZOOM_MIN, ZOOM_MAX)
 	elif info_rect().has_point(art):
 		if picking != "":
-			if course_rect().grow(4).has_point(art) and selected >= 0 and atlas.settled(selected):
+			if course_rect().grow(4).has_point(art) and selected >= 0 and (pick_anywhere or atlas.settled(selected)):
 				var id := selected
 				close()
 				star_picked.emit(id)
@@ -387,7 +389,7 @@ func _draw_info() -> void:
 	Pixel.text(self, r.position + Vector2(8, 28), owner, 1, colour)
 	Pixel.text(self, r.position + Vector2(8, 42), _way(), 1, Holo.ORANGE)
 	if picking != "":
-		_button(course_rect(), picking, atlas.settled(selected))
+		_button(course_rect(), picking, pick_anywhere or atlas.settled(selected))
 		return
 	_button(system_rect(), "SYSTEM MAP", true)
 	if teleporting:

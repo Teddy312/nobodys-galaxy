@@ -55,6 +55,8 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 			blips.append([at, Holo.CYAN, 3.0])
 	if not space.docking.system.wild:
 		blips.append([space.docking.mouth(), Holo.LIGHT, 6.0])
+	var rock := space.docking.rock
+	if space.docking.system.places.has(rock) and space.docking.system.open(rock):
 		blips.append([space.docking.picket(), Color("#ffb340"), 6.0])
 	for p in combat.pirates:
 		blips.append([p.position, Holo.RED, 5.0 if p == combat.target else 3.0])

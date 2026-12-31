@@ -27,6 +27,7 @@ var stars: Array[GalaxyMap.Star]
 var _gates := {}               ## settled id -> Array[int]
 var hubs := {}                 ## system id -> true
 var extra := {}                ## system -> [port]: stations the player has built
+var founded := {}              ## system -> [port]: stations the powers have put up since
 ## Borders move as the game goes on; these stay as they were when the galaxy was made.
 var _capitals := {}
 var _home := 0
@@ -75,7 +76,7 @@ func ports(id: int) -> Array:
 	var out: Array = [{"id": "kestrel", "name": look.station, "hub": hubs.has(id), "den": false}]
 	var picket := {"id": "picket", "name": rock, "hub": false, "den": false}
 	if not settled(id):
-		return out + [picket]
+		return out + [picket] + extra.get(id, [])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d ports %d" % [seed_value, id])
 	var free := PLACES.filter(func(n: String) -> bool: return n != look.station and n != rock)
@@ -95,7 +96,7 @@ func ports(id: int) -> Array:
 		out.append({"id": "picket%d" % n, "name": free.pop_back(), "hub": false, "den": false})
 	if rocks > 1 and id != home() and rng.randf() < 0.25:
 		out[-1].den = true
-	return out + extra.get(id, [])
+	return out + founded.get(id, []) + extra.get(id, [])
 
 
 ## Puts the stations beyond the first two round worlds and moons of their own.
@@ -115,6 +116,10 @@ func _more_stations(out: Array, id: int) -> void:
 		if spots.is_empty():
 			spots = out.filter(func(p: Dictionary) -> bool: return p.kind == "planet" or p.kind == "giant" or p.kind == "moon")
 		var host: Dictionary = spots[rng.randi() % spots.size()]
+		if port.has("at") and by.has(port.at[0]):
+			# Put where whoever built it chose.
+			out.append(StarSystem.place(port.id, "station", port.at[0], port.at[1], port.at[2], 0.0, port.name, 0.3))
+			continue
 		used[host.name] = true
 		# Starting on the day side, wherever its world is on its way round the sun.
 		var top := host
@@ -350,7 +355,7 @@ func layout(id: int) -> Array:
 			look.station, 0.45))
 		out.append(StarSystem.place("picket", "station", "moon", rock + 3.0e5, day["giant"] + PI + rng.randf_range(-0.7, 0.7), 0.0,
 			(look.outpost as String).trim_suffix(" ROCK"), 0.3))
-	if settled(id):
+	if settled(id) or extra.has(id):
 		_more_stations(out, id)
 	# One gate for each system this one is linked to, out on the side it lies.
 	for other: int in gates(id):
