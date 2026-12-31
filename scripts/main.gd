@@ -125,6 +125,8 @@ func _ready() -> void:
 		set_job_gps(job))
 	hangar.side_name = side_name
 	hangar.gps_asked.connect(set_job_gps)
+	hangar.build_asked.connect(company_list.start_placing)
+	hangar.modules_asked.connect(company_list.show_modules)
 	hangar.star_asked.connect(func(id: int) -> void:
 		star_map.open(economy.system, economy.course)
 		star_map.show_star(id))
@@ -239,6 +241,7 @@ func _begin(fresh: Economy) -> void:
 	var market := Market.new(atlas)
 	market.history = history
 	economy.join(market)
+	_name_places(economy.system)      # with what the powers have built since
 	market.attach(history)
 	economy.open_ports()
 	# The freighters did not stop while the game was closed.
@@ -377,6 +380,9 @@ func _dress_system() -> void:
 	docking.system.belt = atlas.belt(economy.system)
 	docking.host = "kestrel"
 	docking.rock = "picket"
+	if wild and docking.system.places.has("picket9"):
+		docking.system.places.picket9["own"] = true
+		docking.rock = "picket9"
 	_design_places()
 	front = {}
 	_read_war()
@@ -389,7 +395,7 @@ func _dress_system() -> void:
 	var goal := economy.goal_place
 	var there: bool = economy.goal_system == economy.system \
 		and (docking.system.places.has(goal) or docking.system.sites.has(goal)) \
-		and not (wild and docking.system.is_station(goal))
+		and not (docking.system.places.has(goal) and docking.system.is_station(goal) and not docking.system.open(goal))
 	economy.picked = goal if there else ""
 	docking.traffic.belong(owner, economy.system)
 	combat.forget()
@@ -1251,6 +1257,9 @@ func _physics_process(delta: float) -> void:
 	_finished_jobs()
 	_follow_step()
 	_wing_step()
+	if not economy.market.notices.is_empty() and combat.message == "":
+		combat.say(economy.market.notices.pop_front(), 5.0)
+		sound.play("warning")
 	_port_step(delta)
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())

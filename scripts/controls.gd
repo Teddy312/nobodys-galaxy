@@ -458,7 +458,7 @@ func _seen_places() -> Array:
 		return n != "front" and n != "belt" and not n.begins_with("ring:"))
 	if system.marked:
 		here.append("distress")
-	if not system.wild:
+	if not system.calls().is_empty():
 		var calls := system.calls()
 		for name: String in [docking.host, docking.rock]:
 			if calls.has(name):

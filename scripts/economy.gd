@@ -253,10 +253,20 @@ func collect() -> int:
 	return whole
 
 
+## How many ships you may have: more with hangars on your stations.
+func ships_most() -> int:
+	var hangars := 0
+	for id: int in outposts:
+		var at := market.place(id, outposts[id][0].id)
+		if at != null:
+			hangars += at.modules.values().count(Industry.Module.HANGAR)
+	return Industry.SHIPS_MOST + hangars * Industry.HANGAR_SHIPS
+
+
 func buy_ship(job: int) -> String:
 	var price := Industry.MINER_PRICE if job == Market.Job.MINER else Industry.TRADER_PRICE
-	if market.own_ships().size() + market.own_builds().size() >= Industry.SHIPS_MOST:
-		return "%d SHIPS IS THE MOST." % Industry.SHIPS_MOST
+	if market.own_ships().size() + market.own_builds().size() >= ships_most():
+		return "%d SHIPS IS THE MOST." % ships_most()
 	if credits < price:
 		return "YOU CAN'T AFFORD THAT YET."
 	credits -= price
@@ -264,33 +274,68 @@ func buy_ship(job: int) -> String:
 	return ""
 
 
-func has_outpost() -> bool:
-	return outposts.has(system)
+func has_outpost(at := -1) -> bool:
+	return outposts.has(system if at < 0 else at)
 
 
-func build_outpost(number: int) -> String:
-	if has_outpost():
-		return "YOU HAVE ONE HERE."
+## Why you can't put a station in a system, or "".
+func cannot_build(at: int) -> String:
+	if has_outpost(at):
+		return "YOU HAVE ONE THERE."
+	if outposts.size() >= Industry.STATIONS_MOST:
+		return "%d STATIONS IS THE MOST." % Industry.STATIONS_MOST
 	if credits < Industry.OUTPOST_PRICE:
 		return "YOU CAN'T AFFORD THAT YET."
-	credits -= Industry.OUTPOST_PRICE
-	outposts[system] = [{"id": "picket9", "name": "%s'S HOLD" % Industry.CAPTAINS[number % Industry.CAPTAINS.size()],
-		"hub": false, "den": false, "own": true}]
-	market.add_outpost(system, "picket9")
 	return ""
 
 
-## Works for the station of yours you are docked at.
-func build_works(number: int) -> String:
-	var at := market.place(system, port)
+## Founds a station at a spot of your choosing: [what it circles, how far out, where
+## round it]. It is a building site until the goods are hauled in and the work done.
+func found_station(where: int, spot: Array = []) -> String:
+	var no := cannot_build(where)
+	if no != "":
+		return no
+	credits -= Industry.OUTPOST_PRICE
+	var port := {"id": "picket9", "name": "%s'S HOLD" % Industry.CAPTAINS[(where + outposts.size()) % Industry.CAPTAINS.size()],
+		"hub": false, "den": false, "own": true}
+	if not spot.is_empty():
+		port["at"] = spot
+	outposts[where] = [port]
+	market.add_outpost(where, "picket9")
+	market.add_site(where, "picket9", Market.site("station", Industry.STATION_NEEDS, Industry.STATION_TIME))
+	return ""
+
+
+## Why a module can't go on a cell of your station, or "".
+func cannot_add(where: int, cell: Vector2i, type: int, works := -1) -> String:
+	var at := market.place(where, "picket9")
 	if at == null or not at.owned:
 		return "NOT YOUR STATION."
-	if at.works.size() >= Industry.WORKS_AT_A_PORT or at.works.has(number):
-		return "NO ROOM FOR THAT."
-	if credits < Industry.OWN_WORKS_PRICE:
+	var taken := at.modules.keys()
+	for what: Dictionary in at.sites:
+		if what.has("cell"):
+			taken.append(what.cell)
+	if absi(cell.x) > Industry.GRID.x / 2 or absi(cell.y) > Industry.GRID.y / 2 or cell == Vector2i.ZERO or taken.has(cell):
+		return "NO ROOM THERE."
+	# Every piece snaps on to the core or to another piece.
+	if not [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN].any(func(d: Vector2i) -> bool:
+			return cell + d == Vector2i.ZERO or taken.has(cell + d)):
+		return "IT HAS TO JOIN ON."
+	if type == Industry.Module.FACTORY:
+		if at.works.has(works) or at.sites.any(func(w: Dictionary) -> bool: return w.get("works", -1) == works):
+			return "YOU HAVE ONE HERE."
+	if credits < Industry.MODULES[type].price:
 		return "YOU CAN'T AFFORD THAT YET."
-	credits -= Industry.OWN_WORKS_PRICE
-	market.put_up(system, port, number)
+	return ""
+
+
+func add_module(where: int, cell: Vector2i, type: int, works := -1) -> String:
+	var no := cannot_add(where, cell, type, works)
+	if no != "":
+		return no
+	credits -= Industry.MODULES[type].price
+	market.add_site(where, "picket9", Market.site("module", Industry.MODULE_NEEDS, Industry.MODULES[type].time,
+		{"cell": cell, "type": type, "works": works}))
 	return ""
 
 

@@ -24,6 +24,11 @@ var telling := -1            ## the ship whose orders are up
 var _choosing_escort := false
 var _buy_at := -1            ## the first end of a route, while the second is picked
 var _picking := 0            ## the order waiting for a star
+var fitting := -1            ## the system whose station's modules are up
+var cell := Vector2i(99, 99) ## and the empty cell chosen on it
+var placing := -1            ## the system a station is being put in
+var spot: Array = []         ## [what it circles, how far out, where round it]
+const PLACE := -2            ## waiting for the system to build in
 
 
 func _ready() -> void:
@@ -50,7 +55,7 @@ func button_rect() -> Rect2:
 
 func view_rect() -> Rect2:
 	var y := _top() + (68 if _has_wing() else 40)
-	return Rect2(10, y, 340, 692.0 - y)
+	return Rect2(10, y, 340, 652.0 - y)
 
 
 func wing_rect(i: int) -> Rect2:
@@ -104,7 +109,8 @@ func things() -> Array:
 			"doing": market.building(b), "system": b.yard, "place": b.port, "ship": -1})
 	for system: int in e.outposts:
 		var port: Dictionary = e.outposts[system][0]
-		out.append({"name": port.name, "doing": "STATION AT %s" % _star(system), "system": system, "place": port.id, "ship": -1})
+		out.append({"name": port.name, "doing": station_doing(system), "system": system, "place": port.id, "ship": -1,
+			"station": true})
 	return out
 
 
@@ -117,6 +123,168 @@ func led(thing: Dictionary) -> bool:
 	if thing.ship >= 0:
 		return game.economy.follow == thing.ship
 	return game.economy.goal_system == thing.system and game.economy.goal_place == thing.place
+
+
+## -- building ---------------------------------------------------------------------
+
+func build_rect() -> Rect2:
+	return Rect2(80, 662, 200, 30)
+
+
+## Opens straight on the map of a system, to choose the spot.
+func start_placing(system: int) -> void:
+	var no := game.economy.cannot_build(system)
+	if not shown:
+		open()
+	if no != "":
+		note = no
+		game.sound.play("deny")
+		return
+	placing = system
+	spot = []
+	note = ""
+
+
+## Opens straight on a station's modules.
+func show_modules(system: int) -> void:
+	if not shown:
+		open()
+	fitting = system
+	cell = Vector2i(99, 99)
+	note = ""
+
+
+func site_centre() -> Vector2:
+	return Vector2(180, _top() + 290)
+
+
+## The worlds round the sun, and how the flat map draws their distances.
+func _worlds() -> Array:
+	return game.atlas.layout(placing).filter(func(p: Dictionary) -> bool: return p.parent == "sun" and p.radius > 0.0)
+
+
+func _span() -> Vector2:
+	var inner := INF
+	var outer := 0.0
+	for p: Dictionary in _worlds():
+		inner = minf(inner, p.distance)
+		outer = maxf(outer, p.distance)
+	if outer <= 0.0:
+		inner = StarSystem.AU * 0.5
+		outer = StarSystem.AU * 2.0
+	return Vector2(inner * 0.4, outer * 1.5)
+
+
+func map_point(distance: float, angle: float) -> Vector2:
+	var span := _span()
+	var r := 24.0 + 136.0 * clampf(log(distance / span.x) / log(span.y / span.x), 0.0, 1.0)
+	return site_centre() + Vector2(cos(angle), sin(angle)) * r
+
+
+## A spot tapped: beside a world if it is on one, else out on its own round the sun.
+func spot_at(art: Vector2) -> Array:
+	for p: Dictionary in _worlds():
+		var at := map_point(p.distance, p.angle)
+		if at.distance_to(art) < 16.0:
+			var round := (art - at).angle() if art.distance_to(at) > 2.0 else 0.0
+			return [p.name, p.radius * 4.0, round]
+	var off := art - site_centre()
+	var span := _span()
+	var along := clampf((off.length() - 24.0) / 136.0, 0.0, 1.0)
+	return ["sun", span.x * pow(span.y / span.x, along), off.angle()]
+
+
+func confirm_rect() -> Rect2:
+	return Rect2(60, _top() + 470, 240, 34)
+
+
+func cell_rect(at: Vector2i) -> Rect2:
+	return Rect2(180 - 32 + at.x * 66, _top() + 112 + at.y * 46, 62, 42)
+
+
+func module_rect(i: int) -> Rect2:
+	return Rect2(20 + (i % 2) * 164, _top() + 222 + floorf(i / 2.0) * 34, 156, 28)
+
+
+## What can go on the chosen cell: [type, works, words, price].
+func module_list() -> Array:
+	var out: Array = []
+	for type in [Industry.Module.HANGAR, Industry.Module.HABITAT, Industry.Module.DEFENCE]:
+		out.append([type, -1, Industry.MODULES[type].name, Industry.MODULES[type].price])
+	for n in Industry.WORKS.size():
+		out.append([Industry.Module.FACTORY, n, Industry.WORKS[n].name, Industry.MODULES[Industry.Module.FACTORY].price])
+	return out
+
+
+func _press_placing(art: Vector2) -> void:
+	if close_rect().grow(6).has_point(art):
+		game.sound.play("click")
+		placing = -1
+		return
+	if not spot.is_empty() and confirm_rect().grow(4).has_point(art):
+		var no := game.economy.found_station(placing, spot)
+		game.sound.play("deny" if no != "" else "repair")
+		if no != "":
+			note = no
+			return
+		game.atlas.extra = game.economy.outposts.duplicate(true)
+		note = "BUILDING SITE LAID OUT."
+		placing = -1
+		game.save()
+		return
+	if art.distance_to(site_centre()) < 170.0:
+		spot = spot_at(art)
+		game.sound.play("click")
+
+
+func _press_modules(art: Vector2) -> void:
+	if close_rect().grow(6).has_point(art):
+		game.sound.play("click")
+		if cell.x != 99:
+			cell = Vector2i(99, 99)
+		else:
+			fitting = -1
+		note = ""
+		return
+	for x in range(-Industry.GRID.x / 2, Industry.GRID.x / 2 + 1):
+		for y in range(-Industry.GRID.y / 2, Industry.GRID.y / 2 + 1):
+			if cell_rect(Vector2i(x, y)).has_point(art):
+				cell = Vector2i(x, y)
+				note = ""
+				game.sound.play("click")
+				return
+	if cell.x == 99:
+		return
+	var list := module_list()
+	for i in list.size():
+		if module_rect(i).grow(2).has_point(art):
+			var no := game.economy.add_module(fitting, cell, list[i][0], list[i][1])
+			game.sound.play("deny" if no != "" else "repair")
+			note = no
+			if no == "":
+				cell = Vector2i(99, 99)
+				game.save()
+			return
+
+
+## What a station is doing, in a line.
+func station_doing(system: int) -> String:
+	var market := game.economy.market
+	var at := market.place(system, "picket9")
+	if at == null:
+		return "STATION AT %s" % _star(system)
+	if at.raid_told:
+		var left := ceili(maxf(at.raid_at - market.clock, 0.0))
+		return "%s: RAIDERS IN %d:%02d" % [_star(system), left / 60, left % 60]
+	if not at.sites.is_empty():
+		var what: Dictionary = at.sites[0]
+		for good: int in what.need:
+			if what.need[good] > 0.5 and what.waited < Industry.WAIT_FOR_GOODS:
+				return "%s: WAITS FOR %d %s" % [_star(system), ceili(what.need[good]), Economy.GOODS[good][0]]
+		return "%s: BUILDING, %d MIN" % [_star(system), ceili(what.left / 60.0)]
+	if at.damage > 0.0:
+		return "%s: WRECKED" % _star(system)
+	return "STATION AT %s" % _star(system)
 
 
 func _has_wing() -> bool:
@@ -210,10 +378,10 @@ func _order_pressed(order: int) -> void:
 	game.sound.play("click")
 
 
-func _ask_star(what: String) -> void:
-	var at := market_whereabouts()
+func _ask_star(what: String, anywhere := false) -> void:
+	var at := game.economy.system if anywhere else market_whereabouts()
 	_hide()
-	game.star_map.choose(game.economy.system, what)
+	game.star_map.choose(game.economy.system, what, anywhere)
 	game.star_map.show_star(at)
 
 
@@ -223,6 +391,10 @@ func market_whereabouts() -> int:
 
 ## A star chosen on the map.
 func star_chosen(system: int) -> void:
+	if _picking == PLACE:
+		reshow()
+		start_placing(system)
+		return
 	if _picking == Market.Order.ROUTE and _buy_at < 0:
 		_buy_at = system
 		_ask_star("SELL HERE")
@@ -251,6 +423,8 @@ func _hide() -> void:
 
 
 func open() -> void:
+	fitting = -1
+	placing = -1
 	telling = -1
 	_choosing_escort = false
 	_picking = 0
@@ -294,6 +468,14 @@ func _input(event: InputEvent) -> void:
 
 
 func press(art: Vector2) -> void:
+	if placing >= 0:
+		_press_placing(art)
+		queue_redraw()
+		return
+	if fitting >= 0:
+		_press_modules(art)
+		queue_redraw()
+		return
 	if telling >= 0:
 		_press_orders(art)
 		queue_redraw()
@@ -301,6 +483,11 @@ func press(art: Vector2) -> void:
 	if close_rect().grow(6).has_point(art):
 		game.sound.play("click")
 		close()
+		return
+	if build_rect().grow(3).has_point(art):
+		_picking = PLACE
+		_ask_star("BUILD HERE", true)
+		game.sound.play("click")
 		return
 	if _has_wing():
 		for i in WING.size():
@@ -319,6 +506,11 @@ func press(art: Vector2) -> void:
 			telling = list[i].ship
 			_choosing_escort = false
 			note = ""
+			queue_redraw()
+			return
+		if list[i].has("station") and orders_rect(i).grow(3).has_point(art):
+			game.sound.play("click")
+			show_modules(list[i].system)
 			queue_redraw()
 			return
 		if map_rect(i).grow(3).has_point(art):
@@ -393,6 +585,12 @@ func _draw() -> void:
 	var top := minf(-art_origin().y / s, 0.0)
 	var back := Color(0.015, 0.025, 0.07, 0.98)
 	draw_rect(Rect2(0, top, 360, 780 - top), back)
+	if placing >= 0:
+		_draw_placing()
+		return
+	if fitting >= 0:
+		_draw_modules()
+		return
 	if telling >= 0 and ship_told() != null:
 		_draw_orders()
 		return
@@ -411,6 +609,8 @@ func _draw() -> void:
 		Pixel.text(self, Vector2(x, r.position.y + 27), thing.doing, 1, Holo.CYAN)
 		if thing.ship >= 0:
 			_chip(orders_rect(i), "ORDERS", false)
+		elif thing.has("station"):
+			_chip(orders_rect(i), "MODULES", false)
 		Pixel.plate(self, map_rect(i), Holo.GLASS, Holo.BLUE, Holo.INK)
 		Pixel.centred(self, map_rect(i).get_center(), "MAP", 1, Holo.LIGHT)
 		Pixel.plate(self, gps_rect(i), Holo.GLASS, Holo.ORANGE if on else Holo.BLUE, Holo.INK)
@@ -425,6 +625,7 @@ func _draw() -> void:
 			_chip(wing_rect(i), WING[i], game.economy.wing_order == i)
 	if list.is_empty():
 		Pixel.centred(self, Vector2(180, _top() + 90), "NO SHIPS OR STATIONS.", 2, Holo.CREAM)
+	_chip(build_rect(), "BUILD A STATION", false)
 	Pixel.centred(self, Vector2(180, 704), note, 1, Holo.ORANGE)
 	Pixel.plate(self, close_rect(), Holo.GLASS, Holo.BLUE, Holo.INK)
 	Pixel.centred(self, close_rect().get_center(), "CLOSE", 2, Holo.LIGHT)
@@ -461,3 +662,72 @@ func _draw_orders() -> void:
 	Pixel.centred(self, Vector2(180, 704), note, 1, Holo.ORANGE)
 	Pixel.plate(self, close_rect(), Holo.GLASS, Holo.BLUE, Holo.INK)
 	Pixel.centred(self, close_rect().get_center(), "BACK", 2, Holo.LIGHT)
+
+
+func _footer(words: String) -> void:
+	Pixel.centred(self, Vector2(180, 704), note, 1, Holo.ORANGE)
+	Pixel.plate(self, close_rect(), Holo.GLASS, Holo.BLUE, Holo.INK)
+	Pixel.centred(self, close_rect().get_center(), words, 2, Holo.LIGHT)
+
+
+func _draw_placing() -> void:
+	Pixel.centred(self, Vector2(180, _top() + 20), "BUILD AT %s" % _star(placing), 2, Holo.LIGHT)
+	var middle := site_centre()
+	for p: Dictionary in _worlds():
+		var at := map_point(p.distance, p.angle)
+		draw_arc(middle, middle.distance_to(at), 0, TAU, 64, Holo.DIM, 1)
+		Pixel.disc(self, at, 6.0 if p.kind == "giant" else 4.0, Holo.BLUE)
+	Pixel.disc(self, middle, 9.0, Color("#ffd060"))
+	if not spot.is_empty():
+		var at := middle
+		if spot[0] == "sun":
+			at = map_point(spot[1], spot[2])
+		else:
+			for p: Dictionary in _worlds():
+				if p.name == spot[0]:
+					at = map_point(p.distance, p.angle) + Vector2.from_angle(spot[2]) * 10.0
+		draw_rect(Rect2(at - Vector2(4, 4), Vector2(8, 8)), Holo.ORANGE)
+		_chip(confirm_rect(), "BUILD HERE  %d CR" % Industry.OUTPOST_PRICE, false)
+	_footer("BACK")
+
+
+func _draw_modules() -> void:
+	var market := game.economy.market
+	var at := market.place(fitting, "picket9")
+	if at == null:
+		fitting = -1
+		return
+	var port: Dictionary = game.economy.outposts[fitting][0]
+	Pixel.centred(self, Vector2(180, _top() + 20), port.name, 2, Holo.LIGHT)
+	Pixel.centred(self, Vector2(180, _top() + 40), station_doing(fitting), 1, Holo.CYAN)
+	var coming := {}
+	for what: Dictionary in at.sites:
+		if what.has("cell"):
+			coming[what.cell] = what
+	for x in range(-Industry.GRID.x / 2, Industry.GRID.x / 2 + 1):
+		for y in range(-Industry.GRID.y / 2, Industry.GRID.y / 2 + 1):
+			var c := Vector2i(x, y)
+			var r := cell_rect(c)
+			var words := ""
+			var colour := Holo.DIM
+			if c == Vector2i.ZERO:
+				words = "CORE"
+				colour = Holo.ORANGE
+			elif at.modules.has(c):
+				words = Industry.MODULES[at.modules[c]].name
+				colour = Holo.BLUE
+			elif coming.has(c):
+				words = "BUILDING"
+				colour = Holo.CYAN
+			Pixel.plate(self, r, Holo.GLASS, Holo.ORANGE if c == cell else colour, Holo.INK)
+			Pixel.centred(self, r.get_center(), words, 1, Holo.LIGHT)
+	var works := ", ".join(Industry.names(at.works))
+	Pixel.centred(self, Vector2(180, _top() + 196), works, 1, Holo.BLUE)
+	if cell.x != 99 and cell != Vector2i.ZERO and not at.modules.has(cell) and not coming.has(cell):
+		var list := module_list()
+		for i in list.size():
+			var r := module_rect(i)
+			Pixel.plate(self, r, Holo.GLASS, Holo.BLUE, Holo.INK)
+			Pixel.centred(self, r.get_center() - Vector2(0, 5), list[i][2], 1, Holo.LIGHT)
+			Pixel.centred(self, r.get_center() + Vector2(0, 7), "%d CR" % list[i][3], 1, Holo.GREEN)
+	_footer("BACK")

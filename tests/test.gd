@@ -914,8 +914,12 @@ func _test_plans() -> void:
 	var built := []
 	for id: int in market.systems:
 		for p: Market.Place in market.systems[id].places:
-			if not p.added.is_empty():
-				built.append([id, p.id, p.added[0]])
+			if not p.sites.is_empty():
+				built.append([id, p.id, p.sites[0].works])
+				check(p.added.is_empty(), "it takes time to put up")
+				for good: int in Industry.MODULE_NEEDS:
+					p.stock[good] = 100.0
+				market._construct(market.systems[id], p, Industry.FACTION_SITE_TIME)
 	check(built.size() == 1 and Industry.WORKS[built[0][2]].makes == Industry.MEDICINE and f.money < 1000.0,
 		"short of medicine, it puts up a lab")
 	check(market.ships.size() + market.builds.size() > ships, "with ships ordered to serve it")
@@ -993,13 +997,31 @@ func _test_company() -> void:
 	market._work_yards()
 	check(dry.done > market.clock, "but not for ever")
 	market.builds.erase(dry)
-	check(e.build_outpost(3) == "" and atlas.ports(home).size() > 0 and e.build_outpost(3) != "", "one station to a system")
+	check(e.found_station(home) == "" and e.found_station(home) != "", "one station of yours to a system")
 	atlas.extra = e.outposts.duplicate(true)
 	check(atlas.ports(home).any(func(p: Dictionary) -> bool: return p.id == "picket9")
 		and atlas.layout(home).any(func(p: Dictionary) -> bool: return p.name == "picket9"), "it has its place in the system")
+	var mine := market.place(home, "picket9")
+	check(mine.sites.size() == 1 and mine.works.is_empty() and mine.want[Industry.METAL] >= 40.0, "a building site asks for its goods")
 	e.port = "picket9"
-	check(e.build_works(Industry.WORKS.find_custom(func(w: Dictionary) -> bool: return w.makes == Industry.METAL)) == "",
-		"and works you choose")
+	for good: int in Industry.STATION_NEEDS:
+		mine.stock[good] = 100.0
+	market._construct(market.systems[home], mine, Industry.STATION_TIME - 10.0)
+	check(mine.sites.size() == 1 and mine.stock[Industry.METAL] < 61.0, "work takes hours once the goods are in")
+	market._construct(market.systems[home], mine, 20.0)
+	check(mine.sites.is_empty(), "and then the station stands")
+	check(e.add_module(home, Vector2i(2, 0), Industry.Module.HANGAR) != "", "a module has to join on")
+	var metal := Industry.WORKS.find_custom(func(w: Dictionary) -> bool: return w.makes == Industry.METAL)
+	check(e.add_module(home, Vector2i(1, 0), Industry.Module.FACTORY, metal) == ""
+		and e.add_module(home, Vector2i(2, 0), Industry.Module.HANGAR) == ""
+		and e.add_module(home, Vector2i(-1, 0), Industry.Module.HABITAT) == "", "modules snap on one to another")
+	var most := e.ships_most()
+	for i in 3:
+		for good: int in Industry.MODULE_NEEDS:
+			mine.stock[good] = 100.0
+		market._construct(market.systems[home], mine, 3600.0)
+	check(mine.modules.size() == 3 and mine.works == [metal] and e.ships_most() == most + Industry.HANGAR_SHIPS,
+		"a factory makes things and a hangar holds ships")
 	var spent := e.credits
 	for i in 60 * 60:
 		h.advance(i * 2.0)
@@ -1010,7 +1032,8 @@ func _test_company() -> void:
 	var again := Market.new(atlas)
 	again.unpack(market.pack())
 	check(again.own_ships().size() == ships.size() and again.place(home, "picket9").owned
-		and again.place(home, "picket9").works.size() == 1, "your ships and station are saved")
+		and again.place(home, "picket9").works.size() == 1 and again.place(home, "picket9").modules.size() == mine.modules.size(),
+		"your ships and station are saved")
 	if not ships.is_empty():
 		var lost := ships.size()
 		market.fallen.clear()
@@ -1032,10 +1055,79 @@ func _test_company() -> void:
 	var paid := bought.filter(func(s: Market.Ship) -> bool: return s.earned > 0.0).size()
 	check(left.size() >= 38 and paid >= 30, "miners set out from any station and get paid (%d left, %d paid, of 40)" % [left.size(), paid])
 
+	_test_building()
 	# Sink enough of somebody's shipping and they come for you.
 	check(not e.offend(2) and not e.offend(2) and e.offend(2) and e.hunted_by(2), "three of their ships and you are hunted")
 	e.tick(Economy.FORGET * 2.0)
 	check(not e.hunted_by(2), "in time it is forgotten")
+
+
+func _test_building() -> void:
+	var atlas := Atlas.new(11)
+	var h := History.new(atlas)
+	h.begin(0.0)
+	var home: int = atlas.home()
+	var market := Market.new(atlas)
+	var e := Economy.new(3)
+	e.system = home
+	e.port = "kestrel"
+	e.join(market)
+	market.attach(h)
+	e.credits = 100000
+	# A system with nothing in it at all.
+	var empty := -1
+	for id in atlas.stars.size():
+		if not atlas.settled(id) and (empty < 0 or atlas.distance(home, id) < atlas.distance(home, empty)):
+			empty = id
+	check(e.found_station(empty, ["sun", StarSystem.AU, 1.0]) == "", "you can build where nobody lives")
+	atlas.extra = e.outposts.duplicate(true)
+	var port: Array = atlas.ports(empty).filter(func(p: Dictionary) -> bool: return p.id == "picket9")
+	var laid: Array = atlas.layout(empty).filter(func(p: Dictionary) -> bool: return p.name == "picket9")
+	check(port.size() == 1 and laid.size() == 1 and laid[0].parent == "sun" and is_equal_approx(laid[0].distance, StarSystem.AU),
+		"at the very spot you chose")
+	var at := market.place(empty, "picket9")
+	check(not market.path(home, empty).is_empty() and market.path(home, empty)[-1] == empty, "and the lanes reach it")
+	var short := func() -> float: return at.sites[0].need.values().reduce(func(a: float, b: float) -> float: return a + b, 0.0) if not at.sites.is_empty() else 0.0
+	var asked: float = short.call()
+	for i in 1800:
+		h.advance(i * 2.0)
+		market.tick(2.0, home)
+	check(short.call() < asked, "haulers bring what it needs (%d of %d to come)" % [short.call(), asked])
+	var kept := Market.new(atlas)
+	kept.unpack(market.pack())
+	check(kept.place(empty, "picket9") != null and kept.place(empty, "picket9").sites.size() == at.sites.size(), "the site is saved")
+	market.away(Industry.WAIT_FOR_GOODS + Industry.STATION_TIME)
+	check(at.sites.is_empty(), "and it is finished while the game is closed")
+
+	# Raiders: warning first, and never while you are away.
+	check(e.add_module(empty, Vector2i(1, 0), Industry.Module.HABITAT) == "", "a habitat")
+	market._finish(market.systems[empty], at, at.sites.pop_front())
+	market.notices.clear()
+	market.player_at = home
+	at.raid_at = market.clock
+	at.raid_told = false
+	market._look_after(market.systems[empty], at, 0.01)
+	check(market.notices.any(func(n: String) -> bool: return n.begins_with("RAIDERS MAKING")) and at.raid_at >= market.clock + Industry.RAID_WARNING - 4.0,
+		"you are warned in time to fly back")
+	market.away(Industry.RAID_WARNING * 3.0)
+	check(at.modules.size() == 1, "nothing is lost while the game is closed")
+	market.clock = at.raid_at
+	market._look_after(market.systems[empty], at, 0.01)
+	check(at.modules.is_empty(), "left to itself, it loses a module")
+	at.modules[Vector2i(1, 0)] = Industry.Module.DEFENCE
+	at.raid_at = market.clock
+	at.raid_told = true
+	market.player_at = empty
+	market._look_after(market.systems[empty], at, 0.01)
+	check(at.modules.size() == 1, "be there and the raid is beaten off")
+
+	# The powers build in their own time, and put up new stations when they are full.
+	var f: Faction = h.sim.factions[0]
+	var made: Array = market._new_station(f)
+	check(not made.is_empty() and atlas.ports(made[0]).any(func(p: Dictionary) -> bool: return p.id == made[1].id), "a power can put up a new station")
+	var again := Market.new(atlas)
+	again.unpack(market.pack())
+	check(made.is_empty() or again.place(made[0], made[1].id) != null, "which is saved")
 
 
 func _test_loop(main: Node, c: Controls) -> void:

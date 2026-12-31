@@ -59,6 +59,31 @@ const SCRAPED_TOGETHER := 900.0         ## a yard this long without the goods bu
 ## Units all the navies ask of their yards in a minute, for sizing the works.
 const NAVY_PER_MINUTE := 0.6
 
+## Building. What has to be hauled to a site before work starts, and the seconds it
+## then takes.
+const STATION_NEEDS := {METAL: 40.0, MACHINES: 20.0, HULL: 30.0}
+const MODULE_NEEDS := {METAL: 20.0, MACHINES: 10.0, ELECTRONICS: 4.0}
+const STATION_TIME := 7200.0
+const WAIT_FOR_GOODS := 10800.0      ## a site this long short of goods makes do
+const STATIONS_MOST := 8
+## The pieces a station of yours is put together from, on a grid round its core.
+enum Module { FACTORY, HANGAR, HABITAT, DEFENCE }
+const MODULES := [
+	{"name": "FACTORY", "price": 3000, "time": 3600.0},
+	{"name": "HANGAR", "price": 4000, "time": 3600.0},
+	{"name": "HABITAT", "price": 3000, "time": 2400.0},
+	{"name": "DEFENCE", "price": 3000, "time": 2400.0},
+]
+const GRID := Vector2i(5, 3)         ## the core sits in the middle
+const HANGAR_SHIPS := 2
+const HABITAT_RENT := 8.0            ## credits a minute from a habitat with all it needs
+const FACTION_SITE_TIME := 3600.0
+const FACTIONS_FOUND := 12           ## new stations the powers put up in one galaxy
+
+## Raids on your stations.
+const RAID_EVERY := [5400.0, 10800.0]
+const RAID_WARNING := 600.0
+
 const WORKS_PRICE := 150.0    ## what a power pays to put up new works
 const WORKS_AT_A_PORT := 3
 const SHORT_ENOUGH := 0.12    ## share of a good its people go without before it acts

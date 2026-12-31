@@ -5,7 +5,9 @@ extends Control
 
 signal launch_pressed
 signal restart_pressed
-signal changed                  ## something was bought, sold or taken: worth saving
+signal changed
+signal build_asked(system: int)      ## where to put a station of your own
+signal modules_asked(system: int)                  ## something was bought, sold or taken: worth saving
 signal accepted(job: Economy.Job)
 signal gps_asked(job: Economy.Job)
 signal star_asked(system: int)   ## a headline was tapped: show where it happened
@@ -144,17 +146,15 @@ func company_rows() -> Array:
 	rows.append({"heading": "BUY"})
 	rows.append({"buy": "miner", "text": "MINER AND CAPTAIN", "price": Industry.MINER_PRICE})
 	rows.append({"buy": "trader", "text": "TRADER AND CAPTAIN", "price": Industry.TRADER_PRICE})
-	if atlas.settled(economy.system) and not economy.has_outpost():
-		rows.append({"buy": "outpost", "text": "STATION IN THIS SYSTEM", "price": Industry.OUTPOST_PRICE})
+	if not economy.has_outpost():
+		rows.append({"buy": "outpost", "text": "BUILD A STATION HERE", "price": Industry.OUTPOST_PRICE})
 	var at := market.place(economy.system, here())
-	if at != null and at.owned and at.works.size() < Industry.WORKS_AT_A_PORT:
-		for n in Industry.WORKS.size():
-			if not at.works.has(n):
-				rows.append({"buy": "works", "works": n, "text": Industry.WORKS[n].name, "price": Industry.OWN_WORKS_PRICE})
+	if at != null and at.owned:
+		rows.append({"buy": "modules", "text": "MODULES", "price": 0})
 	var own: Array = market.own_ships()
 	var ordered: Array = market.own_builds()
 	if not own.is_empty() or not ordered.is_empty():
-		rows.append({"heading": "SHIPS %d/%d" % [own.size() + ordered.size(), Industry.SHIPS_MOST]})
+		rows.append({"heading": "SHIPS %d/%d" % [own.size() + ordered.size(), economy.ships_most()]})
 		for b: Market.Build in ordered:
 			rows.append({"war": "NEW %s, %s" % ["MINER" if b.job == Market.Job.MINER else "TRADER", b.captain], "colour": Holo.CREAM})
 			rows.append({"war": "  " + market.building(b), "colour": Holo.BLUE})
@@ -185,14 +185,14 @@ func _buy_from_company(row: Dictionary) -> void:
 		"trader":
 			no = economy.buy_ship(Market.Job.FREIGHTER)
 		"outpost":
-			no = economy.build_outpost(economy.system)
-		"works":
-			no = economy.build_works(row.works)
+			build_asked.emit(economy.system)
+			return
+		"modules":
+			modules_asked.emit(economy.system)
+			return
 	note = no if no != "" else "BOUGHT."
 	if no == "" and (row.buy == "miner" or row.buy == "trader"):
 		note = "ORDERED."
-	if no == "" and row.buy == "outpost":
-		note = "IT WILL BE THERE WHEN YOU NEXT COME IN."
 	sound.play("deny" if no != "" else "repair")
 	if no == "":
 		changed.emit()

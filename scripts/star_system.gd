@@ -248,6 +248,11 @@ func turn(name: String) -> Basis:
 	return axis * Basis(Vector3.UP, fmod(time / day, 1.0) * TAU)
 
 
+## Whether a station is there at all: out in the wild only what you built is.
+func open(name: String) -> bool:
+	return not wild or places[name].get("own", false)
+
+
 func is_station(name: String) -> bool:
 	return places.has(name) and places[name].radius == 0.0
 
@@ -263,7 +268,7 @@ func bodies() -> Array:
 
 ## Stations and gates: the places a ship can be called to.
 func calls() -> Array:
-	return [] if wild else places.keys().filter(func(n: String) -> bool: return is_station(n) and not places[n].get("hidden", false))
+	return places.keys().filter(func(n: String) -> bool: return is_station(n) and open(n) and not places[n].get("hidden", false))
 
 
 func gates() -> Array:
@@ -319,7 +324,7 @@ func offset_between(a: String, b: String) -> Vector3:
 
 ## Where something is in the ship's own measurements.
 func local(name: String) -> Vector3:
-	if name != "distress" and not sites.has(name) and (not places.has(name) or (wild and is_station(name))):
+	if name != "distress" and not sites.has(name) and (not places.has(name) or (is_station(name) and not open(name))):
 		return NOWHERE
 	var x := absolute(name)
 	var y := absolute(anchor)
