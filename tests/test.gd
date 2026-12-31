@@ -736,6 +736,7 @@ func _test_economy() -> void:
 func _test_market() -> void:
 	# Nothing comes from nowhere: with no works, a shelf only empties.
 	var idle := Market.new()
+	idle.ships.clear()
 	for p: Market.Place in idle.systems[-1].places:
 		p.make.fill(0.0)
 	var before: float = idle.shelf(-1, "kestrel")[Industry.FOOD] + idle.shelf(-1, "picket")[Industry.FOOD]
@@ -745,6 +746,7 @@ func _test_market() -> void:
 	check(after < before - 20.0 and after >= 0.0, "shelves do not refill by themselves (%.0f food, then %.0f)" % [before, after])
 	# Factories need what goes into them.
 	var market := Market.new()
+	market.ships.clear()
 	var rock := market.place(-1, "picket")
 	rock.make.fill(0.0)
 	rock.make[Industry.METAL] = 5.0
@@ -1414,45 +1416,67 @@ func _test_law(main: Node, c: Controls) -> void:
 	check(not main.economy.law.wanted() and main.economy.law.standing[Law.LAWGIVER] == 0.0, "starting over wipes the slate")
 
 
-## A hauler part of the way along, with pirates on it.
-func _jumped(main: Node) -> Trade.Hauler:
-	var t: Trade = main.economy.trade
-	var h: Trade.Hauler = t.haulers[0]
-	h.state = Trade.State.ATTACKED
-	h.wait = Trade.RAID_TIME
-	h.from = "kestrel"
-	h.to = "picket"
-	h.progress = 0.5
+## A freighter of this system, set half way from the station to the outpost.
+func _runner(e: Economy) -> Market.Ship:
+	for h: Market.Ship in e.market.ships.values():
+		if h.job == Market.Job.FREIGHTER and h.home == e.system and h.state == Trade.State.PORT:
+			e.market._set_off(h, e.system, "kestrel", e.system, "picket")
+			h.started = e.market.clock - h.duration * 0.5
+			e.trade.look(e)
+			return h
+	return null
+
+
+## A freighter part of the way along, with pirates on it.
+func _jumped(main: Node) -> Market.Ship:
+	var e: Economy = main.economy
+	var h := _runner(e)
 	h.good = 0
 	h.load = 16
-	t.events.append(["mayday", h])
+	e.trade.attack(h, e)
 	main._physics_process(1.0 / 60.0)
 	return h
 
 
 func _test_trade(main: Node, c: Controls) -> void:
 	var e := Economy.new(4)
-	var moved := 0
-	var was := {}
+	var m: Market = e.market
+	check(m.ships.values().any(func(h: Market.Ship) -> bool: return h.job == Market.Job.MINER)
+		and m.ships.values().any(func(h: Market.Ship) -> bool: return h.job == Market.Job.FREIGHTER), "there are miners and freighters")
+	check(m.ships.values().all(func(h: Market.Ship) -> bool: return h.name != "" and h.faction >= 0), "each with a name and an owner")
+	# Half empty shelves give them something to do.
+	for p in Economy.PORTS:
+		for good in Industry.COUNT:
+			if m.place(-1, p).make[good] <= 0.0 or good == Industry.ORE:
+				e.stock[p][good] *= 0.4
 	for i in 1200:
 		e.tick(1.0)
-		for h in e.trade.haulers:
-			if was.get(h, h.from) != h.from:
-				moved += 1
-			was[h] = h.from
-	check(moved >= 8, "haulers carry goods back and forth (%d runs in 20 minutes)" % moved)
-	var fair := Economy.new(5)
-	var robbed := Economy.new(5)
-	for one: Economy in [fair, robbed]:
-		var h: Trade.Hauler = one.trade.haulers[0]
-		h.from = "kestrel"
-		h.to = "picket"
-		h.good = 0
+	var moved := 0.0
+	for good in Industry.COUNT:
+		moved += m.delivered[good]
+	check(moved > 100.0 and m.delivered[Industry.ORE] > 0.0, "they carry goods, ore and all (%.0f crates in 20 minutes)" % moved)
+
+	# What a ship is carrying never arrives if it is lost.
+	var got: Array[float] = []
+	for robbed: bool in [false, true]:
+		var one := Economy.new(5)
+		var h: Market.Ship = one.market.ships.values().filter(func(s: Market.Ship) -> bool: return s.job == Market.Job.FREIGHTER)[0]
+		one.market.ships = {h.id: h}
+		one.market._queue.clear()
+		one.market._set_off(h, -1, "kestrel", -1, "picket")
+		h.good = Industry.FOOD
 		h.load = 16
-		one.stock["picket"][0] = 20.0
-	fair.trade._deliver(fair.trade.haulers[0], fair)
-	robbed.trade.lose(robbed.trade.haulers[0], robbed)
-	check(robbed.price("picket", 0) > fair.price("picket", 0), "a lost load leaves its destination dearer")
+		one.stock["picket"][Industry.FOOD] = 20.0
+		if robbed:
+			one.trade.lose(h, one)
+		one.market._rng.seed = 3
+		one.market._fly(h.duration + 4.0)
+		got.append(one.stock["picket"][Industry.FOOD])
+		if robbed:
+			check(one.market.ships.is_empty(), "a lost ship is gone")
+			one.market._fly(Market.REPLACE)
+			check(one.market.ships.size() == 1, "until its owner has another")
+	check(got[0] == 36.0 and got[1] == 20.0, "its load arrives, or never does (%.0f, %.0f)" % [got[0], got[1]])
 
 	main.restart()
 	await process_frame
@@ -1499,10 +1523,11 @@ func _test_trade(main: Node, c: Controls) -> void:
 
 	# One that gets away tells on you.
 	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
-	h = t.haulers[1]
-	h.state = Trade.State.ROUTE
+	h = _runner(main.economy)
 	h.grudge = true
-	h.progress = 0.999
+	main.economy.market._set_off(h, main.economy.system, "kestrel", main.economy.system, "picket")
+	h.duration = 0.5
+	main.economy.market._wake(h, main.economy.market.clock + 0.5)
 	for i in 60:
 		main._physics_process(1.0 / 60.0)
 	check(main.economy.law.fine == Law.ASSAULT_FINE, "a hauler you only shot reports you when it gets in")
@@ -1511,21 +1536,20 @@ func _test_trade(main: Node, c: Controls) -> void:
 	main.economy.law.fine = 0
 	h = _jumped(main)
 	h.wait = 0.01
-	t._rng.seed = 1
-	var due: String = h.to
-	var good: int = h.good
-	var shelf: float = main.economy.stock[due][good]
-	var name := h.name
+	var losses: int = main.economy.market.lost
 	for i in 5:
 		main._physics_process(1.0 / 60.0)
 	check(h.state != Trade.State.ATTACKED and not system.marked, "ignore the call and it is decided without you")
-	check(h.name == name or main.economy.stock[due][good] <= shelf + 1.0, "either it got away, or the goods never arrive")
+	check(h.gone == (main.economy.market.lost > losses), "it gets away, or is lost with its load")
 
 	h = _jumped(main)
 	main.economy.save("user://test_trade.cfg")
 	var again := Economy.new(9)
 	again.load_save("user://test_trade.cfg")
-	check(again.trade.haulers[0].name == h.name and again.trade.haulers[0].state == Trade.State.ROUTE, "haulers are saved")
+	again.system = main.economy.system
+	again.join(Market.new(main.atlas))
+	var same := again.market.ships.values().filter(func(o: Market.Ship) -> bool: return o.name == h.name and o.home == h.home and o.load == 16)
+	check(again.market.ships.size() == main.economy.market.ships.size() and same.size() >= 1, "every ship is saved, load and all")
 	main.restart()
 	await process_frame
 
