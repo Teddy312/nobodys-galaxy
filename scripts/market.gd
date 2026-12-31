@@ -22,6 +22,9 @@ const LOSS := 0.004           ## share of runs that never arrive: pirates and ba
 const WAR_LOSS := 0.02        ## and where there is war or a den
 const REPLACE_PRICE := 5.0    ## what a power pays for a new civilian ship
 const RAID_LOSS := 0.25       ## and where a war party is hunting
+const MAYDAY_CHANCE := 0.5       ## a raid on a trader where you are reaches you this often
+const STRIKE_FIRST := 0.25       ## pirates catch a ship this far along its run, or later,
+const STRIKE_LAST := 0.75        ## but no later than this
 const REPLACE := 600.0        ## seconds until an owner has a new ship flying
 const BUCKET := 2.0           ## ships due within this many seconds are seen to together
 const NAMES := ["AMBER", "GANNET", "PLODDER", "SECOND WIFE", "OXEN", "THRIFT", "MULE", "JUNIPER",
@@ -113,6 +116,8 @@ var delivered := PackedFloat64Array()
 var clock := 0.0
 var ships := {}                  ## id -> Ship
 var reports: Array[Ship] = []    ## ships that got in and reported you
+var listening := false           ## you are flying and no other call is open
+var calls: Array[Ship] = []      ## raided ships calling you, for Trade to take up
 var lost := 0                    ## ships lost, ever
 var yard_count := {}             ## power -> shipyards it holds
 var _asked := {}                 ## power -> units its yards asked for this turn
@@ -291,6 +296,7 @@ func tick(delta: float, here: int) -> void:
 
 ## The game was closed, or hours are being skipped.
 func away(seconds: float) -> void:
+	listening = false
 	for i in int(clampf(seconds, 0.0, AWAY_LONGEST) / AWAY_STEP):
 		step(AWAY_STEP)
 
@@ -884,15 +890,13 @@ func _arrive(ship: Ship) -> void:
 	if ship.state == Trade.State.PORT:
 		_plan(ship)
 		return
-	# A captain who has seen it all is harder to catch.
-	var skill := 1.0 if not ship.mine else 0.5 if ship.runs >= Industry.VETERAN else 0.7 if ship.runs >= Industry.ABLE else 1.0
-	var guard: Array = _escorts(ship) if ship.mine else []
-	if _rng.randf() < _risk(ship) * skill * pow(0.35, guard.size()):
-		# Half the time it is the escort that pays for it.
-		if not guard.is_empty() and _rng.randf() < 0.5:
-			lose(guard[0])
-		else:
-			lose(ship)
+	var end := ship.started + ship.duration
+	if ship.due < end - 0.5:
+		# Part of the way along: this is where pirates would catch it.
+		if _raid(ship):
+			return
+		if clock < end:
+			_wake(ship, maxf(end, clock + BUCKET))
 			return
 	var system := ship.dest
 	var port := ship.port
@@ -935,6 +939,31 @@ func _arrive(ship: Ship) -> void:
 	_wake(ship, clock + (_rng.randf_range(40.0, 110.0) if system == player_at else _rng.randf_range(10.0, 30.0)))
 
 
+## The one roll of a run against pirates. True when it goes no further for now:
+## lost, or stopped and calling you.
+func _raid(ship: Ship) -> bool:
+	# A captain who has seen it all is harder to catch.
+	var skill := 1.0 if not ship.mine else 0.5 if ship.runs >= Industry.VETERAN else 0.7 if ship.runs >= Industry.ABLE else 1.0
+	var guard: Array = _escorts(ship) if ship.mine else []
+	if _rng.randf() >= _risk(ship) * skill * pow(0.35, guard.size()):
+		return false
+	# Half the time it is the escort that pays for it.
+	if not guard.is_empty() and _rng.randf() < 0.5:
+		lose(guard[0])
+		return false
+	if listening and calls.is_empty() and not ship.mine and visible(player_at).has(ship) and _rng.randf() < MAYDAY_CHANCE:
+		stop(ship)
+		calls.append(ship)
+	else:
+		lose(ship)
+	return true
+
+
+## When a ship just set off next needs seeing to: where pirates would catch it.
+func _wake_on_run(ship: Ship) -> void:
+	_wake(ship, clock + ship.duration * _rng.randf_range(STRIKE_FIRST, STRIKE_LAST))
+
+
 func _risk(ship: Ship) -> float:
 	if raided.has(ship.dest) or raided.has(ship.sys):
 		return RAID_LOSS
@@ -960,7 +989,7 @@ func _set_off(ship: Ship, sys: int, from: String, dest: int, to: String, extra :
 		ship.duration += _rng.randf_range(LEG_MIN, LEG_MAX) + HOP * _gates_between(sys, dest)
 	ship.state = Trade.State.ROUTE
 	_index(ship)
-	_wake(ship, clock + ship.duration)
+	_wake_on_run(ship)
 	if ship.mine and ship.order != Order.ESCORT:
 		# Its escorts leave with it, and arrive with it.
 		for other: Ship in _escorts(ship):
@@ -977,7 +1006,7 @@ func _set_off(ship: Ship, sys: int, from: String, dest: int, to: String, extra :
 				other.state = Trade.State.ROUTE
 				other.idle = false
 				_index(other)
-				_wake(other, clock + other.duration)
+				_wake_on_run(other)
 
 
 func _escorts(ship: Ship) -> Array:

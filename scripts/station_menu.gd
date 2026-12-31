@@ -890,7 +890,7 @@ func _draw_job() -> void:
 	if job.kind == "WAR":
 		faction = history.sim.factions[job.size].culture
 	_write(22, y, "%d CREDITS" % job.pay, Holo.GREEN)
-	_write(22, y + 13, "%s REPUTATION +%d" % [Law.SHORT[faction], job.rep], Holo.GREEN)
+	_write(22, y + 13, "%s REPUTATION +%d" % [Faction.NAMES[faction].to_upper(), job.rep], Holo.GREEN)
 	if job.bonus != "":
 		var worth := "  (SELLS FOR %d CR)" % Economy.loot_price(job.bonus) if Economy.loot_price(job.bonus) > 0 else ""
 		_write(22, y + 26, job.extra() + worth, Holo.ORANGE)
