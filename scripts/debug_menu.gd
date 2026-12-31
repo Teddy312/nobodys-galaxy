@@ -8,12 +8,13 @@ const ENABLED := true
 const MONEY := [1000, 10000, 100000]
 const SKY_RATES := [1.0, 100.0, 1000.0, 10000.0, 100000.0]
 const GAME_RATES := [1.0, 2.0, 4.0]
-const PANEL := Rect2(14, 220, 332, 494)
+const PANEL := Rect2(14, 186, 332, 528)
 
 var game: Main
 var shown := false
 var note := ""
 var confirming := false              ## asking before the galaxy is reset
+var frames := false                  ## the frame counter, on every screen
 var month_length := History.MONTH   ## for as long as the game stays open
 
 
@@ -35,6 +36,10 @@ func art_origin() -> Vector2:
 ## Under TUNE, in the top left corner.
 func button_rect() -> Rect2:
 	return Rect2(4, game.controls.top_row() + 66, 40, 17)
+
+
+static func frames_rect() -> Rect2:
+	return Rect2(24, 214, 312, 28)
 
 
 static func money_rect(i: int) -> Rect2:
@@ -110,6 +115,11 @@ static func cancel_rect() -> Rect2:
 	return Rect2(60, 490, 240, 40)
 
 
+## The top left corner, which every screen leaves free.
+func counter_rect() -> Rect2:
+	return Rect2(4, game.controls.top_row() + 4, 49, 15)
+
+
 ## The button keeps out of the way while another screen is up.
 func _button_shown() -> bool:
 	return not (shown or game.star_map.shown or game.system_map.shown or game.place_list.shown or game.job_list.shown or game.controls.tuning_open)
@@ -161,6 +171,9 @@ func press(art: Vector2) -> void:
 		confirming = true
 	elif hit.call(close_rect()):
 		close()
+	elif hit.call(frames_rect()):
+		frames = not frames
+		note = ""
 	elif hit.call(fill_rect()):
 		fill_up()
 	elif hit.call(armour_rect()):
@@ -351,10 +364,18 @@ func _heading(y: float, text: String) -> void:
 	Pixel.text(self, Vector2(24, y), text, 1, Holo.ORANGE)
 
 
+func _draw_counter() -> void:
+	if not frames:
+		return
+	Pixel.plate(self, counter_rect(), Color(Holo.GLASS, 0.85), Holo.DIM, Holo.INK)
+	Pixel.centred(self, counter_rect().get_center(), "%d FPS" % Engine.get_frames_per_second(), 1, Holo.GREEN)
+
+
 func _draw() -> void:
 	var s := art_scale()
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	if not shown:
+		_draw_counter()
 		if _button_shown():
 			_button(button_rect(), "DEBUG", game.sky_rate != 1.0 or Engine.time_scale != 1.0 or game.combat.invulnerable or month_length != History.MONTH)
 		return
@@ -367,8 +388,11 @@ func _draw() -> void:
 		Pixel.centred(self, Vector2(180, 386), "THIS CANNOT BE UNDONE.", 1, Holo.RED)
 		_button(confirm_rect(), "YES, RESET EVERYTHING", true)
 		_button(cancel_rect(), "NO, KEEP MY GAME")
+		_draw_counter()
 		return
-	Pixel.centred(self, Vector2(180, 232), "DEBUG MENU", 2, Holo.LIGHT)
+	_draw_counter()
+	Pixel.centred(self, Vector2(180, 198), "DEBUG MENU", 2, Holo.LIGHT)
+	_button(frames_rect(), "FRAME COUNTER: %s" % ("ON" if frames else "OFF"), frames)
 	_heading(250, "MONEY: %d CR" % game.economy.credits)
 	for i in MONEY.size():
 		_button(money_rect(i), "+%d" % MONEY[i])

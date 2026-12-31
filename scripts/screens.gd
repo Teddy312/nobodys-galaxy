@@ -72,21 +72,19 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 		on.draw_line(p[0], p[1], Color(blip[1], 0.45), 1)
 		on.draw_rect(Rect2(p[1] - Vector2(dot, dot) / 2.0, Vector2(dot, dot)), blip[1])
 	on.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -4), c + Vector2(3, 3), c + Vector2(-3, 3)]), Holo.CREAM)
-	Pixel.centred(on, Vector2(c.x, size.y - 11), "500M", 1, Holo.GREEN)
 
 
 ## Where the course goes.
 static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy, cruise: Cruise) -> void:
 	clear(on, size)
 	var to: String = cruise.target if cruise.active() else economy.usual_course()
-	label(on, 3, "NAV", "COURSE", size)
 	Pixel.centred(on, Vector2(size.x / 2.0, 22), StarSystem.NAMES[to], 1, Holo.LIGHT)
 	var c := Vector2(size.x / 2.0, 46)
 	on.draw_arc(c, 15, 0, TAU, 24, Holo.ORANGE, 2)
 	on.draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Holo.ORANGE)
 	var distance := flight.position.distance_to(cruise.centre(to))
 	distance -= cruise.system.radius(to)
-	label(on, size.y - 9, "DST", Controls.far(distance), size, Holo.ORANGE, Holo.CREAM)
+	label(on, size.y - 9, "", Controls.far(distance), size, Holo.ORANGE, Holo.CREAM)
 	if cruise.cruising():
 		Pixel.centred(on, Vector2(size.x / 2.0, 67), "ETA %dS" % ceili(cruise.eta(flight.position)), 1, Holo.CYAN)
 
@@ -189,8 +187,6 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			Pixel.text(on, Vector2(58, 30), "%d%%" % ceili(combat.hull), 1, Holo.BLUE)
 			Pixel.text(on, Vector2(58, 44), "SHLD", 1, Holo.ORANGE)
 			Pixel.text(on, Vector2(58, 54), "%d%%" % ceili(combat.shield), 1, Holo.BLUE)
-			Pixel.centred(on, Vector2(size.x / 2.0, 74), "WEAPONS %s" % ("HOT" if armed else "SAFE"), 1,
-				Holo.RED if armed else Holo.GREEN)
 		"MAP":
 			_map(on, Rect2(3, 17, size.x - 6, size.y - 24), flight, space, economy, gps_far)
 		"COMMS":
@@ -203,8 +199,7 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 				_lines(on, [["%s:" % Economy.PORT_SHORT.kestrel, Holo.CYAN], ["DOOR IS OPEN.", Holo.CREAM], ["COME IN SLOW,", Holo.CREAM],
 					["WE DO THE REST.", Holo.CREAM], ["", Holo.BLUE], ["MAX %d M/S" % roundi(Docking.DOCK_SPEED), Holo.ORANGE]])
 			else:
-				_lines(on, [["%s:" % Economy.PORT_SHORT.kestrel, Holo.CYAN], ["SAFE FLIGHT,", Holo.CREAM], ["PILOT.", Holo.CREAM],
-					["", Holo.BLUE], ["CALL WHEN", Holo.BLUE], ["YOU'RE CLOSE.", Holo.BLUE]])
+				_lines(on, [["NO CALLS", Holo.BLUE]])
 		"TRADE":
 			var rows := [["CR %d" % economy.credits, Holo.GREEN], ["HOLD %d/%d" % [economy.used(), economy.hold()], Holo.ORANGE]]
 			for i in Economy.GOODS.size():
@@ -219,14 +214,16 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 				elif job.size > 0:
 					tag += " %d" % job.size
 				rows.append([tag, Holo.CYAN])
-			for h in economy.trade.haulers:
-				if h.state == Trade.State.ROUTE:
-					rows.append([h.name, Holo.BLUE])
-					rows.append([" %s>%s" % [Economy.GOODS[h.good][0].left(5), Economy.place_name(h.to).left(4)], Holo.BLUE])
 			_lines(on, rows.slice(0, 8))
 		"FLEET":
-			_lines(on, [["FLEET: 1", Holo.ORANGE], ["> THIS SHIP", Holo.CREAM], ["", Holo.BLUE],
-				["CAPTAINS", Holo.BLUE], ["COME LATER.", Holo.BLUE]])
+			var rows := [["> THIS SHIP", Holo.CREAM]]
+			for ship: Market.Ship in economy.market.own_ships():
+				var doing := "WAITING"
+				if ship.state != Trade.State.PORT:
+					doing = "TO %s" % economy.market.atlas.stars[ship.dest].name.to_upper()
+				rows.append([ship.name.left(14), Holo.CREAM])
+				rows.append([" " + doing.left(13), Holo.BLUE])
+			_lines(on, rows.slice(0, 8))
 
 
 static func _lines(on: CanvasItem, rows: Array) -> void:

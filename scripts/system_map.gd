@@ -483,7 +483,6 @@ func _draw() -> void:
 	draw_rect(Rect2(0, minf(top, 0.0), 360, view.position.y - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 1.0))
 	draw_rect(Rect2(0, view.end.y, 360, 780 - view.end.y), Color(0.015, 0.025, 0.07, 1.0))
 	Pixel.centred(self, Vector2(180, _top() + 18), atlas.stars[viewing].name.to_upper(), 2, Holo.LIGHT)
-	Pixel.centred(self, Vector2(180, _top() + 36), "TAP ANYTHING TO SET THE GPS. DRAG TO LOOK.", 1, Holo.BLUE)
 	_draw_info(picked)
 	_button(back_rect(), "STAR MAP")
 	_button(close_rect(), "CLOSE")

@@ -89,7 +89,6 @@ func _draw() -> void:
 	var top := -origin.y / s
 	draw_rect(Rect2(0, minf(top, 0.0), 360, 780 - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 0.97))
 	Pixel.centred(self, Vector2(180, _top() + 20), "TELEPORT" if teleporting else "THIS SYSTEM", 2, Holo.LIGHT)
-	Pixel.centred(self, Vector2(180, _top() + 36), "TAP A PLACE TO GO THERE AT ONCE" if teleporting else "TAP A PLACE TO SET YOUR COURSE", 1, Holo.BLUE)
 	for i in _rows.size():
 		var place: String = _rows[i]
 		var r := row_rect(i)

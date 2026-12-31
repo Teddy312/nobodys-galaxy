@@ -172,7 +172,6 @@ func _draw() -> void:
 	Pixel.centred(self, Vector2(180, _top() + 38), "%d OF %d TAKEN" % [jobs.size(), Economy.MAX_JOBS], 1, Holo.BLUE)
 	if jobs.is_empty():
 		Pixel.centred(self, Vector2(180, _top() + 90), "NO JOBS YET.", 2, Holo.CREAM)
-		Pixel.centred(self, Vector2(180, _top() + 114), "PICK ONE UP ON A STATION'S JOB BOARD.", 1, Holo.BLUE)
 	for i in jobs.size():
 		var job := jobs[i]
 		var r := card_rect(i)

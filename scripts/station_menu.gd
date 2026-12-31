@@ -213,21 +213,12 @@ func news_rows() -> Array:
 	massing = massing.filter(func(f: Dictionary) -> bool: return history.hops(here_now, f.star) <= 12)
 	massing.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return history.hops(here_now, a.star) < history.hops(here_now, b.star))
 	if not massing.is_empty():
-		rows.append({"heading": "FLEETS MASSING (TAP TO SEE)"})
+		rows.append({"heading": "FLEETS MASSING"})
 		for f: Dictionary in massing.slice(0, 5):
 			var far := history.hops(here_now, f.star)
 			var line := "%s: %s ON %s, %s" % [atlas.stars[f.star].name.to_upper(), side_name.call(f.att), side_name.call(f.def),
 				"HERE" if far == 0 else "%d GATE%s" % [far, "" if far == 1 else "S"]]
 			rows.append({"war": line, "at": f.star, "colour": history.colour(f.att)})
-			for side: Array in [["SENDS", f.att, f.att_ships], ["HAS", f.def, f.def_ships]]:
-				rows.append({"war": "  %s %s %s" % [side_name.call(side[1]), side[0], _fleet_words(side[2])],
-					"colour": history.colour(side[1])})
-	rows.append({"heading": "NAVIES (CAPITAL, FRIGATE, CORVETTE)"})
-	for f: Faction in history.sim.factions:
-		if f.alive:
-			var has := history.navy(f.id)
-			rows.append({"war": "%s: %d, %d, %d%s" % [side_name.call(f.id), has[2], has[1], has[0],
-				"  YARDS SHORT" if f.supply < 0.7 else ""], "colour": history.colour(f.id)})
 	rows.append({"heading": "NEWS"})
 	if history.news.is_empty():
 		rows.append({"war": "NOTHING HAS REACHED US YET.", "colour": Holo.BLUE})
@@ -246,10 +237,6 @@ func news_rows() -> Array:
 		when += ", HERE" if away == 0 else ", %d GATE%s AWAY" % [away, "" if away == 1 else "S"]
 		rows.append({"item": item, "lines": _wrap(item.text, 50), "when": when})
 	return rows
-
-
-static func _fleet_words(count: Array) -> String:
-	return "%d CAP, %d FRIG, %d CORV" % [count[2], count[1], count[0]]
 
 
 ## Something new has been heard: lay the news out again.
@@ -312,17 +299,17 @@ func open(news: Array = []) -> void:
 	if not news.is_empty():
 		_say(who["chief"], news.slice(0, 3))
 	elif economy.jobs.any(economy.can_complete):
-		_say(who["chief"], ["JOB READY TO HAND IN.", "OPEN THE JOB BOARD."])
+		_say(who["chief"], ["YOUR JOB CAN BE HANDED IN."])
 	elif combat.hull < 100.0 or combat.ammo < Combat.MISSILES:
-		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES. TAP MECHANIC AND I'LL", "PATCH HER UP."])
+		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES."])
 	elif docking.system.sites.has("front"):
-		_say(who["chief"], ["WAR FLEETS ARE GATHERING IN", "THIS SYSTEM. LAUNCH AND PICK", "THEM FROM YOUR PLACE LIST."])
+		_say(who["chief"], ["WAR FLEETS ARE GATHERING IN", "THIS SYSTEM."])
 	elif StarSystem.outpost(here()):
 		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES[here()], "NOT MUCH, BUT THE ORE'S CHEAP."])
 	elif not latest.is_empty():
 		_say(who["chief"], ["NEWS FROM THE RUN:"] + _wrap(latest[-1]))
 	else:
-		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES[here()], "YOU'RE ON PAD %02d. LAUNCH" % (docking.pad + 1), "WHEN YOU'RE READY."])
+		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES[here()]])
 	queue_redraw()
 
 
@@ -708,19 +695,13 @@ func _draw() -> void:
 			_draw_jobs()
 		"YOUR SHIP":
 			_draw_ship()
-		"GALAXY NEWS":
-			_write(22, 270, "TAP A HEADLINE TO SEE WHERE.", Holo.CYAN)
 		"COMPANY":
 			_write(22, 270, note, Holo.CYAN)
 
 	Pixel.plate(self, LAUNCH_HIT, Color("#b8551a"), Color("#ffb340"), Color("#5a2408"))
 	Pixel.centred(self, LAUNCH_HIT.get_center(), "LAUNCH" if page == "" else "BACK", 3, Holo.CREAM)
 
-	# A frame counter, to judge how this test runs on the phone.
-	var fps := "%d FPS  %d SHIPS MOVING" % [Engine.get_frames_per_second(), docking.traffic.moving()]
 	var top := Vector2(180, maxf(-art_origin().y / s, 0.0) + 56)
-	Pixel.plate(self, Rect2(top - Vector2(84, 9), Vector2(168, 18)), Color(Holo.GLASS, 0.75), Holo.DIM, Holo.INK)
-	Pixel.centred(self, top, fps, 1, Holo.GREEN)
 	var cry := economy.trade.mayday()
 	if cry != null:
 		var at := top + Vector2(0, 22)
@@ -774,12 +755,8 @@ func _draw_market() -> void:
 		_write(198, y, str(economy.cargo[i]), Holo.ORANGE if economy.cargo[i] > 0 else Holo.DIM)
 		_button(buy_rect(i), "BUY", economy.used() < economy.hold() and economy.credits >= mine and economy.stock[here()][i] >= 1.0)
 		_button(sell_rect(i), "SELL %d" % economy.sell_price(here(), i), economy.cargo[i] > 0)
-	_write(22, 624, "HOLD %d/%d   %d AT A TAP" % [economy.used(), economy.hold(), Economy.LOT], Holo.ORANGE)
-	_write(22, 638, "GREEN IS MADE HERE, ORANGE IS WANTED", Holo.DIM)
-	var foot: String = "STIMS: ILLEGAL AT %s." % Economy.PORT_SHORT.kestrel
-	if economy.war > 0.0:
-		foot = "WAR PRICES. THE FLEETS ARE BUYING."
-	_write(22, 652, note if note != "" else foot, Holo.CYAN)
+	_write(22, 624, "HOLD %d/%d" % [economy.used(), economy.hold()], Holo.ORANGE)
+	_write(22, 644, note, Holo.CYAN)
 
 
 func _draw_jobs() -> void:
@@ -859,22 +836,22 @@ func _describe(job: Economy.Job) -> Array:
 	var station := _turn_in_name(job)
 	match job.kind:
 		"HAUL":
-			return ["A TRADER NEEDS %d CRATES TAKEN TO %s. THEY TAKE UP ROOM IN YOUR HOLD UNTIL YOU HAND THEM OVER." % [job.size, station],
+			return ["A TRADER NEEDS %d CRATES TAKEN TO %s." % [job.size, station],
 				"DOCK AT %s AND COMPLETE THE JOB THERE." % station]
 		"RUSH":
-			return ["THE CLINIC AT %s IS OUT OF MEDICINE. IT HAS TO BE THERE BEFORE THE CLOCK RUNS OUT." % station,
+			return ["THE CLINIC AT %s IS OUT OF MEDICINE." % station,
 				"DOCK AT %s IN TIME AND COMPLETE THE JOB THERE." % station]
 		"HUNT":
 			var where: String = Economy.PORT_SHORT.get(Economy.other(job.from), "THE OUTPOST")
-			return ["PIRATES ARE PREYING ON THE RUN TO %s. GET CLEAR OF THE STATIONS, ARM YOUR GUNS AND THEY WILL COME." % where,
+			return ["PIRATES ARE PREYING ON THE RUN TO %s." % where,
 				"DESTROY THEM, THEN REPORT BACK TO %s." % station]
 		"SCAN":
-			return ["SURVEYORS WANT FRESH READINGS OF %s. FLY THERE AND KEEP YOUR NOSE ON IT WHILE THE SCANNER WORKS." % job.target_name,
+			return ["SURVEYORS WANT FRESH READINGS OF %s." % job.target_name,
 				"SCAN %s, THEN BRING THE DATA BACK TO %s." % [job.target_name, station]]
 	if job.kind == "WAR":
-		return ["%s IS MASSING ITS FLEET AT %s AND WANTS EXPERIENCED PILOTS. THE MAIN FLEETS WILL NOT WAIT FOR EVER." % [job.target_name, job.place],
+		return ["%s IS MASSING ITS FLEET AT %s AND WANTS EXPERIENCED PILOTS." % [job.target_name, job.place],
 			"SET OUT FOR %s, FLY TO THE WAR FLEETS AND DRIVE OFF THE ENEMY'S FIGHTERS. THE FLEET PAYS ON THE SPOT." % job.place]
-	return ["A CARGO POD WAS LOST OVER %s. SOMEONE WANTS IT BACK AND IS NOT SAYING WHAT IS INSIDE." % job.target_name,
+	return ["A CARGO POD WAS LOST OVER %s. SOMEONE WANTS IT BACK." % job.target_name,
 		"FLY INTO THE POD TO PICK IT UP, THEN BRING IT BACK TO %s." % station]
 
 

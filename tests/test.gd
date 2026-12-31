@@ -2125,6 +2125,14 @@ func _test_debug(main: Node, c: Controls) -> void:
 	e.law.fine = 400
 	menu.press(DebugMenu.bounty_rect().get_center())
 	check(not e.law.wanted(), "bounties are cleared")
+	menu.press(DebugMenu.frames_rect().get_center())
+	check(menu.frames, "the frame counter can be switched on")
+	menu.press(DebugMenu.close_rect().get_center())
+	await process_frame
+	check(menu.frames and not menu.shown, "and stays on with the menu shut")
+	menu.press(menu.button_rect().get_center())
+	menu.press(DebugMenu.frames_rect().get_center())
+	check(not menu.frames, "and off again")
 
 	# The sky runs fast, a day can be skipped, and today comes back.
 	var system: StarSystem = main.docking.system
