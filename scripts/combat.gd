@@ -336,7 +336,7 @@ func close_battle() -> void:
 func _war_step() -> void:
 	if not battle:
 		return
-	if joined != 0 and not won and lost <= 0.0 and not pirates.any(func(p: Pirate) -> bool: return p.side != 0):
+	if joined != 0 and _waves <= WAR_WAVES.size() and lost <= 0.0 and not pirates.any(func(p: Pirate) -> bool: return p.side != 0):
 		if _waves < WAR_WAVES.size():
 			for i in WAR_WAVES[_waves]:
 				pirates.append(_war_fighter(3 - joined, i))
@@ -345,6 +345,8 @@ func _war_step() -> void:
 			say("MORE OF THEM COMING IN")
 			events.append(["wave", _war_at])
 		else:
+			# Counted past the last wave, so the fight is only won once.
+			_waves += 1
 			won = true
 			say("THEY ARE BREAKING OFF!", 4.0)
 	_pick_targets()

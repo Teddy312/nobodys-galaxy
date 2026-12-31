@@ -1945,11 +1945,11 @@ func _war_fleets(main: Node) -> void:
 	var home: int = e.system
 	for p: String in e.boards:
 		e.boards[p].fill(e.boards[p][0])
-	var calm := e.price("kestrel", 3)
 	h.sim.fleets.clear()
 	for f in h.sim.factions:
 		f.wars.clear()
 	main._update_war()
+	var calm := e.price("kestrel", 3)
 	check(main.front.is_empty() and e.war == 0.0 and not main.docking.system.sites.has("front"), "in peace there are no war fleets")
 	check(h.stage_war(home, e.clock), "a war can be staged here")
 	main._update_war()
@@ -1989,6 +1989,11 @@ func _war_fleets(main: Node) -> void:
 		for i in 3:
 			main._physics_process(1.0 / 60.0)
 	check(e.credits >= money + job.pay and not e.jobs.has(job), "winning pays the contract")
+	var paid: int = e.credits
+	var thanks: float = e.law.standing[h.sim.factions[job.size].culture]
+	for i in 120:
+		main._physics_process(1.0 / 60.0)
+	check(e.credits == paid and e.law.standing[h.sim.factions[job.size].culture] == thanks, "and pays only once")
 	check(e.law.standing[h.sim.factions[job.size].culture] > standing and not e.law.wanted(), "and earns their thanks, not a bounty")
 	var fleet: GalaxySim.Fleet = h._fleet(job.serial)
 	check(fleet.aid_att + fleet.aid_def > 0.0 and fleet.arrives == h.sim.month + 1, "it tips the main battle, which follows")
