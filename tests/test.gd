@@ -261,6 +261,7 @@ func _run_all() -> void:
 	_test_real_ships(main)
 	_test_economy()
 	_test_market()
+	_test_warships()
 	await _test_loop(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
@@ -784,6 +785,41 @@ func _test_market() -> void:
 	again.unpack(kept)
 	var home: int = atlas.home()
 	check(absf(again.shelf(home, "kestrel")[0] - whole.shelf(home, "kestrel")[0]) < 0.01, "shelves are saved")
+
+
+func _test_warships() -> void:
+	var atlas := Atlas.new(11)
+	var h := History.new(atlas)
+	h.begin(0.0)
+	var market := Market.new(atlas)
+	market.history = h
+	market.ships.clear()
+	h.yards = true
+	var sim := atlas.sim
+	var f: Faction = sim.factions[atlas.holder(atlas.home())]
+	check(f.navy.size() > 0 and absf(Warship.total(f.navy) - f.ships) < 0.01, "a navy is so many ships, each built somewhere")
+	var yard := market.yard(atlas.home())
+	check(yard != null, "home has a shipyard")
+	f.build_rate = 100.0
+	for good: int in Industry.WARSHIP:
+		yard.stock[good] = 0.0
+	var had := f.navy.size()
+	market._build(market.systems[atlas.home()], 30.0)
+	check(f.navy.size() == had and market.yard_short(atlas.home()) >= 0, "with no goods, no warship is built")
+	for good: int in Industry.WARSHIP:
+		yard.stock[good] = 10000.0
+	market._build(market.systems[atlas.home()], 30.0)
+	check(f.navy.size() > had and yard.stock[Industry.HULL] < 10000.0, "given them, the yard builds (%d ships)" % (f.navy.size() - had))
+	check(f.navy[-1].yard == atlas.home(), "and the ship remembers where")
+	var total := h.navy(f.id)
+	var saved := sim.to_state()
+	sim.from_state(saved)
+	check(h.navy(f.id) == total, "navies are saved ship by ship")
+	saved.erase("navies")
+	saved.erase("hulls")
+	sim.from_state(saved)
+	check(absf(Warship.total(sim.factions[f.id].navy) - sim.factions[f.id].ships) < 0.01 and sim.factions[f.id].navy.size() > 0,
+		"an older save's numbers become ships")
 
 
 func _test_loop(main: Node, c: Controls) -> void:
@@ -2201,8 +2237,14 @@ func _war_fleets(main: Node) -> void:
 	for i in 30:
 		main._physics_process(1.0 / 60.0)
 	var k: Combat = main.combat
-	check(k.battle and k.hulls.size() == 6, "arriving, you find two fleets")
-	check(k.joined != 0 and k.pirates.size() == 4 and k.allies.size() == 4, "your contract puts you on its side")
+	var big := 0
+	for force: Array in [main.fighting_for.att_ships, main.fighting_for.def_ships]:
+		big += mini(force[2], 2) + mini(force[1], 4)
+	check(k.battle and k.hulls.size() == big and big > 0, "arriving, you find two fleets, as big as they are (%d big ships)" % big)
+	check(k.joined != 0 and k.pirates.size() >= 1 and k.allies.size() >= 1, "your contract puts you on its side")
+	var enemy: int = main.fighting_for.def if k.joined == 1 else main.fighting_for.att
+	var enemy_had: int = h.navy(enemy)[Warship.Kind.CORVETTE]
+	var enemy_flying := k.pirates.size()
 	var money: int = e.credits
 	var standing: float = e.law.standing[h.sim.factions[job.size].culture]
 	for wave in 2:
@@ -2219,6 +2261,8 @@ func _war_fleets(main: Node) -> void:
 		main._physics_process(1.0 / 60.0)
 	check(e.credits == paid and e.law.standing[h.sim.factions[job.size].culture] == thanks, "and pays only once")
 	check(e.law.standing[h.sim.factions[job.size].culture] > standing and not e.law.wanted(), "and earns their thanks, not a bounty")
+	check(h.navy(enemy)[Warship.Kind.CORVETTE] == maxi(enemy_had - enemy_flying, 0),
+		"and the fighters shot down are gone from their navy (%d corvettes, then %d)" % [enemy_had, h.navy(enemy)[0]])
 	var fleet: GalaxySim.Fleet = h._fleet(job.serial)
 	check(fleet.aid_att + fleet.aid_def > 0.0 and fleet.arrives == h.sim.month + 1, "it tips the main battle, which follows")
 	check(k.countdown < 0.0 and not k.fighting(), "no pirates follow")
@@ -2232,6 +2276,9 @@ func _war_fleets(main: Node) -> void:
 	h.sim.fleets.clear()
 	h.stage_war(home, e.clock)
 	main._update_war()
+	# Measured from the fleets: out by the far worlds a metre is too fine for the
+	# numbers that measure from the sun.
+	main._shift(main.docking.system.reframe("front"))
 	main.flight.position = main.docking.system.local("front") + Vector3(0, 0, 500)
 	for i in 5:
 		main._physics_process(1.0 / 60.0)

@@ -30,7 +30,8 @@ class Fleet:
 	var from: int            ## star id it left from
 	var left: int            ## month
 	var arrives: int         ## month
-	var ships: float
+	var ships: float         ## what `hulls` count for
+	var hulls: Array[Warship] = []
 	var id := 0
 	var aid_att := 0.0       ## what the player has added to the attack, as a share
 	var aid_def := 0.0       ## and to the defence
@@ -54,6 +55,10 @@ var map := GalaxyMap.new()
 var factions: Array[Faction] = []
 var fleets: Array[Fleet] = []
 var fleet_no := 0
+var ship_no := 0
+## In the game you play, the shipyards are ports that have to be fed with goods, and
+## they build the warships (see Market). Otherwise the sim builds them by itself.
+var yards_outside := false
 var month := 0
 ## Off in the game you play: nobody settles or leaves a system, so every station stays
 ## where it is and only the borders move.
@@ -113,6 +118,8 @@ func _settle_bubble() -> void:
 				best = s
 		f.capital = best
 		factions.append(f)
+		for i in 22:
+			_commission(f, f.capital)
 	# Factions take turns claiming the nearest free system, so each starts with
 	# the same number in one piece.
 	for f in factions:
@@ -207,20 +214,111 @@ func _economy(f: Faction, own: Array) -> void:
 	var upkeep := (f.ships + f.away) * 0.10 + f.hired * 0.45
 	f.money -= upkeep
 	var fleet := f.ships + f.away
+	f.build_rate = 0.0
 	if fleet < limit and f.money > 20.0:
-		var build := minf(limit - fleet, 0.25 + mined * 0.035)
-		f.ships += build
-		f.money -= build * 1.5
+		f.build_rate = minf(limit - fleet, 0.25 + mined * 0.035)
+		if not yards_outside:
+			build(f, f.build_rate * f.supply, _yard(f, own))
 	elif fleet > limit:
-		f.ships = maxf(0.0, f.ships - (fleet - limit) * 0.03)
+		_scrap(f, (fleet - limit) * 0.03)
 	if f.hired > 0.0 and f.money < 0.0:
 		_log(2, "desert", "%s runs out of money and its hired fleets go home." % _the(f), f.capital)
 		f.hired = 0.0
 	if f.money < 0.0:
-		f.ships *= 0.985
+		_scrap(f, f.ships * 0.015)
 		f.money = 0.0
 	f.money = minf(f.money, 1500.0)
 	f.peak = maxi(f.peak, own.size())
+
+
+## -- warships -----------------------------------------------------------------
+
+## Work done at a yard, in strength. A ship is commissioned when enough has gone
+## into it, and it costs its owner money as well.
+func build(f: Faction, points: float, at: int) -> void:
+	f.points += points
+	f.money = maxf(f.money - points * 1.5, 0.0)
+	while f.points >= Warship.STRENGTH[Warship.PATTERN[f.built % Warship.PATTERN.size()]]:
+		f.points -= Warship.STRENGTH[Warship.PATTERN[f.built % Warship.PATTERN.size()]]
+		_commission(f, at)
+
+
+func _commission(f: Faction, at: int) -> void:
+	var s := Warship.new()
+	ship_no += 1
+	s.id = ship_no
+	s.kind = Warship.PATTERN[f.built % Warship.PATTERN.size()]
+	s.yard = at
+	s.month = month
+	f.built += 1
+	f.navy.append(s)
+	f.ships += Warship.STRENGTH[s.kind]
+
+
+## Where a ship is built when the sim does the building.
+func _yard(f: Faction, own: Array) -> int:
+	return f.capital if own.is_empty() else (own[f.built % own.size()] as GalaxyMap.Star).id
+
+
+## Removes ships counting for about `amount` from a list, picked by chance, and
+## returns what they counted for. A part of a ship is a chance of losing it whole.
+func _sink(f: Faction, list: Array[Warship], amount: float) -> float:
+	var gone := 0.0
+	while amount - gone > 0.001 and not list.is_empty():
+		var i := rng.randi() % list.size()
+		var worth: float = Warship.STRENGTH[list[i].kind]
+		if worth > amount - gone and rng.randf() >= (amount - gone) / worth:
+			break
+		list.remove_at(i)
+		gone += worth
+		f.lost += 1
+	return gone
+
+
+## Sinks up to `number` corvettes from a list and returns what they counted for.
+func strike(f: Faction, list: Array[Warship], number: int) -> float:
+	var gone := 0.0
+	for i in range(list.size() - 1, -1, -1):
+		if number <= 0:
+			break
+		if list[i].kind == Warship.Kind.CORVETTE:
+			list.remove_at(i)
+			gone += Warship.STRENGTH[Warship.Kind.CORVETTE]
+			number -= 1
+			f.lost += 1
+	return gone
+
+
+## Ships counting for `amount`, taken out of a faction's home navy.
+func _detach(f: Faction, amount: float) -> Array[Warship]:
+	var out: Array[Warship] = []
+	var got := 0.0
+	var order := range(f.navy.size())
+	for i in range(order.size() - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var keep: int = order[i]
+		order[i] = order[j]
+		order[j] = keep
+	var take := {}
+	for i: int in order:
+		var worth: float = Warship.STRENGTH[f.navy[i].kind]
+		if worth * 0.5 <= amount - got:
+			take[i] = true
+			got += worth
+	var kept: Array[Warship] = []
+	for i in f.navy.size():
+		if take.has(i):
+			out.append(f.navy[i])
+		else:
+			kept.append(f.navy[i])
+	f.navy = kept
+	f.ships = maxf(f.ships - got, 0.0)
+	return out
+
+
+## Losses at home, and ships laid up for want of money.
+func _scrap(f: Faction, amount: float) -> void:
+	f.ships = maxf(f.ships - _sink(f, f.navy, amount), 0.0)
 
 
 ## The faction's name at the start of a sentence, and in the middle of one.
@@ -341,7 +439,12 @@ func _price(s: GalaxyMap.Star) -> float:
 
 
 func _hire(f: Faction) -> void:
-	if not f.wars.is_empty() and f.money > 250.0 and f.hired < f.ships:
+	if yards_outside:
+		# Every ship is a built ship: money buys faster work at the yards instead.
+		f.hired = 0.0
+		if not f.wars.is_empty() and f.money > 250.0:
+			f.build_rate *= 1.5
+	elif not f.wars.is_empty() and f.money > 250.0 and f.hired < f.ships:
 		f.money -= 120.0
 		f.hired += 8.0
 	elif f.wars.is_empty() and f.hired > 0.0:
@@ -538,10 +641,25 @@ func _send(w: War) -> void:
 	fleet.from = bases[target.id]
 	fleet.left = month
 	fleet.arrives = month + 1 + int(map.stars[fleet.from].pos.distance_to(target.pos) / 8.0)
-	fleet.ships = att.ships * 0.7 / att.wars.size()
-	att.ships -= fleet.ships
-	att.away += fleet.ships
+	_man(fleet, att, att.ships * 0.7 / att.wars.size())
+	if fleet.hulls.is_empty():
+		return
 	_add_fleet(fleet)
+
+
+func _man(fleet: Fleet, f: Faction, amount: float) -> void:
+	fleet.hulls = _detach(f, amount)
+	fleet.ships = Warship.total(fleet.hulls)
+	f.away += fleet.ships
+
+
+## A fleet's survivors come home.
+func _come_home(fleet: Fleet) -> void:
+	var f := factions[fleet.faction]
+	f.away = maxf(0.0, f.away - fleet.ships)
+	f.navy.append_array(fleet.hulls)
+	f.ships += Warship.total(fleet.hulls)
+	fleet.hulls = []
 
 
 func _add_fleet(fleet: Fleet) -> void:
@@ -580,9 +698,10 @@ func stage_war(at: int, turns := 8) -> Fleet:
 	fleet.from = att.capital
 	fleet.left = month
 	fleet.arrives = month + turns
-	fleet.ships = maxf(att.ships * 0.5, 10.0)
-	att.ships = maxf(att.ships - fleet.ships, 0.0)
-	att.away += fleet.ships
+	# Made to order: a navy too small to send one is topped up.
+	while att.ships < 20.0:
+		_commission(att, att.capital)
+	_man(fleet, att, att.ships * 0.5)
 	_add_fleet(fleet)
 	return fleet
 
@@ -600,10 +719,9 @@ func _arrivals() -> void:
 func _battle(fleet: Fleet) -> void:
 	var att := factions[fleet.faction]
 	var s := map.stars[fleet.target]
-	att.away = maxf(0.0, att.away - fleet.ships)
 	# The war may be over, or the system may have changed hands on the way.
 	if not att.alive or s.owner < 0 or not att.wars.has(s.owner):
-		att.ships += fleet.ships
+		_come_home(fleet)
 		return
 	var def := factions[s.owner]
 	var w: War = att.wars[def.id]
@@ -629,8 +747,14 @@ func _battle(fleet: Fleet) -> void:
 	var odds := pow(push, 2) / maxf(1.0, pow(push, 2) + pow(hold, 2))
 	var won := rng.randf() < odds
 	var size := minf(push, hold)
-	att.ships += fleet.ships
-	_lose(att, size * (0.08 if won else 0.18))
+	# The attacker's losses fall on the fleet that fought.
+	var toll := size * (0.08 if won else 0.18)
+	var from_hired := minf(att.hired, toll * 0.6)
+	att.hired -= from_hired
+	var sunk := _sink(att, fleet.hulls, toll - from_hired)
+	fleet.ships = maxf(fleet.ships - sunk, 0.0)
+	att.away = maxf(att.away - sunk, 0.0)
+	_come_home(fleet)
 	_lose(def, size * (0.14 if won else 0.08))
 	if not won:
 		if fleet.aid_att > 0.0 or fleet.aid_def > 0.0:
@@ -655,7 +779,7 @@ func _battle(fleet: Fleet) -> void:
 func _lose(f: Faction, amount: float) -> void:
 	var from_hired := minf(f.hired, amount * 0.6)
 	f.hired -= from_hired
-	f.ships = maxf(0.0, f.ships - (amount - from_hired))
+	_scrap(f, amount - from_hired)
 
 
 func _new_capital(f: Faction) -> void:
@@ -716,9 +840,11 @@ func _revolt(f: Faction, angry: Array[GalaxyMap.Star]) -> void:
 	n.founded = month
 	n.capital = lead.id
 	n.name = _state_name(lead)
-	n.ships = f.ships * 0.8 * group.size() / maxi(1, map.owned_by(f.id).size()) + group.size() * 2.0
+	# Ships change sides with the rebels. None are conjured.
+	var going := minf(f.ships * 0.8 * group.size() / maxi(1, map.owned_by(f.id).size()) + group.size() * 2.0, f.ships * 0.7)
+	n.navy = _detach(f, going)
+	n.ships = Warship.total(n.navy)
 	n.money = 80.0
-	f.ships *= 1.0 - 0.8 * group.size() / maxi(1, map.owned_by(f.id).size())
 	factions.append(n)
 	if tharn_awake and _tharn_alarm.has(f.id):
 		_tharn_alarm[n.id] = _tharn_alarm[f.id]
@@ -750,6 +876,8 @@ func _bury() -> void:
 	for f in factions:
 		if f.alive and count[f.id] == 0:
 			f.alive = false
+			f.navy.clear()
+			f.ships = 0.0
 			for w: War in f.wars.values():
 				_end_war(w, true)
 			_log(5 if f.id < 5 else 2, "fall", "%s %s no more. At their height they held %d systems." % [
@@ -957,7 +1085,7 @@ func top_share() -> float:
 ## -- putting it away ----------------------------------------------------------
 
 const FACTION_KEYS := ["id", "name", "culture", "capital", "money", "ships", "hired", "away",
-	"hunger", "alive", "parent", "founded", "peak"]
+	"hunger", "alive", "parent", "founded", "peak", "supply", "points", "built", "lost"]
 const WAR_KEYS := ["a", "b", "since", "taken_by_a", "taken_by_b", "cause", "prize"]
 const FLEET_KEYS := ["faction", "target", "from", "left", "arrives", "ships", "id", "aid_att", "aid_def"]
 
@@ -984,12 +1112,47 @@ func to_state() -> Dictionary:
 			if not seen.has(w):
 				seen[w] = true
 				wars.append(_take(w, WAR_KEYS))
-	return {"month": month, "fleet_no": fleet_no, "rng": rng.state, "changed": changed_hands, "powers": powers, "wars": wars,
+	return {"month": month, "fleet_no": fleet_no, "ship_no": ship_no,
+		"navies": factions.map(func(f: Faction) -> PackedInt32Array: return Warship.pack(f.navy)),
+		"hulls": fleets.map(func(x: Fleet) -> PackedInt32Array: return Warship.pack(x.hulls)), "rng": rng.state, "changed": changed_hands, "powers": powers, "wars": wars,
 		"fleets": fleets.map(func(x: Fleet) -> Array: return _take(x, FLEET_KEYS)),
 		"owner": PackedInt32Array(map.stars.map(func(x: GalaxyMap.Star) -> int: return x.owner)),
 		"pop": PackedFloat64Array(map.stars.map(func(x: GalaxyMap.Star) -> float: return x.pop)),
 		"loyalty": PackedFloat64Array(map.stars.map(func(x: GalaxyMap.Star) -> float: return x.loyalty)),
 		"food": PackedFloat64Array(map.stars.map(func(x: GalaxyMap.Star) -> float: return x.food))}
+
+
+## The ships of a saved galaxy. Saves from before 0.42 kept only a number for each
+## navy: it is turned into that many ships.
+func _man_from(state: Dictionary) -> void:
+	ship_no = state.get("ship_no", 0)
+	if state.has("navies"):
+		for i in factions.size():
+			factions[i].navy = Warship.unpack(state.navies[i])
+			factions[i].ships = Warship.total(factions[i].navy)
+		for i in fleets.size():
+			fleets[i].hulls = Warship.unpack(state.hulls[i])
+		return
+	for f in factions:
+		var had := f.ships + f.hired
+		f.hired = 0.0
+		f.ships = 0.0
+		f.navy = []
+		while f.ships < had:
+			_commission(f, f.capital)
+	for fleet in fleets:
+		var f := factions[fleet.faction]
+		while Warship.total(fleet.hulls) < fleet.ships:
+			_commission(f, f.capital)
+			var s: Warship = f.navy.pop_back()
+			f.ships -= Warship.STRENGTH[s.kind]
+			fleet.hulls.append(s)
+		fleet.ships = Warship.total(fleet.hulls)
+	for f in factions:
+		f.away = 0.0
+		for fleet in fleets:
+			if fleet.faction == f.id:
+				f.away += fleet.ships
 
 
 ## Takes up a galaxy made from the same seed where it was put away.
@@ -1022,6 +1185,7 @@ func from_state(state: Dictionary) -> void:
 			_add_fleet(fleet)
 		else:
 			fleets.append(fleet)
+	_man_from(state)
 	for i in map.stars.size():
 		var star := map.stars[i]
 		star.owner = state.owner[i]

@@ -210,6 +210,7 @@ func _begin(fresh: Economy) -> void:
 	_name_places(economy.system)
 	var market := Market.new(atlas)
 	market.history = history
+	history.yards = true
 	economy.join(market)
 	economy.open_ports()
 	# The freighters did not stop while the game was closed.
@@ -490,6 +491,7 @@ func _war(delta: float) -> void:
 	if combat.battle:
 		var far := flight.position.distance_to(docking.system.local("front")) if docking.system.sites.has("front") else INF
 		if cruise.cruising() or far > LEFT_BEHIND:
+			_count_fallen()
 			combat.close_battle()
 			_update_war()
 			return
@@ -517,7 +519,8 @@ func _war(delta: float) -> void:
 	var across := to.cross(Vector3.UP).normalized() if to.length() > 1.0 else flight.basis.x
 	if across == Vector3.ZERO:
 		across = Vector3.RIGHT
-	combat.open_battle(at, across, [history.sim.factions[front.att].culture, history.sim.factions[front.def].culture])
+	combat.open_battle(at, across, [history.sim.factions[front.att].culture, history.sim.factions[front.def].culture],
+		[front.att_ships, front.def_ships])
 	sound.play("warning")
 	# A contract settles which side you are on.
 	for job in economy.jobs:
@@ -533,12 +536,21 @@ func _war_won() -> void:
 	var mine: int = fighting_for.att if combat.joined == 1 else fighting_for.def
 	var theirs: int = fighting_for.def if combat.joined == 1 else fighting_for.att
 	var news := economy.war_won(fighting_for.id, history.sim.factions[mine].culture, history.sim.factions[theirs].culture)
+	_count_fallen()
 	history.aid(fighting_for.id, mine)
 	fighting_for["aided"] = true
 	combat.say("%s WINS THE DAY. %s" % [side_name(mine), news[0]], 6.0)
 	sound.play("cleared")
 	Input.vibrate_handheld(200)
 	save()
+
+
+## Fighters lost in the skirmish are ships lost to the navies, once.
+func _count_fallen() -> void:
+	if not combat.battle or combat.joined == 0 or fighting_for.get("counted", false):
+		return
+	fighting_for["counted"] = true
+	history.casualties(fighting_for.id, fighting_for.def, combat.fallen(1), combat.fallen(2))
 
 
 ## The cargo pods you have been asked to bring back from this system.

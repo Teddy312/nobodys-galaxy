@@ -26,9 +26,15 @@ var name: String
 var culture: Culture
 var capital: int
 var money := 100.0
-var ships := 30.0
+var navy: Array[Warship] = []   ## the warships at home
+var ships := 0.0          ## and what they count for, kept in step with `navy`
 var hired := 0.0          ## mercenaries, Combine only
-var away := 0.0           ## ships out with attack fleets
+var away := 0.0           ## what the ships out with attack fleets count for
+var supply := 1.0         ## share of what its yards ask for that reaches them
+var points := 0.0         ## work done on the ship now on the slips
+var built := 0            ## ships it has ever built
+var lost := 0             ## and lost
+var build_rate := 0.0     ## strength a turn its yards are wanted to build
 var hunger := 0.0         ## 0 fed, 1 starving
 var alive := true
 var parent := -1          ## who it broke away from

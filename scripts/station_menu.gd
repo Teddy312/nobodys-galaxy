@@ -157,6 +157,15 @@ func news_rows() -> Array:
 			var line := "%s: %s ON %s, %s" % [atlas.stars[f.star].name.to_upper(), side_name.call(f.att), side_name.call(f.def),
 				"HERE" if far == 0 else "%d GATE%s" % [far, "" if far == 1 else "S"]]
 			rows.append({"war": line, "at": f.star, "colour": history.colour(f.att)})
+			for side: Array in [["SENDS", f.att, f.att_ships], ["HAS", f.def, f.def_ships]]:
+				rows.append({"war": "  %s %s %s" % [side_name.call(side[1]), side[0], _fleet_words(side[2])],
+					"colour": history.colour(side[1])})
+	rows.append({"heading": "NAVIES (CAPITAL, FRIGATE, CORVETTE)"})
+	for f: Faction in history.sim.factions:
+		if f.alive:
+			var has := history.navy(f.id)
+			rows.append({"war": "%s: %d, %d, %d%s" % [side_name.call(f.id), has[2], has[1], has[0],
+				"  YARDS SHORT" if f.supply < 0.7 else ""], "colour": history.colour(f.id)})
 	rows.append({"heading": "NEWS"})
 	if history.news.is_empty():
 		rows.append({"war": "NOTHING HAS REACHED US YET.", "colour": Holo.BLUE})
@@ -175,6 +184,10 @@ func news_rows() -> Array:
 		when += ", HERE" if away == 0 else ", %d GATE%s AWAY" % [away, "" if away == 1 else "S"]
 		rows.append({"item": item, "lines": _wrap(item.text, 50), "when": when})
 	return rows
+
+
+static func _fleet_words(count: Array) -> String:
+	return "%d CAP, %d FRIG, %d CORV" % [count[2], count[1], count[0]]
 
 
 ## Something new has been heard: lay the news out again.
@@ -523,6 +536,12 @@ func _choose(what: String) -> void:
 				_say(who["chief"], ["THE %s IS UNDER ATTACK." % cry.name, "LAUNCH, POINT AT THE RED", "MARK AND CRUISE. THEY PAY."])
 				return
 			var talk: Array = PICKET_LINES if StarSystem.outpost(here()) else CHIEF_LINES
+			# A shipyard waiting for goods is worth knowing about: bring them some.
+			var short: int = economy.market.yard_short(economy.system)
+			if short >= 0 and _chief_line % 3 == 0 and economy.market.yard(economy.system).id == here():
+				_say(who["chief"], ["OUR YARD HAS A WARSHIP ON", "THE SLIPS AND NOT ENOUGH", "%s TO FINISH IT." % Economy.GOODS[short][0]])
+				_chief_line += 1
+				return
 			# Every other time, word of a real ship on its way in or out.
 			var ship: Market.Ship = economy.market.gossip(economy.system, here(), _chief_line / 2) if _chief_line % 2 == 0 else null
 			if ship == null:

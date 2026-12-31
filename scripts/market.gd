@@ -62,6 +62,7 @@ class Sys:
 	var want := PackedFloat32Array()      ## summed over the places
 	var coming: Dictionary = {}           ## port id -> crates on their way, per good
 	var den := false
+	var fed := -1.0      ## share of what its shipyard asked for that it got, or -1 for none yet
 
 
 var systems := {}                ## star id -> Sys
@@ -75,6 +76,10 @@ var clock := 0.0
 var ships := {}                  ## id -> Ship
 var reports: Array[Ship] = []    ## ships that got in and reported you
 var lost := 0                    ## ships lost, ever
+var yard_count := {}             ## power -> shipyards it holds
+var _asked := {}                 ## power -> units its yards asked for this turn
+var _got := {}                   ## and what they could make of them
+var _turn := -1                  ## the sim's turn these belong to
 var _by_system := {}             ## system -> {id: Ship}, those that start or end there
 var _queue := {}                 ## bucket -> Array of ids
 var _bucket := 0
@@ -160,6 +165,9 @@ func _size_works() -> void:
 				asked[good] += place.use[good]
 			for n: int in place.works:
 				weight[Industry.WORKS[n].makes] += 1.0
+	if atlas != null:
+		for good: int in Industry.WARSHIP:
+			asked[good] += Industry.NAVY_PER_MINUTE * Industry.WARSHIP[good]
 	# What the factories eat is asked for too: last works first, as each feeds on earlier ones.
 	for n in range(Industry.WORKS.size() - 1, -1, -1):
 		var w: Dictionary = Industry.WORKS[n]
@@ -279,6 +287,83 @@ func _work(sys: Sys, minutes: float) -> void:
 				used[need] += amount * needs[need]
 			stock[good] += amount
 			made[good] += amount
+	_build(sys, minutes)
+
+
+## -- the shipyards --------------------------------------------------------------
+
+## The port where a system builds warships, or null: any with a hull yard, and in a
+## capital the first station there is.
+func yard(system: int) -> Place:
+	var sys: Sys = systems.get(system)
+	var owner := _faction(system)
+	if sys == null or owner == null:
+		return null
+	var hull: int = Industry.WORKS.find_custom(func(w: Dictionary) -> bool: return w.makes == Industry.HULL)
+	for p in sys.places:
+		if p.works.has(hull):
+			return p
+	if owner.capital == system:
+		for p in sys.places:
+			if not StarSystem.outpost(p.id):
+				return p
+	return null
+
+
+## Once a turn: who has how many yards, and how well they were fed.
+func _take_count() -> void:
+	_turn = history.sim.month
+	for f in history.sim.factions:
+		if _asked.get(f.id, 0.0) > 0.0:
+			f.supply = lerpf(f.supply, _got[f.id] / _asked[f.id], 0.5)
+	_asked = {}
+	_got = {}
+	yard_count = {}
+	for id: int in _order:
+		if yard(id) != null:
+			var holder := atlas.holder(id)
+			yard_count[holder] = yard_count.get(holder, 0) + 1
+
+
+## A shipyard turns goods into warship. It takes its power's share of the work, as
+## far as what is on the shelves allows.
+func _build(sys: Sys, minutes: float) -> void:
+	if history == null or atlas == null or not history.yards or history.month_length != History.MONTH:
+		return
+	if history.sim.month != _turn:
+		_take_count()
+	var at := yard(sys.id)
+	if at == null:
+		return
+	var owner := _faction(sys.id)
+	var wanted := owner.build_rate / maxf(yard_count.get(owner.id, 1), 1.0) * minutes / (History.MONTH / History.TURNS / 60.0)
+	if wanted <= 0.0:
+		return
+	var share := 1.0
+	for good: int in Industry.WARSHIP:
+		share = minf(share, at.stock[good] / (wanted * Industry.WARSHIP[good]))
+	for good: int in Industry.WARSHIP:
+		var taken: float = wanted * share * Industry.WARSHIP[good]
+		at.stock[good] -= taken
+		used[good] += taken
+	history.sim.build(owner, wanted * share, sys.id)
+	_asked[owner.id] = _asked.get(owner.id, 0.0) + wanted
+	_got[owner.id] = _got.get(owner.id, 0.0) + wanted * share
+	sys.fed = share if sys.fed < 0.0 else lerpf(sys.fed, share, minf(minutes / 5.0, 1.0))
+
+
+## What a system's yard is waiting for: the good it is shortest of, or -1 when it
+## has what it needs.
+func yard_short(system: int) -> int:
+	var sys: Sys = systems.get(system)
+	var at := yard(system)
+	if at == null or sys.fed < 0.0 or sys.fed > 0.7:
+		return -1
+	var worst := -1
+	for good: int in Industry.WARSHIP:
+		if worst < 0 or at.stock[good] / Industry.WARSHIP[good] < at.stock[worst] / Industry.WARSHIP[worst]:
+			worst = good
+	return worst
 
 
 ## -- the ships ------------------------------------------------------------------
