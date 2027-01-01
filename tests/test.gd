@@ -288,6 +288,7 @@ func _run_all() -> void:
 	_test_landfall(main, c)
 	_test_towns(main, c)
 	_test_wild(main, c)
+	_test_variety(main)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -3791,3 +3792,70 @@ func _test_wild(main: Node, c: Controls) -> void:
 	economy.stripped = {}
 	economy.picked = ""
 	_home(main)
+
+
+## No two worlds alike: their own land, colours, clouds and rare sights.
+func _test_variety(main: Node) -> void:
+	var home := 0
+	var layout: Array = main.atlas.layout(main.atlas.home())
+	for p: Dictionary in layout:
+		home += 1 if p.has("style") else 0
+	check(home == 0, "home looks as it always has")
+	var styled: Array = []
+	var colours := {}
+	var marks := {}
+	var soil: Image = main.space.sky.soil()
+	var id := 0
+	while styled.size() < 60 and id < main.atlas.stars.size():
+		for p: Dictionary in main.atlas.layout(id):
+			if p.has("style"):
+				styled.append(p)
+				colours[snappedf(p.style.z, 0.05)] = true
+		id += 1
+	check(styled.size() >= 60 and colours.size() > 8, "worlds come in many colours (%d)" % colours.size())
+	var a: Dictionary = styled[0].duplicate()
+	var b: Dictionary = styled[1].duplicate()
+	a.look = Worlds.EARTHLIKE
+	b.look = Worlds.EARTHLIKE
+	var lands: Array = [a, b].map(func(w: Dictionary) -> Surface:
+		var land := Surface.new()
+		land.setup(w, soil)
+		return land)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	var apart := 0
+	for i in 400:
+		var n := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
+		apart += 1 if (lands[0].shore(n) > 0.0) != (lands[1].shore(n) > 0.0) else 0
+		if i < 100:
+			for k in 2:
+				var world: Dictionary = [a, b][k]
+				for site: Dictionary in Wild.on(1, i, world.name, lands[k]):
+					if Wild.LANDMARKS.has(site.kind):
+						marks[site.kind] = true
+	check(apart > 60, "two green worlds have their own seas and land (%d of 400 differ)" % apart)
+	check(marks.size() == 3, "and here and there something rare to see")
+	var land: Surface = lands[0]
+	var dir := Vector3(0.3, 0.2, 0.9).normalized()
+	var flat := land.height(dir)
+	var rim := (dir + Ground.frame_at(dir).x * 800.0 / land.radius).normalized()
+	var was := land.height(rim)
+	land.towns.append({"shape": "VOLCANO", "dir": dir, "frame": Ground.frame_at(dir), "radius": 2000.0})
+	check(land.height(rim) > was + 500.0, "a volcano stands up out of the land")
+	land.towns[0].shape = "CANYON"
+	check(land.height(dir) < flat - 300.0, "a canyon is cut into it")
+	check(Economy.loot_price("TALLOW ARCH SURVEY") == 900 and Economy.loot_price("WICK VOLCANO SURVEY") == 700, "a survey of a landmark sells")
+	var shapes := {}
+	for job: int in [Industry.FOOD, Industry.ORE, Industry.GAS, Industry.CRYSTALS, Industry.METAL]:
+		var camp := Town.build(false, Faction.Culture.COMBINE, 5, {"works": [job]})
+		var size := 0
+		for child: Node in camp.node.get_children():
+			size += (child as MeshInstance3D).mesh.get_faces().size()
+		shapes[size] = true
+		camp.node.free()
+	check(shapes.size() == 5, "a camp looks like its job")
+	var whole := Town.build(true, Faction.Culture.COMBINE, 5, {"works": [1]})
+	var hurt := Town.build(true, Faction.Culture.COMBINE, 5, {"works": [1, 2, 3, 4], "damage": 1.0})
+	check(hurt.boxes.size() > whole.boxes.size(), "a city that grows reaches further")
+	whole.node.free()
+	hurt.node.free()

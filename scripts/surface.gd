@@ -14,6 +14,8 @@ const SMALLEST := 2.0e5
 var kind := Worlds.EARTHLIKE
 var radius := 6.0e6
 var sun_way := Vector3.UP     ## to the sun in the world's own ground, for the eye worlds
+var rot := Basis.IDENTITY     ## what sets it apart: see Worlds
+var style := Vector4.ZERO
 var towns: Array = []         ## what stands on it: {name, dir, frame, height, radius, node, boxes}
 var _soil: PackedByteArray
 var _side := 256
@@ -35,6 +37,8 @@ static func solid(world: Dictionary) -> bool:
 func setup(world: Dictionary, soil: Image, map: Image = null) -> void:
 	kind = world.get("look", Worlds.CRATERED)
 	radius = world.radius
+	rot = world.get("rot", Basis.IDENTITY)
+	style = world.get("style", Vector4.ZERO)
 	var picture := soil.duplicate() as Image
 	picture.clear_mipmaps()
 	picture.convert(Image.FORMAT_L8)
@@ -84,14 +88,15 @@ func land(n: Vector3) -> float:
 ## How far above the shore the ground is, in the shader's own terms: below zero is
 ## sea. Worlds without seas are all land.
 func shore(n: Vector3) -> float:
+	var m := rot * n
 	match kind:
 		Worlds.EARTHLIKE:
-			return land(n) + (paint(n, 2.0) - 0.5) * 0.18 - 0.015 - 0.507
+			return land(m) + (paint(m, 2.0) - 0.5) * 0.18 - 0.015 - style.x - 0.507
 		Worlds.OCEAN:
-			return land(n) + (paint(n, 5.0) - 0.5) * 0.3 - 0.667
+			return land(m) + (paint(m, 5.0) - 0.5) * 0.3 - style.x - 0.667
 		Worlds.EYE:
-			var wob := paint(n, 1.1) - 0.5
-			return 0.58 - (n.dot(sun_way) + (land(n) - 0.5) * 0.55 + wob * 0.35)
+			var wob := paint(m, 1.1) - 0.5
+			return 0.58 - (n.dot(sun_way) + (land(m) - 0.5) * 0.55 + wob * 0.35)
 		101:
 			if _map == null:
 				return 1.0
@@ -151,14 +156,39 @@ func _craters(p: Vector3, cell: float) -> float:
 ## Metres above the world's round, towards `n` in its own ground. Seas are flat at 0.
 ## Round a town the land is pressed level.
 func height(n: Vector3) -> float:
+	var rise := 0.0
 	for town: Dictionary in towns:
+		if town.has("shape"):
+			rise += shaped(town, n)
+	for town: Dictionary in towns:
+		if town.has("shape"):
+			continue
 		var off: float = n.distance_to(town.dir) * radius
 		var reach: float = town.radius
 		if off < reach * 2.5:
 			if off <= reach * 1.15:
 				return town.height
-			return lerpf(town.height, _natural(n), smoothstep(reach * 1.15, reach * 2.5, off))
-	return _natural(n)
+			return lerpf(town.height, _natural(n) + rise, smoothstep(reach * 1.15, reach * 2.5, off))
+	return _natural(n) + rise
+
+
+## What a great landmark adds to the land or cuts out of it.
+func shaped(mark: Dictionary, n: Vector3) -> float:
+	var off := n.distance_to(mark.dir) * radius
+	if mark.shape == "VOLCANO":
+		if off > 4200.0:
+			return 0.0
+		var cone := 2600.0 * pow(1.0 - off / 4200.0, 1.6)
+		if off < 800.0:
+			# The crater, cut down into the top.
+			cone = minf(cone, 2600.0 * pow(1.0 - 800.0 / 4200.0, 1.6) - 420.0 * (1.0 - pow(off / 800.0, 2.0)))
+		return cone
+	if off > 9000.0:
+		return 0.0
+	var frame: Basis = mark.frame
+	var along := (n - (mark.dir as Vector3)).dot(frame.x) * radius
+	var across := (n - (mark.dir as Vector3)).dot(frame.z) * radius + sin(along / 900.0) * 220.0
+	return -950.0 * (1.0 - smoothstep(380.0, 560.0, absf(across))) * (1.0 - smoothstep(5000.0, 8000.0, absf(along)))
 
 
 ## How high a ship at `fixed`, in the world's own ground, may come down: the land, or
@@ -187,7 +217,8 @@ func _natural(n: Vector3) -> float:
 	if sea <= 0.0:
 		return 0.0
 	var p := n * radius
-	var tall := _relief()
+	# Some worlds are flatter and some far more rugged.
+	var tall := _relief() * (1.0 + style.w * 2.5 + style.x * 4.0)
 	var peak := maxf(_peaks.get_noise_3dv(p / 14000.0), 0.0)
 	var range_here := smoothstep(-0.1, 0.35, _lumps.get_noise_3dv(p / 60000.0))
 	var h := peak * peak * tall.x * 1.6 * range_here
@@ -217,9 +248,10 @@ func wooded(n: Vector3) -> bool:
 	if kind != Worlds.EARTHLIKE:
 		return false
 	var sea := shore(n)
-	if sea < 0.012 or sea > 0.1 or absf(n.y) > 0.7:
+	if sea < 0.012 or sea > 0.1 or absf(n.y) > 0.7 - style.w:
 		return false
-	var dry := smoothstep(0.48, 0.62, paint(Vector3(n.z, n.x, n.y), 0.5)) * (1.0 - smoothstep(0.5, 0.75, absf(n.y)))
+	var m := rot * n
+	var dry := smoothstep(0.48, 0.62, paint(Vector3(m.z, m.x, m.y), 0.5)) * (1.0 - smoothstep(0.5, 0.75, absf(n.y)))
 	return dry < 0.4
 
 
@@ -234,9 +266,14 @@ func air() -> Dictionary:
 		Worlds.EYE: ["#aac4e8", "#24406e", 0.8], 101: ["#b4d2e8", "#2a5ea8", 1.0],
 		102: ["#d9a582", "#6a5060", 0.45], 103: ["#e6c678", "#8a6a34", 1.0], 107: ["#dc9a4a", "#6a3e1c", 1.0],
 	}.get(kind, ["#000000", "#000000", 0.0])
-	return {"low": Color(out[0]), "high": Color(out[1]), "thick": out[2]}
+	var low := Color(out[0])
+	var high := Color(out[1])
+	low.h = fposmod(low.h + style.z * 0.35, 1.0)
+	high.h = fposmod(high.h + style.z * 0.35, 1.0)
+	return {"low": low, "high": high, "thick": out[2]}
 
 
 ## Whether clouds drift over it.
 func cloudy() -> bool:
-	return kind in [Worlds.OCEAN, Worlds.EARTHLIKE, Worlds.EYE, 101]
+	return kind in [Worlds.OCEAN, Worlds.EARTHLIKE, Worlds.EYE, 101] \
+		or style.y > 0.35 and kind in [Worlds.DESERT, Worlds.ICE]

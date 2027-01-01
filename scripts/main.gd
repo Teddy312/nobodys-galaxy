@@ -392,7 +392,9 @@ func _build_towns() -> void:
 		place.ground = dir
 		var high := maxf(land.height(dir), 2.0)
 		place.distance = land.radius + high
-		var built := Town.build(place.city, Law.OWNERS.get(name, Faction.Culture.COMBINE), hash("%d town %s" % [economy.system, name]))
+		var port: Market.Place = economy.market.place(economy.system, name)
+		var built := Town.build(place.city, Law.OWNERS.get(name, Faction.Culture.COMBINE), hash("%d town %s" % [economy.system, name]),
+			{} if port == null else {"works": port.works, "damage": port.damage})
 		land.towns.append({"name": name, "dir": dir, "height": high, "radius": Town.radius_of(place.city),
 			"frame": Ground.frame_at(dir), "node": built.node, "boxes": built.boxes})
 
@@ -421,10 +423,19 @@ func _lay_sites(body: String, land: Surface) -> void:
 	var home: bool = economy.system == atlas.home() and body in ["planet", "moon"]
 	for site: Dictionary in Wild.on(economy.star_seed, economy.system, body, land, home):
 		var number := hash("%d %s" % [economy.system, site.name])
-		var high := maxf(land.height(site.dir), 2.0)
 		var built := Wild.build(site.kind, absi(number))
-		land.towns.append({"name": site.name, "wild": site.kind, "dir": site.dir, "height": high, "radius": Wild.RADIUS,
-			"frame": Ground.frame_at(site.dir), "node": built.node, "boxes": built.boxes})
+		var entry := {"name": site.name, "wild": site.kind, "dir": site.dir, "height": 0.0, "radius": Wild.RADIUS,
+			"frame": Ground.frame_at(site.dir), "node": built.node, "boxes": built.boxes}
+		# A mountain or a canyon is a shape in the land, not a place pressed flat.
+		if site.kind in ["VOLCANO", "CANYON"]:
+			entry.shape = site.kind
+			entry.radius = 2000.0 if site.kind == "VOLCANO" else 300.0
+			land.towns.append(entry)
+			entry.height = maxf(land.height(site.dir), 2.0)
+		else:
+			entry.radius = 130.0 if site.kind == "ARCH" else Wild.RADIUS
+			entry.height = maxf(land.height(site.dir), 2.0)
+			land.towns.append(entry)
 		StarSystem.NAMES[site.name] = Wild.NAMES[site.kind]
 
 
@@ -491,11 +502,13 @@ func _search_step(delta: float) -> void:
 	var up := land.up_fixed()
 	for town: Dictionary in land.surface.towns:
 		var key := "%d:%s" % [economy.system, town.name]
-		if not town.has("wild") or economy.stripped.has(key) or up.distance_to(town.dir) * land.surface.radius > SEARCH_REACH \
-				or land.altitude() - float(town.height) > SEARCH_REACH:
+		var reach: Array = Wild.REACH.get(town.get("wild", ""), [SEARCH_REACH, SEARCH_REACH])
+		if not town.has("wild") or economy.stripped.has(key) or up.distance_to(town.dir) * land.surface.radius > reach[0] \
+				or land.altitude() - float(town.height) > reach[1]:
 			continue
 		_search += delta / SEARCH_TIME
-		combat.say("SEARCHING THE %s %d%%" % [Wild.NAMES[town.wild], floori(minf(_search, 1.0) * 100.0)], 0.5)
+		combat.say("%s THE %s %d%%" % ["SURVEYING" if Wild.LANDMARKS.has(town.wild) else "SEARCHING", Wild.NAMES[town.wild],
+			floori(minf(_search, 1.0) * 100.0)], 0.5)
 		if _search >= 1.0:
 			_search = 0.0
 			_take_site(town)
@@ -505,7 +518,13 @@ func _search_step(delta: float) -> void:
 
 func _take_site(town: Dictionary) -> void:
 	var name: String = town.name
-	var found := economy.search(town.wild, hash("%d goods %s" % [economy.system, name]))
+	var found := ""
+	if Wild.LANDMARKS.has(town.wild):
+		var thing := "%s %s SURVEY" % [StarSystem.NAMES[space.landfall.body], town.wild]
+		economy.loot.append(thing)
+		found = "SURVEY ABOARD. WORTH %d CR AT A STATION" % Economy.loot_price(thing)
+	else:
+		found = economy.search(town.wild, hash("%d goods %s" % [economy.system, name]))
 	if found == "":
 		combat.say("YOUR HOLD IS FULL", 3.0)
 		return

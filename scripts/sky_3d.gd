@@ -20,6 +20,10 @@ uniform float planet_hue = 0.0;   // turns a world's colours a little, so two di
 uniform float moon_hue = 0.0;
 uniform mat3 planet_turn = mat3(1.0);  // into each world's own ground, which spins
 uniform mat3 moon_turn = mat3(1.0);
+uniform mat3 planet_rot = mat3(1.0);  // what sets one world of a kind apart
+uniform mat3 moon_rot = mat3(1.0);
+uniform vec4 planet_style;
+uniform vec4 moon_style;
 uniform sampler2D planet_map : filter_linear, repeat_enable;  // Sol's own worlds
 uniform sampler2D moon_map : filter_linear, repeat_enable;
 uniform float ringed = 0.0;       // the planet's rings
@@ -54,12 +58,6 @@ uniform vec3 air_high : source_color;
 const float PIXEL = 0.0035;   // how wide a square of a world looks, in radians
 const int LUMP = 16;
 
-vec3 turned(vec3 c, float by) {
-	vec3 k = vec3(0.57735);
-	float a = by * TAU;
-	return max(c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a)), 0.0);
-}
-
 // Square facets on the ground, the same size on the glass from near or far. The size
 // steps in doubles, so the squares hold still as you close in.
 vec3 squared(vec3 local, float hit) {
@@ -69,7 +67,7 @@ vec3 squared(vec3 local, float hit) {
 
 // The sphere is one unit across at `far` units away. Returns the colour over what is
 // behind. `turn` takes the world's directions into its own ground.
-vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float hue, sampler2D map, float rings, vec4 lights[3]) {
+vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float hue, sampler2D map, float rings, vec4 lights[3], mat3 rot, vec4 style) {
 	vec3 c = dir * far;
 	float b = dot(ray, c);
 	if (far > 2000.0) {
@@ -102,7 +100,7 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float
 		hit = b - sqrt(1.0 - miss * miss);
 		vec3 n = normalize(ray * hit - c);
 		float light = dot(n, sun_dir);
-		Look o = ground(kind, squared(turn * n, hit), light, map);
+		Look o = ground(kind, squared(turn * n, hit), light, map, rot, style);
 		float day = smoothstep(-0.12, 0.45, light);
 		vec3 face = turned(o.color, hue) * (0.08 + 0.92 * day) + o.glow * (1.0 - 0.45 * day);
 		if (rings > 0.0) {
@@ -125,7 +123,7 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float
 		if (b <= 0.0) { miss = far; }
 		vec3 n = normalize(ray * max(b, 0.0) - c);
 		float light = dot(n, sun_dir);
-		Look o = ground(kind, turn * n, light, map);
+		Look o = ground(kind, turn * n, light, map, rot, style);
 		float air = clamp(1.0 - (miss - 1.0) / (0.035 + 0.035 * o.thick), 0.0, 1.0);
 		color += o.air * air * air * 0.55 * min(o.thick, 1.2) * (0.1 + smoothstep(-0.2, 0.5, light));
 	}
@@ -347,11 +345,11 @@ void sky() {
 			color += vec3(0.85, 0.8, 0.95) * smoothstep(0.999990, 0.999996, dot(ray, dots[i]));
 		}
 		if (!moon_in_front) {
-			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0, moon_lights);
+			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0, moon_lights, moon_rot, moon_style);
 		}
-		color = body(ray, color, planet_dir, planet_far, planet_kind, planet_turn, planet_hue, planet_map, ringed, planet_lights);
+		color = body(ray, color, planet_dir, planet_far, planet_kind, planet_turn, planet_hue, planet_map, ringed, planet_lights, planet_rot, planet_style);
 		if (moon_in_front) {
-			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0, moon_lights);
+			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0, moon_lights, moon_rot, moon_style);
 		}
 		if (battle > 0.0) {
 			color += far_battle(ray);
@@ -500,6 +498,8 @@ func look_from(at: Vector3, system: StarSystem, under := "") -> void:
 		material.set_shader_parameter(slot + "_kind",
 			world.get("look", Worlds.CRATERED if slot == "moon" else Worlds.EARTHLIKE))
 		material.set_shader_parameter(slot + "_hue", world.get("hue", 0.0))
+		material.set_shader_parameter(slot + "_rot", world.get("rot", Basis.IDENTITY))
+		material.set_shader_parameter(slot + "_style", world.get("style", Vector4.ZERO))
 		if world.has("map"):
 			material.set_shader_parameter(slot + "_map", load("res://art/worlds/%s.png" % world.map))
 		var lights := PackedVector4Array()

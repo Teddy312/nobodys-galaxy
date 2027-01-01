@@ -53,6 +53,24 @@ static func dress(layout: Array, seed_value: int, sun_class: String, mild: float
 			p.hue = rng.randf_range(-0.05, 0.05)
 		if p.look == EYE:
 			p.locked = true
+		if not home:
+			_style(p, hash("%d style %s" % [seed_value, p.name]))
+
+
+## What sets this world apart from others of its kind: where its features lie, how much
+## sea or lava it has, how cloudy it is, the colour of what grows and how far its ice comes.
+static func _style(p: Dictionary, number: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = number
+	var axis := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
+	p.rot = Basis(axis, rng.randf() * TAU)
+	# Most green worlds are near green; now and then one grows red, gold or violet.
+	var colour := rng.randf_range(-0.07, 0.07)
+	if rng.randf() < (0.4 if p.look in [EARTHLIKE, OCEAN, GAS, ICE_GIANT, RINGED] else 0.25):
+		colour = rng.randf_range(0.18, 0.5) * (1.0 if rng.randf() < 0.5 else -1.0)
+	p.style = Vector4(rng.randf_range(-0.055, 0.055), rng.randf_range(-0.85, 0.7), colour, rng.randf_range(-0.2, 0.15))
+	if p.look == RINGED:
+		p.ring = [RING, Color("#9fb4c8"), Color("#c89a7a"), Color("#e8e0d0"), FAINT_RING][rng.randi() % 5]
 
 
 static func _sol(p: Dictionary) -> void:

@@ -6,7 +6,13 @@
 class_name Wild
 extends RefCounted
 
-const NAMES := {"WRECK": "WRECK", "RUIN": "RUINS", "ORE": "ORE FIELD", "HIDEOUT": "HIDEOUT"}
+const NAMES := {"WRECK": "WRECK", "RUIN": "RUINS", "ORE": "ORE FIELD", "HIDEOUT": "HIDEOUT",
+	"ARCH": "STONE ARCH", "VOLCANO": "VOLCANO", "CANYON": "GREAT CANYON"}
+## Rare sights that a survey of one fetches good money for.
+const LANDMARKS := {"ARCH": 900, "VOLCANO": 700, "CANYON": 600}
+## How close a search has to come to one: across, and above its foot.
+const REACH := {"ARCH": [220.0, 300.0], "VOLCANO": [900.0, 900.0], "CANYON": [700.0, 300.0]}
+const RARE := 0.12     ## share of worlds with a landmark
 ## How far the land is pressed level round one.
 const RADIUS := 60.0
 
@@ -23,13 +29,24 @@ static func on(star_seed: int, system: int, world: String, land: Surface, sure :
 	for i in count:
 		var what := rng.randf()
 		var kind := "WRECK" if what < 0.4 else "ORE" if what < 0.7 else "HIDEOUT" if what < 0.86 else "RUIN"
-		var dir := Vector3.ZERO
-		for k in 60:
-			dir = Vector3(rng.randfn(), rng.randfn() * 0.6, rng.randfn()).normalized()
-			if absf(dir.y) < 0.9 and land.shore(dir) > 0.025:
-				break
-		out.append({"name": "wild:%s:%d" % [world, i], "kind": kind, "dir": dir})
+		out.append({"name": "wild:%s:%d" % [world, i], "kind": kind, "dir": _dry(rng, land)})
+	# Now and then a world has something to see that few others do.
+	rng.seed = hash("%d landmark %d %s" % [star_seed, system, world])
+	if rng.randf() < RARE or sure:
+		var kind: String = LANDMARKS.keys()[rng.randi() % LANDMARKS.size()]
+		if sure:
+			kind = "ARCH" if world == "planet" else "VOLCANO"
+		out.append({"name": "wild:%s:mark" % world, "kind": kind, "dir": _dry(rng, land)})
 	return out
+
+
+static func _dry(rng: RandomNumberGenerator, land: Surface) -> Vector3:
+	var dir := Vector3.UP
+	for k in 60:
+		dir = Vector3(rng.randfn(), rng.randfn() * 0.6, rng.randfn()).normalized()
+		if absf(dir.y) < 0.9 and land.shore(dir) > 0.025:
+			break
+	return dir
 
 
 ## {"node": Node3D, "boxes": Array of [middle, half]}
@@ -88,6 +105,28 @@ static func build(kind: String, number: int) -> Dictionary:
 				block.call(at + Vector3(0, s * 0.25, 0), Vector3(s, s * 0.8, s * 0.9), Color("#5c4a42").darkened(rng.randf() * 0.25), tip)
 				var glint := Color("#ffb84a") if number % 2 == 0 else Color("#b78aff")
 				lit.box(at + Vector3(0, s * 0.75, 0), Vector3(s * 0.16, s * 0.7, s * 0.16), glint, tip)
+		"ARCH":
+			# One span of rock, taller than any tower, that the wind left standing.
+			var rock := Color("#a5673f")
+			for s: float in [-1.0, 1.0]:
+				for k in 5:
+					var wide := 34.0 - k * 3.5
+					block.call(Vector3(s * (88.0 - k * 3.0), 16.0 + k * 30.0, rng.randf_range(-4, 4)), Vector3(wide, 34, wide * 0.8),
+						rock.darkened(rng.randf() * 0.2), Basis(Vector3.UP, rng.randf_range(-0.2, 0.2)))
+			for i in 9:
+				var x := -68.0 + i * 17.0
+				block.call(Vector3(x, 166.0 + 22.0 * (1.0 - pow(x / 72.0, 2.0)), rng.randf_range(-3, 3)), Vector3(22, 20, 22),
+					rock.darkened(rng.randf() * 0.2), Basis(Vector3.BACK, -x * 0.004))
+		"VOLCANO":
+			# Only the fire in its throat: the mountain itself is the land.
+			for i in 16:
+				var at: Vector3 = round.call() * rng.randf_range(0, 300)
+				var s := rng.randf_range(40, 130)
+				lit.box(at + Vector3(0, 4.0 + i * 0.2, 0), Vector3(s, 3, s), Color("#ff6a1c").lerp(Color("#ffc23c"), rng.randf()),
+					Basis(Vector3.UP, rng.randf() * TAU))
+			for i in 7:
+				lit.box(Vector3(rng.randf_range(-40, 40), 420.0 + i * 130.0, rng.randf_range(-40, 40)), Vector3.ONE * (80.0 + i * 38.0),
+					Color("#5a5450").lightened(i * 0.04), Basis(Vector3(1, 1, 0).normalized(), rng.randf() * TAU))
 		"HIDEOUT":
 			var tin := Color("#54504c")
 			for i in 3:
