@@ -1938,6 +1938,18 @@ func _test_travel(main: Node) -> void:
 	main.combat.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[0, 1, 0], [0, 1, 0]])
 	check(main.combat.hulls.is_empty() and main.combat.war_ships().size() == 2, "a battle clears them away")
 	main.combat.close_battle()
+	main.combat.set_fleets([{"at": Vector3.ZERO, "heading": Vector3.FORWARD, "round": 2000.0, "faction": 1, "force": [2, 1, 1]}])
+	var first: Vector3 = main.combat.hulls[0].position
+	for i in 100:
+		main.combat.patrol(0.1)
+	check(main.combat.hulls[0].position.distance_to(first) > 300.0, "the guard goes on its rounds, and never lies still")
+	var nearest := INF
+	for i in 3000:
+		main.combat.patrol(0.1)
+		for h: Dictionary in main.combat.hulls:
+			nearest = minf(nearest, Vector2(h.position.x, h.position.z).length())
+	check(nearest > 1700.0, "and keeps its distance from what it guards")
+	main.combat.set_fleets([])
 	main.docking.traffic.ships.clear()      ## as it was found
 
 

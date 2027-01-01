@@ -36,6 +36,8 @@ const PATROL_AFTER := 6.0        ## seconds from the crime to the patrol's arriv
 const PATROL_AGAIN := 30.0       ## and before another one, if you shoot them down
 const ANSWER_TIME := 10.0        ## how long they wait for you to pay
 
+const GUARD_OUT := 700.0              ## how far outside the station the guard goes round
+const GUARD_UP := 350.0               ## and how far over the top of it
 const SCAN_TIME := 6.0           ## seconds of holding your nose on a world
 const SCAN_REACH := 1.25         ## how much further than cruise stops you a scan still works
 const SCAN_AIM := 0.8            ## radians the nose may wander off it
@@ -1155,14 +1157,19 @@ func _sync_port(instant := false) -> void:
 ## Warships here that are not fighting: passing through by the gates, or on guard.
 func _show_fleets() -> void:
 	var rows: Array = []
+	var box := docking.shape().bounds
 	for row: Dictionary in history.present(economy.system, atlas):
-		var at := docking.mouth() + Vector3(1100.0, 350.0, -1400.0)
-		var heading := Vector3(-1, 0, -0.3)
+		var fleet := {"faction": history.sim.factions[row.power].culture, "force": row.force}
 		if row.next >= 0 and docking.system.places.has("gate:%d" % row.next):
 			var gate := docking.system.local("gate:%d" % row.next)
-			heading = gate - docking.mouth()
-			at = gate - heading.normalized() * 900.0 + Vector3(0, 250, 0)
-		rows.append({"at": at, "heading": heading, "faction": history.sim.factions[row.power].culture, "force": row.force})
+			var heading := gate - docking.mouth()
+			fleet.merge({"at": gate - heading.normalized() * 900.0 + Vector3(0, 250, 0), "heading": heading})
+		else:
+			# On guard: round and over the station, clear of it and of the way in.
+			var far := Vector2(box.size.x, box.size.z).length() / 2.0 + GUARD_OUT
+			fleet.merge({"at": docking.mouth() + Vector3(box.get_center().x, box.end.y + GUARD_UP, box.get_center().z),
+				"heading": Vector3.FORWARD, "round": far})
+		rows.append(fleet)
 	combat.set_fleets(rows)
 
 
@@ -1754,6 +1761,7 @@ func _physics_process(delta: float) -> void:
 	elif not controls.tuning_open:
 		# The fight waits while the tuning panel is open.
 		combat.watch(space.docking.traffic, docking.mouth(), delta)
+		combat.patrol(delta)
 		_meet()
 		_war(delta)
 		_far_battle()

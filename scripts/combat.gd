@@ -36,6 +36,7 @@ const PATROL_SHIELD := 80.0
 const PATROL_HULL := 110.0
 ## Shield and hull of the station's ships: shuttle, escort, freighter, hauler.
 const CIVIL := [[20.0, 50.0], [40.0, 80.0], [40.0, 160.0], [60.0, 200.0]]
+const PATROL_SPEED := 45.0           ## m/s, the guard on its rounds
 
 
 class Pirate:
@@ -115,6 +116,7 @@ var wing_order := 1                  ## 0 attack, 1 defend, 2 hold
 var wing_lost: Array[int] = []       ## numbers of those shot down, until taken
 var neutrals: Array[Pirate] = []     ## a skirmish you have not joined
 var hulls: Array = []                ## warships only passing: {position, forward, faction, side, size}
+var _patrolled := 0.0                ## how long the guard has been going round
 var fight: Battle                    ## the war fleets' fight, while there is one
 var wrecks: Array = []               ## what is left of big ships: {position, velocity, forward, size, faction, loads, id}
 var war_at := Vector3.ZERO
@@ -274,7 +276,8 @@ func next_wreck() -> int:
 
 
 ## Warships that are only passing, or standing guard: hulls with nobody to fight.
-## Each row is {"at", "heading", "faction", "force": [corvettes, frigates, capital ships]}.
+## Each row is {"at", "heading", "faction", "force": [corvettes, frigates, capital ships]},
+## and "round" if they are on guard: then "at" is what they circle, that far out.
 func set_fleets(rows: Array) -> void:
 	if battle:
 		return
@@ -291,8 +294,28 @@ func set_fleets(rows: Array) -> void:
 			spots.append([side * (i - 1.5) * 80.0 - ahead * 200.0 + Vector3(0, 60, 0), 0])
 		for spot: Array in spots:
 			_hull_no += 1
-			hulls.append({"position": (row.at as Vector3) + spot[0], "forward": ahead, "faction": row.faction,
-				"side": 0, "size": spot[1], "id": _hull_no})
+			var hull := {"position": (row.at as Vector3) + spot[0], "forward": ahead, "faction": row.faction,
+				"side": 0, "size": spot[1], "id": _hull_no}
+			if row.has("round"):
+				var off: Vector3 = spot[0]
+				# Its place in the formation: to the side, above, ahead.
+				hull.merge({"centre": row.at, "round": row.round, "place": Vector3(off.dot(side), off.y, off.dot(ahead))})
+			hulls.append(hull)
+	patrol(0.0)
+
+
+## Ships on guard never lie still: they go round and round what they are guarding.
+func patrol(delta: float) -> void:
+	_patrolled += delta
+	for h: Dictionary in hulls:
+		if not h.has("round"):
+			continue
+		var at: Vector3 = h.place
+		var far: float = h.round
+		var a := (_patrolled * PATROL_SPEED + at.z) / far
+		var out := Vector3(cos(a), 0, sin(a))
+		h.forward = Vector3(-sin(a), 0, cos(a))
+		h.position = (h.centre as Vector3) + out * (far + at.x) + Vector3(0, at.y, 0)
 
 
 ## Two war fleets meet around `at`, lined up along `axis`: the attackers at one end
@@ -343,6 +366,8 @@ func shift_war(by: Vector3) -> void:
 		p.home += by
 	for h: Dictionary in hulls + wrecks:
 		h.position += by
+		if h.has("centre"):
+			h.centre += by
 
 
 ## The big ships are solid: where the ship has to be to stay outside them, or

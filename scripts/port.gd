@@ -111,7 +111,6 @@ func _build(variant: int) -> void:
 	_cell = 80.0 if hub() else 40.0
 	if not hub():
 		_wall_in_hangar()
-	_moor(variant)
 	_batch(_template)
 
 
@@ -140,20 +139,6 @@ func _wall_in_hangar() -> void:
 		var b: Vector2 = part[1]
 		var p := [Vector3(a.x, a.y, tunnel), Vector3(b.x, a.y, tunnel), Vector3(b.x, b.y, tunnel), Vector3(a.x, b.y, tunnel)]
 		_tris.append_array([p[0], p[1], p[2], p[0], p[2], p[3]])
-
-
-## Big ships lying off the station, where they are too large to come in.
-func _moor(variant: int) -> void:
-	var owner := faction if faction >= 0 else int(Faction.Culture.COMBINE)
-	var berths := [[Designs.LARGE + variant, Vector3(bounds.end.x + 250.0, 60, bounds.position.z + 450.0), 0.4]]
-	if hub():
-		berths.append([Designs.CAPITAL + variant, Vector3(bounds.position.x - 500.0, -200, bounds.position.z + 1500.0), -0.15])
-	for berth: Array in berths:
-		var ship := Designs.model(owner, berth[0])
-		ship.position = berth[1]
-		ship.rotation.y = berth[2]
-		_template.add_child(ship)
-		_collect(ship, ship.transform)
 
 
 ## The outpost stands off the landing deck with its door towards whoever lands.
