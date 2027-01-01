@@ -257,6 +257,9 @@ func drop(flight: Flight) -> void:
 
 ## Seconds to the place, roughly, flying it as the autopilot would.
 func eta(at: Vector3) -> float:
+	# Coming in, it is the figure the seven second rule goes by: distance over speed.
+	if state == State.ON and overshoots(target) and speed > DROP_MAX and seconds_to_go(at) < 30.0:
+		return seconds_to_go(at)
 	return time_for(at.distance_to(approach(target, at)), speed)
 
 
@@ -311,6 +314,15 @@ func step(delta: float, flight: Flight) -> String:
 				and flight.forward().dot(centre(target) - before) > 0.0:
 			passing = target
 			return "overshot"
+
+	# A miss goes by beside the place, not through the middle of it.
+	if passing != "":
+		var from := flight.position - centre(passing)
+		var side := from - flight.forward() * from.dot(flight.forward())
+		var wide := lock_of(passing) - side.length()
+		if wide > 0.0 and from.length() < lock_of(passing) * 1.5:
+			var way := side.normalized() if side.length() > 1.0 else flight.basis.y
+			flight.position += way * minf(wide, 3.0 * speed * delta)
 
 	# Otherwise a place is never flown through: stop where its lock begins.
 	for place in places():
