@@ -116,7 +116,7 @@ static func loot_rect(i: int) -> Rect2:
 func job_rows() -> Array:
 	var rows: Array = []
 	if not economy.jobs.is_empty():
-		rows.append({"heading": "YOUR JOBS %d/%d" % [economy.jobs.size(), Economy.MAX_JOBS]})
+		rows.append({"heading": "YOUR JOBS (%d)" % economy.jobs.size()})
 		for job in economy.jobs:
 			rows.append({"job": job, "slot": -1})
 	if not economy.contracts.is_empty():
@@ -968,7 +968,7 @@ func _draw_job() -> void:
 		_button(YES_HIT, "COMPLETE JOB", economy.can_complete(job))
 	else:
 		_button(NO_HIT, "DECLINE", true)
-		_button(YES_HIT, "ACCEPT & SET GPS", economy.jobs.size() < Economy.MAX_JOBS and economy.used() + job.space() <= economy.hold())
+		_button(YES_HIT, "ACCEPT & SET GPS", economy.used() + job.space() <= economy.hold())
 
 
 func _draw_ship() -> void:

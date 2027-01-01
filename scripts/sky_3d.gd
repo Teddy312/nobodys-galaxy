@@ -382,6 +382,7 @@ func build(sun_dir: Vector3) -> Sky:
 	shader.code = CODE
 	material.shader = shader
 	material.set_shader_parameter("sun_dir", sun_dir)
+	material.set_shader_parameter("pulse_lean", LEAN)
 	material.set_shader_parameter("stars", _stars())
 	material.set_shader_parameter("dice", _dice())
 	material.set_shader_parameter("milky", load("res://art/sky/milkyway.png"))
@@ -421,6 +422,20 @@ func _ground(x: float, y: float) -> float:
 ## The noise picture the worlds' ground is painted from.
 func soil() -> Image:
 	return _soil
+
+
+const SPIN := 4.0              ## seconds for a pulsar to turn once
+const LEAN := 1.3              ## how far its beams lie off the spin, in radians
+
+var spun := 0.0               ## how far round it has spun
+
+
+## Turns the pulsar, if that is what lights this system, and returns how much of a beam
+## is coming straight at the ship: 0 to 1.
+func spin(delta: float) -> float:
+	spun = fposmod(spun + delta * TAU / SPIN, TAU)
+	material.set_shader_parameter("pulse_turn", spun)
+	return smoothstep(0.86, 0.96, absf(sin(LEAN) * cos(spun)))
 
 
 ## Another system: what kind of star lights it.
