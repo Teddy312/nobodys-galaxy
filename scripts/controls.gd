@@ -1176,6 +1176,9 @@ func _draw_window_marks() -> void:
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_draw_pirates()
 	damage.draw_hits(self, c, space.camera, art_scale())
+	# A pulsar's beam sweeping over floods the cockpit with its light.
+	if space.pulse > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.62, 0.8, 1.0, space.pulse * 0.28))
 	if damage.blackout > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 0.95, 0.9, minf(damage.blackout, 1.0)))
 	if flash > 0.0:

@@ -29,9 +29,9 @@ const PULL_SPEED := 12.0        ## radii a second, over the distance squared
 const SCAN := 18.0              ## close enough to read it
 const SLING := 15.0             ## a jump started inside this is thrown further
 const LOCK := 12.0              ## cruise comes no closer
-const TIDES := 8.0              ## the hull starts to tear
-const LOST := 2.0               ## nothing comes back from here
-const TEAR := 25.0              ## damage a second at half the way from TIDES to nothing
+const TIDES := 8.0              ## the ship starts to shudder
+const LOST := 2.0               ## swallowed: you come out somewhere else
+const SPAT_LY := 300.0          ## how far from the hole that can be
 
 const SCAN_TIME := 8.0
 const SLING_LY := 300.0         ## how far a slingshot carries, along the course

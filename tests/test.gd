@@ -272,6 +272,7 @@ func _run_all() -> void:
 	await _test_shipyard(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
+	await _test_many_jobs(main)
 	await _test_real_work(main, c)
 	await _test_company_list(main, c)
 	await _test_orders(main, c)
@@ -1567,6 +1568,40 @@ func _test_jobs(main: Node, c: Controls) -> void:
 	check(e.jobs.is_empty() and e.credits == money + scan.pay + fetch.pay, "both pay when handed in")
 	main.restart()
 	await process_frame
+
+
+## No limit on how many jobs you take, and the list scrolls to show them all.
+func _test_many_jobs(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var list: JobList = main.job_list
+	var board: Array = e.boards["kestrel"]
+	var taken := 0
+	for i in board.size():
+		var job: Economy.Job = board[i]
+		if job.kind != "" and job.space() == 0 and e.take(i) == "":
+			taken += 1
+	check(taken > 3 and e.jobs.size() == taken, "there is no limit on jobs (%d taken)" % taken)
+	for i in board.size():
+		if (board[i] as Economy.Job).space() > 0:
+			e.cargo[0] += e.hold() - e.used()
+			check(e.take(i) == "NOT ENOUGH ROOM IN THE HOLD.", "a delivery still needs room")
+			e.cargo[0] = 0
+			break
+	main.launch()
+	list.open()
+	check(list.longest_scroll() > 0.0, "a long list of jobs scrolls")
+	var from := list.gps_rect(1).get_center()
+	list.drag_start(from)
+	list.drag_to(from + Vector2(0, -3000))
+	list.drag_end(from + Vector2(0, -3000))
+	check(is_equal_approx(list.scroll, list.longest_scroll()) and list.note == "", "dragging scrolls it without pressing anything")
+	check(list.card_rect(taken - 1).end.y <= JobList.FOOT + 1.0, "down to the last one")
+	list.drag_start(list.gps_rect(taken - 1).get_center())
+	list.drag_end(list.gps_rect(taken - 1).get_center())
+	check(list.note != "", "and a tap still sets the GPS")
+	list.close()
 
 
 ## The list of jobs taken, and the GPS marked on the maps.
@@ -3118,12 +3153,12 @@ func _test_black_holes(main: Node, c: Controls) -> void:
 	check(is_equal_approx(main.hole_distance(), before), "far out there is no pull")
 	at.call(20.0)
 	main._black_hole(1.0)
-	check(main.hole_distance() < 19.99 and main.combat.hull == 100.0, "closer in it drags you, without harm yet")
+	check(main.hole_distance() < 19.99 and main.combat.hull == 100.0, "closer in it drags you")
 	at.call(5.0)
 	main._black_hole(1.0)
-	check(main.combat.hull + main.combat.shield < 200.0, "and very close it tears at the ship")
-	main.combat.hull = 100.0
-	main.combat.shield = 100.0
+	check(main.combat.hull == 100.0 and main.combat.shield == 100.0, "even very close it does no harm")
+	check(main.space.rocks.all(func(r: Node3D) -> bool: return not r.visible) if not main.space.rocks.is_empty() else true,
+		"and no loose rocks fly about a hole")
 	e.loot.clear()
 	at.call(14.0)
 	for i in int(BlackHoles.SCAN_TIME) + 1:
@@ -3149,6 +3184,25 @@ func _test_black_holes(main: Node, c: Controls) -> void:
 		main._physics_process(1.0 / 60.0)
 	check(left - atlas.at(e.system).length() > 250.0 and is_equal_approx(e.fuel, fuel - Atlas.JUMP_MAX),
 		"which throws you much further than a jump")
+
+	# Swallowed: out somewhere else, with nothing lost.
+	main.debug.teleport(id)
+	fuel = e.fuel
+	var money := e.credits
+	var held := e.loot.duplicate()
+	at.call(1.9)
+	main._black_hole(1.0 / 60.0)
+	var to: int = main.jump_to
+	check(main.jumping > 0.0 and to != id and atlas.distance(id, to) <= BlackHoles.SPAT_LY and not BlackHoles.is_hole(to),
+		"swallowed, you come out at another system within 300 light years")
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(e.system == to and main.combat.hull == 100.0 and main.combat.lost <= 0.0, "unharmed")
+	check(is_equal_approx(e.fuel, fuel) and e.credits == money and e.loot == held, "and it costs nothing")
+	for name: String in ["GAIA BH1", "XTE J1118+480", "SAGITTARIUS A*", "GRS 1915+105"]:
+		main.debug.teleport(BlackHoles.id_of(name))
+		var out: int = main.spat_to()
+		check(out != e.system and atlas.distance(e.system, out) <= BlackHoles.SPAT_LY, "%s spits you out nearby" % name)
 	main.debug.teleport(atlas.home())
 
 
