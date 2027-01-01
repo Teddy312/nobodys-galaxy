@@ -4193,6 +4193,7 @@ func _test_march(main: Node) -> void:
 	check(h.sim.fleets.is_empty() and h.sim.columns.any(func(c: GalaxySim.Fleet) -> bool:
 		return c.kind == GalaxySim.RETURN and c.faction == attacker and c.hulls.size() == left),
 		"the beaten fleet does not vanish: it flies back")
+	h.campaign.step(e.clock)
 	e.clock += 7200.0
 	h.campaign.step(e.clock)
 	check(not h.sim.columns.any(func(c: GalaxySim.Fleet) -> bool: return c.faction == attacker), "and gets there")
