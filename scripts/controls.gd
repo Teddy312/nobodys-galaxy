@@ -33,6 +33,7 @@ var armed := false          ## only the ARM button changes this
 var page := 0               ## which of Screens.PAGES the middle monitor shows
 var power := [2, 2, 2]      ## weapons, shields, engines
 var firing := false
+var lasing := false
 var missile_held := false
 var drift_locked := false    ## a tap on DRIFT keeps it on, leaving the thumb free to fire
 var top_inset := 0.0        ## canvas units hidden by a camera notch
@@ -70,6 +71,7 @@ var _throttle_finger := -1
 var _drift_finger := -1
 var _fire_finger := -1
 var _missile_finger := -1
+var _laser_finger := -1
 var _swipe_finger := -1
 var _swipe_from := 0.0
 var _drift_time := 0.0
@@ -259,6 +261,17 @@ func press(finger: int, at: Vector2) -> void:
 		sound.play("cleared")
 		Input.vibrate_handheld(30)
 		return
+	if mine_shown() and space.mining.can_scan() and Cockpit.SCAN_HIT.grow(3).has_point(art):
+		space.mining.scan()
+		combat.say("SCANNING THE ROCKS", Mining.SCAN_TIME)
+		sound.play("scan")
+		return
+	if mine_shown() and space.mining.can_cut() and _laser_finger < 0 and art.distance_to(Cockpit.FIRE_AT) < Cockpit.FIRE_RADIUS + 6:
+		_laser_finger = finger
+		lasing = true
+		if space.mining.overheated:
+			sound.play("deny")
+		return
 	if armed and _fire_finger < 0 and art.distance_to(Cockpit.FIRE_AT) < Cockpit.FIRE_RADIUS + 6:
 		_fire_finger = finger
 		firing = true
@@ -357,6 +370,12 @@ func cruise_shown() -> bool:
 	return cruise.active() or (docking.phase == Docking.Phase.FREE and not docking.inside and not docking.cleared)
 
 
+## The mining controls are there among rocks, with the guns away and nothing else on.
+func mine_shown() -> bool:
+	return active and not armed and space.mining.active and not cruise.active() and not combat.fighting() \
+		and docking.phase == Docking.Phase.FREE and not docking.inside and not docking.cleared
+
+
 ## The jump button is there when the course goes on by drive.
 func jump_shown() -> bool:
 	if jump_ly <= 0.0 or not cruise_shown() or cruise.threading:
@@ -453,7 +472,7 @@ func set_armed(value: bool) -> void:
 	if value == armed:
 		return
 	# What the buttons do changes, so let go of them. Steering, throttle and drift carry on.
-	for finger in [_fire_finger, _missile_finger, _swipe_finger]:
+	for finger in [_fire_finger, _missile_finger, _laser_finger, _swipe_finger]:
 		if finger >= 0:
 			release(finger)
 	armed = value
@@ -684,6 +703,9 @@ func release(finger: int) -> void:
 	elif finger == _missile_finger:
 		_missile_finger = -1
 		missile_held = false
+	elif finger == _laser_finger:
+		_laser_finger = -1
+		lasing = false
 	elif finger == _swipe_finger:
 		_swipe_finger = -1
 		if _swipe_time < TAP_TIME and Screens.PAGES[page] == "MAP" and open_map.is_valid():
@@ -693,7 +715,7 @@ func release(finger: int) -> void:
 ## Lets go of everything, for when the app is paused or the panel opens.
 func release_all() -> void:
 	_swipe_time = TAP_TIME
-	for finger in [_stick_finger, _throttle_finger, _drift_finger, _fire_finger, _missile_finger, _swipe_finger]:
+	for finger in [_stick_finger, _throttle_finger, _drift_finger, _fire_finger, _missile_finger, _laser_finger, _swipe_finger]:
 		if finger >= 0:
 			release(finger)
 	_taps.clear()
@@ -866,6 +888,12 @@ func _draw_controls() -> void:
 			40, Holo.CYAN, 3)
 	else:
 		_cap_label(Vector2(301, 706), "ARM", 2, Holo.RED)
+	if mine_shown() and space.mining.can_cut():
+		var hot: bool = space.mining.overheated
+		_round_button(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS, "HOT" if hot else "LASER", lasing and not hot)
+		# Heat, as a ring round the button.
+		draw_arc(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS + 6, -PI / 2.0, -PI / 2.0 + TAU * space.mining.heat,
+			40, _heat_colour(), 3)
 
 
 func _draw_hud() -> void:
@@ -915,6 +943,14 @@ func _draw_hud() -> void:
 		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
 		if not slow:
 			Pixel.centred(self, Vector2(180, 390), "SLOW TO %d" % roundi(Docking.DOCK_SPEED), 1, Holo.ORANGE)
+	if mine_shown():
+		var m := space.mining
+		if m.can_scan() and not tuning_open:
+			_button(Cockpit.SCAN_HIT, "SCAN", Holo.GREEN)
+		if m.can_cut() and (m.cutting or m.heat > 0.0):
+			_bar(Vector2(144, 470), "HEAT", m.heat, _heat_colour())
+			# Past the line it cuts faster.
+			draw_rect(Rect2(144 + 18 + roundf(60.0 * Mining.HOT), 469, 1, 8), Holo.CREAM)
 	var set_to := speed_text(flight.throttle * flight.top_speed)
 	if cruise.cruising():
 		set_to = "HOLD"
@@ -1036,6 +1072,50 @@ func _draw_star_mark() -> void:
 		draw_line(p + corner * out, p + corner * out - Vector2(corner.x * 5, 0), color, 1)
 		draw_line(p + corner * out, p + corner * out - Vector2(0, corner.y * 5), color, 1)
 	Pixel.centred(self, p + Vector2(0, out + 8), jump_name, 1, color)
+
+
+func _heat_colour() -> Color:
+	var m := space.mining
+	return Holo.RED if m.overheated or m.heat > 0.85 else Holo.ORANGE if m.heat > Mining.HOT else Holo.GREEN
+
+
+## Rich rocks, the spot on the near ones to hold the laser on, and loose pieces.
+func _draw_mining() -> void:
+	if not mine_shown():
+		return
+	var m := space.mining
+	var s := art_scale()
+	var shown := false
+	var nearest: Mining.Rock
+	for rock in m.rich():
+		if nearest == null or rock.at.distance_squared_to(flight.position) < nearest.at.distance_squared_to(flight.position):
+			nearest = rock
+		var gap := flight.position.distance_to(rock.at)
+		var colour := Mining.colour(rock.good)
+		var spot := m.vein_at(rock)
+		var seen: Variant = _project(spot if gap < m.reach else rock.at)
+		if seen == null or not sight_rect().has_point(seen):
+			continue
+		shown = true
+		if gap < m.reach and rock.vein.dot((flight.position - spot).normalized()) > 0.15:
+			# In reach: the ring to keep the crosshair in.
+			draw_arc(seen, 16 * s, 0, TAU, 24, colour, 2 * s)
+		else:
+			for x in [-1.0, 1.0]:
+				var tip: Vector2 = seen + Vector2(x * 14 * s, 0)
+				draw_polyline(PackedVector2Array([tip + Vector2(-x * 5 * s, -9 * s), tip, tip + Vector2(-x * 5 * s, 9 * s)]), colour, 2 * s)
+		# Only the rock the nose is on says what it holds.
+		if flight.forward().angle_to(rock.at - flight.position) < 0.22:
+			Pixel.centred(self, seen + Vector2(0, 32 * s), "%s %s" % [Economy.GOODS[rock.good][0], far(gap)], int(maxf(s, 1.0)), colour)
+	for piece in m.pieces:
+		var seen: Variant = _project(piece.at)
+		if seen != null:
+			draw_rect(Rect2(seen - Vector2(5, 5) * s, Vector2(10, 10) * s), Mining.colour(piece.good), false, 2 * s)
+	# A way to the nearest, when none is on the glass: loose pieces first.
+	if not m.pieces.is_empty():
+		_pointer(m.pieces[0].at, Mining.colour(m.pieces[0].good))
+	elif not shown and nearest != null:
+		_pointer(nearest.at, Mining.colour(nearest.good))
 
 
 ## A diamond on the place you are heading for, since it is too far to see.
@@ -1275,6 +1355,7 @@ func _draw_window_marks() -> void:
 	_art_space()
 	damage.draw_glass(self, combat, firing)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_draw_mining()
 	_draw_pirates()
 	damage.draw_hits(self, c, space.camera, art_scale())
 	# A pulsar's beam sweeping over floods the cockpit with its light.

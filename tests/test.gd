@@ -314,6 +314,7 @@ func _run_all() -> void:
 	_test_towns(main, c)
 	_test_wild(main, c)
 	_test_variety(main)
+	_test_mining(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -4361,6 +4362,104 @@ func _test_wild(main: Node, c: Controls) -> void:
 	economy.surveyed = {}
 	economy.stripped = {}
 	economy.picked = ""
+	_home(main)
+
+
+## Scanning a belt, cutting a vein and scooping up what breaks off.
+func _test_mining(main: Node, c: Controls) -> void:
+	_home(main)
+	var system: StarSystem = main.docking.system
+	var economy: Economy = main.economy
+	var m: Mining = main.space.mining
+	c.release_all()
+	c.set_armed(false)
+	economy.jobs.clear()
+	economy.cargo.fill(0)
+	economy.picked = ""
+	var near: Array = main.atlas.gates(main.atlas.home()).filter(func(n: int) -> bool: return main.atlas.belt(n) > 0.0)
+	check(not near.is_empty(), "a gate from home there is a belt to mine")
+	main.debug.teleport(near[0])
+	check(system.sites.has("belt"), "and it is a place to make for")
+	_free_at(main, Vector3.ZERO, Vector3.FORWARD)
+	main.debug.teleport_to("belt")
+	main.combat.leave()
+	main._physics_process(1.0 / 60.0)
+	check(m.active and c.mine_shown() and m.can_scan() and not m.can_cut(), "in the belt there is SCAN, and no laser yet")
+	_tap_art(c, Cockpit.SCAN_HIT)
+	check(m.scanning > 0.0, "SCAN starts a scan")
+	for i in int(Mining.SCAN_TIME * 60) + 3:
+		main._physics_process(1.0 / 60.0)
+	check(m.can_cut() and m.rich().size() == Mining.ROCKS, "and picks out the rich rocks (%d)" % m.rich().size())
+	var rock: Mining.Rock = m.rich()[0]
+	var held := rock.left
+	# In front of its vein, nose on it.
+	var park := func() -> void:
+		main.flight.position = rock.at + rock.base * (rock.size + 150.0)
+		main.flight.velocity = Vector3.ZERO
+		main.flight.throttle = 0.0
+	var aim := func() -> void:
+		var to: Vector3 = m.vein_at(rock) - main.flight.position
+		main.flight.basis = Basis.looking_at(to, Vector3.UP if absf(to.normalized().y) < 0.95 else Vector3.RIGHT)
+	park.call()
+	c.press(6, c.to_canvas(Cockpit.FIRE_AT))
+	check(c.lasing, "LASER is where FIRE is")
+	var ticks := 0
+	while m.pieces.is_empty() and ticks < 60 * 4:
+		aim.call()
+		main._physics_process(1.0 / 60.0)
+		ticks += 1
+	check(m.on_vein and not m.pieces.is_empty() and rock.left == held - 1, "holding it on the vein breaks a piece off")
+	check(m.heat > 0.1, "and the laser heats up")
+	while not m.overheated and ticks < 60 * 12:
+		aim.call()
+		main._physics_process(1.0 / 60.0)
+		ticks += 1
+	check(m.overheated and not m.cutting, "held too long it overheats and stops")
+	c.release(6)
+	for i in 60 * 4:
+		main._physics_process(1.0 / 60.0)
+	check(not m.overheated and m.heat < 0.01 and not c.lasing, "and cools once let go")
+	# Off the vein nothing breaks off.
+	var left := rock.left
+	c.press(6, c.to_canvas(Cockpit.FIRE_AT))
+	main.flight.basis = Basis.looking_at((main.flight.position - rock.at).normalized() + Vector3(0.3, 0.1, 0.0))
+	for i in 60 * 3:
+		main._physics_process(1.0 / 60.0)
+	check(not m.on_vein and rock.left == left, "off the vein it cuts nothing")
+	c.release(6)
+	check(not m.pieces.is_empty(), "the pieces float where they broke off")
+	var loose := m.pieces.size()
+	var piece: Mining.Piece = m.pieces[0]
+	main.flight.position = piece.at + rock.base * 30.0
+	for i in 60 * 3:
+		main.flight.velocity = Vector3.ZERO
+		main._physics_process(1.0 / 60.0)
+	check(m.pieces.size() < loose and economy.cargo[rock.good] >= 1, "flying up to one scoops it aboard")
+	economy.cargo.fill(0)
+	economy.cargo[Economy.good_index("FOOD")] = economy.hold()
+	m._break_off(rock)
+	main.flight.position = m.pieces[-1].at
+	var had := m.pieces.size()
+	main._physics_process(1.0 / 60.0)
+	check(m.pieces.size() == had and economy.used() == economy.hold(), "a full hold leaves them floating")
+	economy.cargo.fill(0)
+	c.set_armed(true)
+	check(not c.mine_shown(), "with the guns out there is no laser")
+	c.set_armed(false)
+	main.debug.teleport_to("kestrel")
+	main._physics_process(1.0 / 60.0)
+	check(not m.active and m.pieces.is_empty() and not m.can_cut(), "away from the belt it is all left behind")
+	# A planet's ring holds rocks worth mining too.
+	var ringed := range(main.atlas.stars.size()).filter(func(n: int) -> bool:
+		return main.atlas.settled(n) and main.atlas.layout(n).any(func(p: Dictionary) -> bool: return p.has("ring")))
+	main.debug.teleport(ringed[0])
+	var ring: Array = system.sites.keys().filter(func(n: String) -> bool: return n.begins_with("ring:"))
+	main.debug.teleport_to(ring[0])
+	main.combat.leave()
+	main._physics_process(1.0 / 60.0)
+	check(m.active and m.can_scan(), "and so does a planet's ring")
+	main.debug.teleport(main.atlas.home())
+	main.debug.teleport_to("kestrel")
 	_home(main)
 
 

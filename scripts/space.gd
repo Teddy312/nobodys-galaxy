@@ -24,6 +24,7 @@ var sky := Sky3D.new()
 var pulse := 0.0               ## how full on a pulsar's beam is lighting the ship, 0 to 1
 var _belt := Belt.new()
 var _ring := RingRocks.new()
+var mining := Mining.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
 var _picket_sign := Label3D.new()
 var _outpost_view: Node3D
@@ -76,6 +77,7 @@ func _ready() -> void:
 	add_child(ground)
 
 	add_child(_belt)
+	add_child(mining)
 	add_child(_ring)
 	_build_dust()
 	_build_rocks()
@@ -376,6 +378,7 @@ func shift(by: Vector3) -> void:
 	for i in _dust_pos.size():
 		_dust_pos[i] += by
 	_belt.shift(by)
+	mining.shift(by)
 	place()
 
 
@@ -471,6 +474,7 @@ func advance(flight: Flight, delta: float) -> bool:
 	if landfall.active():
 		_dust_view.visible = false
 		_belt.show_around(flight.position, false)
+		mining.visible = false
 		_ring.show_around(flight.position, {}, 0.0, Color.WHITE)
 		for rock in rocks:
 			rock.visible = false
