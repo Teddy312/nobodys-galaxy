@@ -52,12 +52,16 @@ const RESERVE_TAKES := 8.0
 const SPOOL := 5.0                    ## seconds a ship needs before it can jump
 const STRANDED := 25.0                ## a ship that cannot run is abandoned after this
 const LINGER := 14.0                  ## how long the winners stay
+const FIELD := 50                     ## most ships of one side in a fight at once; the rest wait
+const WAVE := 5                       ## places that open up before more of them jump in,
+const WAVE_EVERY := 4.0               ## and the least time between one lot and the next
 
 var k: Combat
 var time := 0.0
 var decided := 0                      ## the winning side, once there is one
 var reserve := [[0, 0, 0], [0, 0, 0]] ## [corvettes, frigates, capital ships] that may yet come
 var arrived := [[0, 0, 0], [0, 0, 0]] ## and those that have
+var queue := [[0, 0, 0], [0, 0, 0]]  ## of each side, real ships waiting for room to jump in
 var losses: Array = []                ## [side, kind] for every ship lost, until taken
 var bombarding := false               ## the attackers are firing on a station,
 var target := Vector3.ZERO            ## this one
@@ -65,6 +69,8 @@ var _bombard_wait := 2.0
 
 var _start := [0.0, 0.0]
 var _calling := [-1.0, -1.0]
+var _mix := [[0, 0, 0], [0, 0, 0]]   ## what each side has in the field when it is full
+var _wave_in := [0.0, 0.0]
 var _over := 0.0                      ## seconds since it was decided
 var _gunner: Combat.Pirate            ## the one big ship whose turrets have the pilot
 var _axis := Vector3.RIGHT
@@ -96,6 +102,11 @@ func open(at: Vector3, axis: Vector3, cultures: Array, forces: Array, reserves: 
 	reserve = reserves.duplicate(true)
 	for side in [1, 2]:
 		var force: Array = forces[side - 1].duplicate()
+		var now := _pick(force, [0, 0, 0], _share(force), FIELD)
+		_mix[side - 1] = now.duplicate()
+		for kind in 3:
+			queue[side - 1][kind] = int(force[kind]) - now[kind]
+		force = now
 		if staged:
 			due[side - 1] = int(force[2])
 			force[2] = 0
@@ -103,9 +114,74 @@ func open(at: Vector3, axis: Vector3, cultures: Array, forces: Array, reserves: 
 		_start[side - 1] = strength(side) + due[side - 1] * WORTH[2]
 
 
+## The places of a full field shared out as the fleet is made up, with at least one
+## for each kind of big ship it has.
+func _share(force: Array) -> Array:
+	var total := int(force[0]) + int(force[1]) + int(force[2])
+	if total <= FIELD:
+		return force.duplicate()
+	var out := [0, 0, 0]
+	for kind in [2, 1]:
+		if int(force[kind]) > 0:
+			out[kind] = maxi(roundi(float(force[kind]) * FIELD / total), 1)
+	out[0] = mini(int(force[0]), FIELD - out[1] - out[2])
+	return out
+
+
+## Up to `room` ships from those in `from`, whichever kind is furthest short of `wanted`.
+static func _pick(from: Array, have: Array, wanted: Array, room: int) -> Array:
+	var out := [0, 0, 0]
+	for i in room:
+		var best := -1
+		var short := -INF
+		for kind in [2, 1, 0]:
+			if out[kind] >= int(from[kind]):
+				continue
+			var lacks: float = int(wanted[kind]) - int(have[kind]) - out[kind]
+			if lacks > short:
+				short = lacks
+				best = kind
+		if best < 0:
+			break
+		out[best] += 1
+	return out
+
+
+## How many ships of a side are in the fight, or on their way out of a hangar or a jump.
+func _fielded(side: int) -> Array:
+	var have := [0, 0, int(due[side - 1])]
+	for p: Combat.Pirate in k.war_ships():
+		if p.side == side and p.alive():
+			have[p.size] += 1
+			if p.aboard > 0 and not p.fleeing and working(p, HANGAR, p.position) != null:
+				have[0] += p.aboard
+	return have
+
+
+## As ships are lost, those waiting jump in to take their places.
+func _refill(delta: float) -> void:
+	for i in 2:
+		if decided != 0:
+			return
+		_wave_in[i] -= delta
+		var left: int = queue[i][0] + queue[i][1] + queue[i][2]
+		if left == 0 or _wave_in[i] > 0.0:
+			continue
+		var have := _fielded(i + 1)
+		var room: int = FIELD - have[0] - have[1] - have[2]
+		if room < mini(WAVE, left):
+			continue
+		var wave := _pick(queue[i], have, _mix[i], room)
+		for kind in 3:
+			queue[i][kind] -= wave[kind]
+		_wave_in[i] = WAVE_EVERY
+		_muster(i + 1, k.war_at, wave, true, true)
+		k.events.append(["arrive", k.war_at + _axis * (-1.0 if i == 0 else 1.0) * 800.0])
+
+
 ## Puts a side's ships in the field: big ones in ranks beyond the fighting, and as
 ## many fighters out as not, the rest waiting in the hangars.
-func _muster(side: int, at: Vector3, force: Array, jumping_in: bool) -> void:
+func _muster(side: int, at: Vector3, force: Array, jumping_in: bool, replacing := false) -> void:
 	var toward := -1.0 if side == 1 else 1.0
 	var near := _axis.cross(Vector3.UP).normalized()
 	var back := at + _axis * toward * (650.0 if jumping_in else 330.0) - near * 340.0
@@ -119,11 +195,14 @@ func _muster(side: int, at: Vector3, force: Array, jumping_in: bool) -> void:
 				+ Vector3(0, [0.0, 130.0, -120.0, -70.0, 90.0][n % 5] + (rank % 2) * 60.0, 0)
 			var p := ship(side, kind)
 			p.position = spot
+			if jumping_in:
+				# Not on top of those that came the same way before.
+				p.position += Vector3(_rng.randf_range(-90, 90), _rng.randf_range(-90, 90), _rng.randf_range(-90, 90))
 			p.forward = -_axis * toward
 			bigs.append(p)
 			k.add_war(p)
 			if jumping_in and kind == 2:
-				_entrance(p)
+				_entrance(p, replacing)
 	var fighters := int(force[0])
 	var out := fighters if bigs.is_empty() else ceili(fighters * 0.6)
 	for i in out:
@@ -260,12 +339,13 @@ func _tally(p: Combat.Pirate) -> void:
 
 ## A capital ship has just jumped in: everyone knows it, it takes a moment to bring
 ## its guns up, and an outmatched side's small ships start to run.
-func _entrance(p: Combat.Pirate) -> void:
+func _entrance(p: Combat.Pirate, replacing: bool) -> void:
 	p.hold = ENTRY_HOLD
 	k.events.append(["capital", p.position, p])
 	k.say("%s CAPITAL SHIP!" % Law.SHORT[p.faction], 5.0)
 	var other := 3 - p.side
-	if due[other - 1] > 0 or strength(other) >= strength(p.side):
+	# One taking a lost ship's place frightens nobody anew.
+	if replacing or due[other - 1] > 0 or strength(other) >= strength(p.side):
 		return
 	var small: Array[Combat.Pirate] = []
 	for f: Combat.Pirate in k.war_ships():
@@ -298,6 +378,8 @@ func strength(side: int) -> float:
 	for p: Combat.Pirate in k.war_ships():
 		if p.side == side and p.alive():
 			out += WORTH[p.size] * (0.25 + 0.75 * p.parts["HULL"] / p.full_hull) + p.aboard
+	for kind in 3:
+		out += queue[side - 1][kind] * WORTH[kind]
 	return out
 
 
@@ -314,6 +396,11 @@ func step(delta: float, flight: Flight) -> void:
 		_over += delta
 	_enter(delta)
 	_reinforce(delta)
+	_refill(delta)
+	var bigs: Array[Combat.Pirate] = []
+	for p: Combat.Pirate in ships:
+		if p.size > 0 and p.alive():
+			bigs.append(p)
 
 	# Only the nearest enemy hull turns its turrets on the pilot, so that a
 	# line of them is not a wall of fire.
@@ -348,7 +435,7 @@ func step(delta: float, flight: Flight) -> void:
 				p.on_you = false
 			_fighter(p, delta, flight, foes)
 		else:
-			_big(p, delta, foes, side_ships[p.side])
+			_big(p, delta, foes, bigs)
 		if p.size > 0:
 			p.soak = minf(p.soak + SOAK[p.size] * delta, SOAK[p.size])
 			p.hold -= delta
@@ -496,7 +583,7 @@ func _fighter(p: Combat.Pirate, delta: float, flight: Flight, foes: Array[Combat
 
 
 ## Big ships close to gun range and then circle, showing their side.
-func _big(p: Combat.Pirate, delta: float, foes: Array[Combat.Pirate], friends: Array[Combat.Pirate]) -> void:
+func _big(p: Combat.Pirate, delta: float, foes: Array[Combat.Pirate], bigs: Array[Combat.Pirate]) -> void:
 	_think(p, delta, foes, true)
 	var engines: bool = p.parts["ENGINES"] > 0.0
 	var wanted := p.forward
@@ -515,8 +602,8 @@ func _big(p: Combat.Pirate, delta: float, foes: Array[Combat.Pirate], friends: A
 			wanted = (side + to.normalized() * clampf((distance - keep) / keep, -0.8, 0.8)).normalized()
 			throttle = 0.6
 	# Steer clear of one another.
-	for f: Combat.Pirate in friends + foes:
-		if f == p or f.size == 0:
+	for f: Combat.Pirate in bigs:
+		if f == p:
 			continue
 		var apart := p.position - f.position
 		var room: float = (LENGTH[p.size] + LENGTH[f.size]) * 0.6
@@ -744,10 +831,11 @@ func _reinforce(delta: float) -> void:
 				reserve[i] = [0, 0, 0]
 				for kind in 3:
 					arrived[i][kind] += force[kind]
-				var before := strength(i + 1)
-				_muster(i + 1, k.war_at, force, true)
-				_start[i] += strength(i + 1) - before
-				k.events.append(["arrive", k.war_at + _axis * (-1.0 if i == 0 else 1.0) * 800.0])
+				for kind in 3:
+					queue[i][kind] += force[kind]
+					_mix[i][kind] = maxi(_mix[i][kind], mini(force[kind], 1))
+					_start[i] += force[kind] * WORTH[kind]
+				_wave_in[i] = 0.0
 				k.say("REINFORCEMENTS FOR %s" % Law.SHORT[_cultures[i]], 4.0)
 		elif ships > 0:
 			var mine := strength(i + 1)

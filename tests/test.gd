@@ -454,6 +454,38 @@ func _test_battle() -> void:
 	k._bury()
 	_watch(k, Battle.RESERVE_TAKES + 1.0)
 	check(k.fight.arrived[0] == [5, 1, 0], "a side that is losing calls up its reserve")
+	_test_waiting()
+
+
+## Big fleets do not all fight at once: the rest wait, and jump in as ships are lost.
+func _test_waiting() -> void:
+	var k := Combat.new(8)
+	k.grand_entry = true
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[114, 28, 14], [94, 24, 12]])
+	var field := func(side: int) -> int:
+		return k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.side == side).size()
+	var waiting := func(side: int) -> int:
+		var q: Array = k.fight.queue[side - 1]
+		return q[0] + q[1] + q[2]
+	var all := func(side: int) -> int:
+		var n: int = field.call(side) + waiting.call(side) + k.fight.due[side - 1]
+		for p in k.war_ships():
+			if p.side == side:
+				n += p.aboard
+		return n
+	check(all.call(1) == 156 and all.call(2) == 130, "every ship of a big fleet is there or waiting (%d, %d)" % [all.call(1), all.call(2)])
+	var most := 0
+	var before: int = waiting.call(1)
+	for i in 120:
+		_watch(k, 1.0)
+		most = maxi(most, maxi(field.call(1), field.call(2)))
+	check(most <= Battle.FIELD, "no more than %d a side are out at once (%d)" % [Battle.FIELD, most])
+	var lost := [0, 0]
+	for row: Array in k.fight.losses:
+		lost[row[0] - 1] += 1
+	check(waiting.call(1) < before, "those waiting jump in as ships are lost")
+	if k.fight.decided == 0:
+		check(all.call(1) + lost[0] == 156 and all.call(2) + lost[1] == 130, "and none is made up or forgotten")
 
 
 func _test_combat() -> void:
@@ -3817,6 +3849,9 @@ func _to_fight(main: Node) -> void:
 func _sink_all(main: Node) -> void:
 	var k: Combat = main.combat
 	main._account()
+	# Those still waiting to jump in as well.
+	if k.battle and k.joined != 0:
+		k.fight.queue[2 - k.joined] = [0, 0, 0]
 	for p in k.pirates:
 		p.parts["HULL"] = 0.0
 	k._bury()
@@ -3923,7 +3958,8 @@ func _war_fleets(main: Node) -> void:
 	var big: int = storm.att[1] + storm.att[2] + storm.def[1] + storm.def[2]
 	_to_fight(main)
 	var bigs := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size > 0)
-	check(k.battle and main.fighting_for.kind == "storm" and bigs.size() == big and big > 0, "with every big ship of both sides (%d)" % big)
+	var waiting: int = k.fight.queue[0][1] + k.fight.queue[0][2] + k.fight.queue[1][1] + k.fight.queue[1][2]
+	check(k.battle and main.fighting_for.kind == "storm" and bigs.size() + waiting == big and big > 0, "with every big ship of both sides, here or waiting (%d)" % big)
 	check(k.fight.bombarding, "and the station is under fire")
 	for i in 240:
 		main._physics_process(1.0 / 60.0)
