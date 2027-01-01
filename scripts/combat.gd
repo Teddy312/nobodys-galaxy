@@ -80,6 +80,8 @@ class Pirate:
 	var side := 0            ## in a war skirmish: 1 attacks, 2 defends
 	var home := Vector3.ZERO ## where a war fighter circles with nobody to chase
 	var wing_id := -1        ## the market's number for a ship of your wing
+	var miner := false       ## and it is a mining ship, drawn as one
+	var look := -1           ## in whose shapes, when it is
 	# The rest are for the war fleets (see Battle).
 	var size := 0            ## 0 fighter, 1 frigate, 2 capital ship
 	var gunship := false     ## a medium ship: flies like a fighter, takes far more killing
@@ -470,6 +472,9 @@ func meet(h: Trade.Hauler, at: Vector3, heading: Vector3, attacked: bool, whose:
 	ship.kind = 3
 	ship.name = h.name
 	ship.faction = h.faction
+	if h is Market.Ship:
+		ship.miner = h.job == Market.Job.MINER
+		ship.faction = Market.look(h)
 	p.civil = ship
 	p.trader = h
 	p.name = h.name
@@ -782,7 +787,8 @@ static func wing_slot(i: int, flight: Flight) -> Vector3:
 	return flight.position + flight.basis * spot
 
 
-## Makes the wing match the ships that are with you: [{"id", "name", "faction", "kind"}].
+## Makes the wing match the ships that are with you: [{"id", "name", "faction"}], with
+## "miner" and "look" for a mining ship.
 func set_wing(ships: Array, flight: Flight) -> void:
 	var ids := ships.map(func(s: Dictionary) -> int: return s.id)
 	wing = wing.filter(func(p: Pirate) -> bool: return ids.has(p.wing_id))
@@ -794,6 +800,8 @@ func set_wing(ships: Array, flight: Flight) -> void:
 		p.wing_id = s.id
 		p.name = s.name
 		p.faction = s.faction
+		p.miner = s.get("miner", false)
+		p.look = s.get("look", s.faction)
 		p.full_shield = 60.0
 		p.shield = 60.0
 		p.full_hull = 140.0

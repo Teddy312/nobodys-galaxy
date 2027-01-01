@@ -1524,6 +1524,14 @@ func _test_captains(main: Node) -> void:
 	var dug := yard.hire(e, 92)
 	check(dug.has("ship") and dug.ship.job == Market.Job.MINER, "a mining ship with a captain is a miner")
 	if dug.has("ship"):
+		var here := market.at_port(e.system, e.port).filter(func(r: Dictionary) -> bool: return r.id == dug.ship.id)
+		var traffic := Traffic.new()
+		traffic.sync(here, true)
+		check(traffic.ships.any(func(s: Traffic.Ship) -> bool: return s.id == dug.ship.id and s.miner),
+			"at the station it is drawn as a mining ship")
+		var combat := Combat.new()
+		combat.set_wing([{"id": 1, "name": "X", "faction": 1, "miner": true, "look": 2}], Flight.new())
+		check(combat.wing[0].miner and combat.wing[0].look == 2, "and so is one in your wing")
 		market.withdraw(dug.ship)
 	for f in 5:
 		var model := Designs.model(f, Designs.hull_model(Shipyard.MINER))

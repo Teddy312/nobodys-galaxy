@@ -58,7 +58,9 @@ static func fighter(heavy: bool) -> Dictionary:
 
 
 ## One station traffic ship. A few callers are independents in their own fighters.
-static func caller(faction: int, kind: int, number: int) -> Dictionary:
+static func caller(faction: int, kind: int, number: int, miner := false) -> Dictionary:
+	if miner:
+		return ship(faction, MINER, LENGTHS[2])
 	if kind == 0 and number % 11 == 4:
 		return fighter(false)
 	if kind == 1 and number % 11 == 5:

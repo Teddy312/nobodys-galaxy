@@ -807,6 +807,11 @@ func withdraw(ship: Ship) -> void:
 			give(other, Order.FREE)
 
 
+## Whose shapes a ship is built in: its hull's, if the player bought it.
+static func look(ship: Ship) -> int:
+	return ship.faction if ship.hull.is_empty() else int(ship.hull.faction)
+
+
 ## Asked for many times a second, and there are thousands of ships to look through, so the
 ## answer is kept until a ship comes, goes or changes hands.
 func own_ships() -> Array:
@@ -1992,10 +1997,11 @@ func at_port(system: int, port: String) -> Array:
 				phase = "in"
 		if phase != "":
 			var row := {"id": ship.id, "name": ship.name, "faction": ship.faction, "job": ship.job, "phase": phase}
-			# One you bought looks like itself: a courier, or else a freighter.
+			# One you bought looks like itself: a courier, a miner, or else a freighter.
 			if not ship.hull.is_empty():
-				row.faction = ship.hull.faction
-				row.kind = 0 if Shipyard.HULLS[ship.hull.hull].role == "COURIER" else 3
+				row.faction = look(ship)
+				if ship.job != Job.MINER:
+					row.kind = 0 if Shipyard.HULLS[ship.hull.hull].role == "COURIER" else 3
 			out.append(row)
 	return out
 
