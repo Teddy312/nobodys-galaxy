@@ -566,7 +566,7 @@ func _tap(at: Vector2) -> void:
 			pick_place.call(place)
 	elif best != null:
 		# Tapping a bystander again lets them go.
-		if best.civil != null and combat.target == best:
+		if (best.civil != null or best.navy >= 0) and combat.target == best:
 			combat.target = combat.pirates[0] if not combat.pirates.is_empty() else null
 		else:
 			combat.target = best
