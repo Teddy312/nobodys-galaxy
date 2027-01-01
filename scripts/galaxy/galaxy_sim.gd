@@ -284,16 +284,22 @@ func _economy(f: Faction, own: Array) -> void:
 func build(f: Faction, points: float, at: int) -> void:
 	f.points += points
 	f.money = maxf(f.money - points * 1.5, 0.0)
-	while f.points >= Warship.STRENGTH[Warship.PATTERN[f.built % Warship.PATTERN.size()]]:
-		f.points -= Warship.STRENGTH[Warship.PATTERN[f.built % Warship.PATTERN.size()]]
+	while f.points >= Warship.STRENGTH[_next_ship(f)]:
+		f.points -= Warship.STRENGTH[_next_ship(f)]
 		_commission(f, at)
+
+
+## What a power's yards lay down next.
+static func _next_ship(f: Faction) -> int:
+	var pattern: Array = Warship.PATTERNS[f.culture]
+	return pattern[f.built % pattern.size()]
 
 
 func _commission(f: Faction, at: int) -> void:
 	var s := Warship.new()
 	ship_no += 1
 	s.id = ship_no
-	s.kind = Warship.PATTERN[f.built % Warship.PATTERN.size()]
+	s.kind = _next_ship(f)
 	s.yard = at
 	s.month = month
 	f.built += 1

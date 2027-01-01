@@ -267,6 +267,7 @@ func _run_all() -> void:
 
 	await _test_feel(main, c)
 	_test_combat()
+	_test_size()
 	_test_battle()
 	_test_station_shape()
 	_test_leaving()
@@ -345,6 +346,58 @@ func _watch(k: Combat, seconds: float) -> void:
 		k.events.clear()
 		if not k.battle:
 			return
+
+
+## Size counts: what a lone small ship can and cannot do to bigger ones.
+func _test_size() -> void:
+	var k := Combat.new(8)
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[1, 0, 0], [0, 1, 1]])
+	k.join(1)
+	var bigs := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size > 0)
+	for big: Combat.Pirate in bigs:
+		for i in 3000:
+			if i % 17 == 0:
+				big.soak = Battle.SOAK[big.size]
+			k.hit(big, 5.0 * 2.25, big.position + Vector3(0, 500, 0), "HULL")
+		check(big.parts["HULL"] == big.full_hull and big.shield == big.full_shield,
+			"one small fighter's guns never wear down a %s, however long they fire" % ["", "frigate", "capital ship"][big.size])
+	var ship: Combat.Pirate = bigs[0]
+	var turret := Battle.working(ship, Battle.TURRET, Vector3.ZERO)
+	for i in 100:
+		k.hit(ship, 5.0, Battle.mount_at(ship, turret), "GUNS")
+	check(turret.hp == 0.0 and ship.provoked and ship.parts["HULL"] == ship.full_hull, "but they can shoot off its turrets, and it notices")
+	var shield := ship.shield
+	k.hit(ship, Combat.MISSILE_DAMAGE, ship.position + Vector3(0, 500, 0), "HULL", true)
+	check(ship.shield < shield, "missiles get through to the shield")
+	k.size_class = Combat.Class.CAPITAL
+	var hull_before: float = ship.parts["HULL"]
+	ship.shield = 0.0
+	k.hit(ship, 100.0, ship.position + Vector3(0, 500, 0), "HULL")
+	check(ship.parts["HULL"] == hull_before - 100.0, "a big ship of your own hits with everything")
+
+	var gunship := Combat.Pirate.new()
+	Combat.make_gunship(gunship)
+	k = Combat.new(9)
+	k.hit(gunship, 100.0, Vector3.ZERO, "HULL")
+	check(is_equal_approx(gunship.shield, Combat.GUNSHIP_SHIELD - 100.0 * Combat.ARMOUR[0][1]), "a gunship's armour turns some of a fighter's fire")
+
+	k = Combat.new(10)
+	k.grand_entry = true
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[12, 1, 2], [4, 1, 0]])
+	check(k.war_ships().all(func(p: Combat.Pirate) -> bool: return p.size < 2) and k.war_ships().any(func(p: Combat.Pirate) -> bool: return p.gunship),
+		"capital ships are not there at first, and some of the fighters are gunships")
+	var f := Flight.new()
+	f.position = Vector3(0, 3000, 0)
+	var seen := false
+	var ran := false
+	for i in int((Battle.ENTRY_AT[0] + 1.0) * 30):
+		k.step(1.0 / 30.0, f, false, [2, 2, 2])
+		seen = seen or k.events.any(func(e: Array) -> bool: return e[0] == "capital")
+		ran = ran or k.war_ships().any(func(p: Combat.Pirate) -> bool: return p.side == 2 and p.size == 0 and p.fleeing)
+		k.events.clear()
+	var capitals := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size == 2)
+	check(seen and capitals.size() == 2 and capitals[0].hold > 0.0, "then they jump in, and take a moment to bring their guns up")
+	check(ran, "and the weaker side's small ships start to run")
 
 
 func _test_battle() -> void:
@@ -3691,6 +3744,8 @@ func _fly_out(main: Node) -> void:
 
 ## War: find the fighting, pick a side, win, get paid.
 func _war_fleets(main: Node) -> void:
+	# Every ship there from the start, so that a fight can be cleared at once.
+	main.combat.grand_entry = false
 	main.restart()
 	await process_frame
 	_home(main)

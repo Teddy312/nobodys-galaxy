@@ -7,7 +7,15 @@ enum Kind { CORVETTE, FRIGATE, CAPITAL }
 const NAMES := ["CORVETTE", "FRIGATE", "CAPITAL SHIP"]
 const STRENGTH := [1.0, 3.0, 9.0]   ## how much one counts in a battle, and what it takes to build
 ## What a yard lays down, in turn: mostly small ships, now and then a big one.
-const PATTERN := [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2]
+## How much each culture puts into big ships: they cost a lot and are very powerful,
+## and how many a power has is its own choice. By Faction.Culture.
+const PATTERNS := [
+	[0, 0, 0, 1, 0, 0, 2, 0, 1, 0, 0],                  # Mandate: capital ships come first
+	[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2],                  # Combine
+	[0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2],      # Clans: swarms, the odd big one
+	[0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1],                  # Choir
+	[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 2],            # Accord: few
+]
 
 var id := 0
 var kind := 0

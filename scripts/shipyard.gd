@@ -152,12 +152,13 @@ static func stats(ship: Dictionary, levels: Dictionary) -> Dictionary:
 		var power: float = Economy.GUN_POWER[levels["GUNS"]]
 		var gun := {"damage": 1.0, "every": 1.0, "reach": 1.0}
 		return {"hold": Economy.HOLD_SIZE[levels["HOLD"]], "speed": Economy.ENGINE_POWER[levels["ENGINE"]],
-			"shield": Economy.SHIELD_POWER[levels["SHIELDS"]], "guns": [gun, gun], "power": power, "taken": 1.0}
+			"shield": Economy.SHIELD_POWER[levels["SHIELDS"]], "guns": [gun, gun], "power": power, "taken": 1.0,
+			"class": Size.SMALL}
 	var hull: Dictionary = HULLS[ship.hull]
 	var fit: Dictionary = ship.parts
 	return {"hold": hull.hold + EXTRAS[fit.extra].hold, "speed": hull.speed * ENGINES[fit.engine].speed,
 		"shield": SHIELDS[fit.shield].power, "guns": [GUNS[fit.gun1], GUNS[fit.gun2]], "power": hull.guns,
-		"taken": hull.taken * EXTRAS[fit.extra].taken}
+		"taken": hull.taken * EXTRAS[fit.extra].taken, "class": hull.size}
 
 
 ## The four bars of the fitting page, out of ten: speed, guns, shield, cargo.
