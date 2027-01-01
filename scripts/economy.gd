@@ -29,6 +29,7 @@ const FINE_PER_UNIT := 40
 const WAR_DEAR := [0.4, 0.35, 0.3, 0.6, 0.0, 0.25, 0.3, 0.35, 0.4, 0.3, 0.4, 0.5]
 const WAR_PAY := 0.4             ## and how much more work pays there
 const FLEET_PAY := 550           ## for winning a skirmish under contract
+const SKIRMISH_PAY := 60
 const VOLUNTEER_PAY := 220       ## and without one
 
 const START_CREDITS := 250
@@ -158,6 +159,7 @@ var elsewhere := {}              ## system -> its market as you left it
 var dens := {}                   ## system -> true once someone has told you of its den
 var surveyed := {}               ## "system:world" -> true once you have read it for sites
 var history := {}                ## the galaxy's doings, as History packs them
+var war_zones := {}              ## system -> the fighting going on there (see WarZone)
 const TANK := 50.0               ## light years of fuel the jump drive holds
 const FUEL_PRICE := 2            ## credits for a light year of it
 const RESCUE_PRICE := 200
@@ -808,6 +810,14 @@ func war_won(fleet_id: int, culture: int, foe: int) -> Array[String]:
 	return news
 
 
+## One of the many fights of a war, won by the side you flew for.
+func skirmish_won(culture: int, foe: int) -> int:
+	credits += SKIRMISH_PAY
+	law.like(culture, 1.0)
+	law.like(foe, -2.0)
+	return SKIRMISH_PAY
+
+
 ## Stripping a wreck: hull plate and guns, as much as there is room for.
 func salvage(size: int) -> String:
 	var good := good_index("HULL PARTS" if size == 1 else "WEAPONS")
@@ -1192,6 +1202,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "shape", SHAPE)
 	cfg.set_value("galaxy", "dens", dens)
 	cfg.set_value("galaxy", "history", history)
+	cfg.set_value("galaxy", "war_zones", war_zones)
 	cfg.set_value("galaxy", "system", system)
 	cfg.set_value("galaxy", "course", course)
 	cfg.set_value("galaxy", "goal_system", goal_system)
@@ -1262,6 +1273,7 @@ func load_save(path := SAVE_PATH) -> bool:
 	loot.assign(cfg.get_value("ship", "loot", []))
 	dens = cfg.get_value("galaxy", "dens", {})
 	history = cfg.get_value("galaxy", "history", {})
+	war_zones = cfg.get_value("galaxy", "war_zones", {})
 	if galaxy_seed != 0 and cfg.get_value("galaxy", "shape", 1) != SHAPE:
 		_move_house()
 	return true
@@ -1282,6 +1294,7 @@ func _move_house() -> void:
 	elsewhere = {}
 	dens = {}
 	history = {}
+	war_zones = {}
 	seen = {}
 	port = "kestrel"
 	_saved_market = {}

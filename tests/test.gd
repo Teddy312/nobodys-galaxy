@@ -3381,7 +3381,40 @@ func _test_history(main: Node, c: Controls) -> void:
 	check(main.history.sim.month == 1 and main.history.news.is_empty() and main.history.war_pairs().is_empty(), "starting over starts the galaxy over")
 
 
-## War fleets: find them, pick a side, win, get paid.
+## Out flying, to where the main fight is.
+func _to_fight(main: Node) -> void:
+	_free_at(main, Vector3(0, 0, -30000), main.docking.mouth())
+	main._war_grace = 0.0
+	main._shift(main.docking.system.reframe("front"))
+	main.flight.position = main.docking.system.local("front") + Vector3(0, 0, 500)
+	main.flight.basis = Basis.IDENTITY
+	main.flight.velocity = Vector3.ZERO
+	main.flight.throttle = 0.0
+	for i in 30:
+		main._physics_process(1.0 / 60.0)
+
+
+## Every enemy ship in the fight destroyed.
+func _sink_all(main: Node) -> void:
+	var k: Combat = main.combat
+	main._account()
+	for p in k.pirates:
+		p.parts["HULL"] = 0.0
+	k._bury()
+	main._feel()
+	# And any still in the hangars with them.
+	for i in 5:
+		main._physics_process(1.0 / 60.0)
+
+
+func _fly_out(main: Node) -> void:
+	main.flight.position += Vector3(0, 0, 9000)
+	main._war_grace = 30.0
+	for i in 3:
+		main._physics_process(1.0 / 60.0)
+
+
+## War: find the fighting, pick a side, win, get paid.
 func _war_fleets(main: Node) -> void:
 	main.restart()
 	await process_frame
@@ -3410,53 +3443,86 @@ func _war_fleets(main: Node) -> void:
 	var fleet_count := h.sim.fleets.size()
 	h.sim.from_state(saved)
 	check(h.sim.fleets.size() == fleet_count and h.sim.fleets[-1].id > 0, "fleets survive being saved")
+	var zone: Dictionary = main.war_zone.here()
+	var kinds: Array = main.war_zone.actions().map(func(x: Dictionary) -> String: return x.kind)
+	check(main.war_zone.besieged() and kinds.has("clash") and kinds.has("raid"), "the system is under siege, fighting already going on")
+	check(main.docking.system.sites.keys().filter(WarZone.war_site).size() == main.war_zone.actions().size(), "every fight is a place in the system")
 	var job: Economy.Job = e.contracts[0]
 	check(e.enlist(job) == "" and e.jobs.has(job), "sign up")
 
-	_free_at(main, Vector3(0, 0, -3000), main.docking.mouth())
-	var site: Vector3 = main.docking.system.local("front")
-	main._shift(main.docking.system.reframe("front"))
-	main.flight.position = main.docking.system.local("front") + Vector3(0, 0, 500)
-	main.flight.basis = Basis.IDENTITY
-	main.flight.velocity = Vector3.ZERO
-	main.flight.throttle = 0.0
-	main.combat.invulnerable = true
-	for i in 30:
-		main._physics_process(1.0 / 60.0)
 	var k: Combat = main.combat
-	var big := 0
-	for force: Array in [main.fighting_for.att_ships, main.fighting_for.def_ships]:
-		big += force[1] + force[2]
-	var bigs := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size > 0)
-	check(k.battle and bigs.size() == big and big > 0, "arriving, you find two fleets, every big ship of them (%d)" % big)
-	check(k.joined != 0 and k.pirates.size() >= 1 and k.allies.size() >= 1, "your contract puts you on its side")
+	main.combat.invulnerable = true
+	_to_fight(main)
+	check(k.battle and k.joined != 0 and k.pirates.size() >= 1, "flying to a fight finds its ships, and your contract puts you on a side")
+	check(zone.side == job.size, "and they remember which")
 	var enemy: int = main.fighting_for.def if k.joined == 1 else main.fighting_for.att
-	main._account()
 	var enemy_had: int = h.navy(enemy)[Warship.Kind.CORVETTE]
 	var enemy_flying := 0
 	for p in k.pirates:
 		enemy_flying += p.aboard + (1 if p.size == 0 else 0)
 	var money: int = e.credits
-	var standing: float = e.law.standing[h.sim.factions[job.size].culture]
-	for p in k.pirates:
-		p.parts["HULL"] = 0.0
-	k._bury()
-	main._feel()
-	for i in 5:
+	var first: int = main.fighting_for.action
+	_sink_all(main)
+	check(e.credits == money + Economy.SKIRMISH_PAY and e.jobs.has(job), "winning one fight pays a bounty, not yet the contract")
+	check(main.war_zone.action(first).is_empty() and not main.war_zone.here().is_empty(), "and the war goes on")
+	check(h.navy(enemy)[Warship.Kind.CORVETTE] == maxi(enemy_had - enemy_flying, 0),
+		"the fighters lost are gone from their navy (%d corvettes, %d lost, then %d)" % [enemy_had, enemy_flying, h.navy(enemy)[0]])
+	_fly_out(main)
+
+	# Nobody there: fights come and go by the numbers.
+	main._shift(main.docking.system.reframe("sun"))
+	main.flight.position = Vector3(0, 5.0e6, 0)
+	var seen: int = zone.no
+	for i in 600:
+		main._war_step(1.0)
+		if main.war_zone.here().is_empty():
+			break
+	check(zone.no > seen, "new fights break out without you (%d)" % (zone.no - seen))
+
+	# The siege comes to a head.
+	if main.war_zone.here().is_empty():
+		h.stage_war(home, e.clock)
+		main._update_war()
+		main.war_zone.here()["side"] = job.size
+		job.serial = main.war_zone.here().fleet
+		if not e.jobs.has(job):
+			e.jobs.append(job)
+	zone = main.war_zone.here()
+	if not e.jobs.has(job):
+		job.serial = zone.fleet
+		e.jobs.append(job)
+	zone.balance = 1.0
+	main._war_step(0.1)
+	var storm: Dictionary = main.war_zone.main_action()
+	check(storm.get("kind", "") == "storm" and storm.place == "kestrel", "driven far enough, the fleets storm the station")
+	check(main.docking.system.sites.has("front") and main.docking.system.offset_between("front", "kestrel").length() < 3500.0,
+		"right outside it")
+	var big: int = storm.att[1] + storm.att[2] + storm.def[1] + storm.def[2]
+	_to_fight(main)
+	var bigs := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size > 0)
+	check(k.battle and main.fighting_for.kind == "storm" and bigs.size() == big and big > 0, "with every big ship of both sides (%d)" % big)
+	check(k.fight.bombarding, "and the station is under fire")
+	for i in 240:
 		main._physics_process(1.0 / 60.0)
-	check(e.credits >= money + job.pay and not e.jobs.has(job), "winning pays the contract")
+	check(k.shots.any(func(x: Combat.Shot) -> bool: return x.bombard) or k.fight.decided != 0, "shells fly at it")
+	money = e.credits
+	var winner_side := k.joined
+	var standing: float = e.law.standing[h.sim.factions[job.size].culture]
+	var holder: int = main.atlas.holder(home)
+	_sink_all(main)
+	check(e.credits >= money + job.pay and not e.jobs.has(job), "winning the storm pays the contract")
 	var paid: int = e.credits
-	var thanks: float = e.law.standing[h.sim.factions[job.size].culture]
 	for i in 120:
 		main._physics_process(1.0 / 60.0)
-	check(e.credits == paid and e.law.standing[h.sim.factions[job.size].culture] == thanks, "and pays only once")
+	check(e.credits == paid, "and pays only once")
 	check(e.law.standing[h.sim.factions[job.size].culture] > standing and not e.law.wanted(), "and earns their thanks, not a bounty")
-	check(h.navy(enemy)[Warship.Kind.CORVETTE] == maxi(enemy_had - enemy_flying, 0),
-		"and the fighters lost are gone from their navy (%d corvettes, %d lost, then %d)" % [enemy_had, enemy_flying, h.navy(enemy)[0]])
-	check(h._fleet(job.serial) == null, "the battle settles it: no other is fought over this")
+	check(h._fleet(job.serial) == null and main.war_zone.here().is_empty(), "that settles the siege")
+	if winner_side == 1:
+		check(main.atlas.holder(home) != holder and main.atlas.holder(home) == job.size, "and the system changes hands while you watch")
+	else:
+		check(main.atlas.holder(home) == holder, "and the station is held")
 	check(not k.fighting() and k.countdown < 0.0, "no pirates follow")
 	check(not k.wrecks.is_empty(), "the big ships leave wrecks")
-	var had_cargo := e.used()
 	e.cargo.fill(0)
 	var wreck: Dictionary = k.wrecks[0]
 	var loads: int = wreck.loads
@@ -3464,7 +3530,7 @@ func _war_fleets(main: Node) -> void:
 	main._salvage()
 	check(e.used() > 0 and wreck.loads == loads - 1, "which can be stripped")
 	e.cargo.fill(0)
-	for i in 40 * 30:
+	for i in 60 * 30:
 		main._physics_process(1.0 / 30.0)
 		if not k.battle:
 			break
@@ -3475,14 +3541,46 @@ func _war_fleets(main: Node) -> void:
 	check(k.wrecks.is_empty(), "fly off and the wrecks are left behind")
 	k.invulnerable = false
 
+	# A fleet that takes the system, with nobody there to stop it.
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+	h.stage_war(home, e.clock)
+	main._update_war()
+	holder = main.atlas.holder(home)
+	var attacker: int = main.war_zone.here().att
+	main.war_zone.finish(main.war_zone.main_action().id, 1)
+	main.war_zone.here().balance = 1.0
+	main._war_step(0.1)
+	main.war_zone.finish(main.war_zone.main_action().id, 1)
+	main._galaxy_step()
+	check(main.atlas.holder(home) == attacker and attacker != holder, "a lost storm hands the system to the attackers")
+
+	# The war survives saving.
+	h.stage_war(home, e.clock)
+	main._update_war()
+	var balance: float = main.war_zone.here().get("balance", -1.0)
+	var count: int = main.war_zone.actions().size()
+	main.save()
+	var again := Economy.new()
+	check(again.load_save(main.save_path) and again.war_zones.get(home, {}).get("balance", -2.0) == balance
+		and again.war_zones[home].actions.size() == count, "and it is all saved")
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+
 	# A volunteer chooses on the spot.
 	h.sim.fleets.clear()
+	e.jobs.clear()
 	h.stage_war(home, e.clock)
 	main._update_war()
 	# Measured from the fleets: out by the far worlds a metre is too fine for the
 	# numbers that measure from the sun.
 	main._shift(main.docking.system.reframe("front"))
 	main.flight.position = main.docking.system.local("front") + Vector3(0, 0, 500)
+	main._war_grace = 0.0
 	for i in 5:
 		main._physics_process(1.0 / 60.0)
 	check(k.battle and k.joined == 0 and main.war_sides().size() == 2 and k.pirates.is_empty(), "without one, you are asked")

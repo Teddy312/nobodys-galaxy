@@ -321,7 +321,7 @@ func open(news: Array = []) -> void:
 	elif combat.hull < 100.0 or combat.ammo < Combat.MISSILES:
 		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES."])
 	elif docking.system.sites.has("front"):
-		_say(who["chief"], ["WAR FLEETS ARE GATHERING IN", "THIS SYSTEM."])
+		_say(who["chief"], ["THIS SYSTEM IS AT WAR.", "THE FIGHTING IS OUT THERE NOW."])
 	elif _manner() == "picket":
 		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES[here()], "NOT MUCH, BUT THE ORE'S CHEAP."])
 	elif not latest.is_empty():
@@ -562,7 +562,7 @@ func release(at: Vector2) -> void:
 
 func _why_not(job: Economy.Job) -> String:
 	if job.kind == "WAR":
-		return "THE FLEET PAYS WHEN THE FIGHT IS WON."
+		return "THE FLEET PAYS WHEN THE SIEGE IS WON."
 	if economy.can_complete(job) and not economy.room_for(job):
 		return "MAKE ROOM IN THE HOLD FOR %s." % job.extra()
 	if not job.done and not job.courier():
@@ -915,7 +915,7 @@ func _describe(job: Economy.Job) -> Array:
 				"SCAN %s, THEN BRING THE DATA BACK TO %s." % [job.target_name, station]]
 	if job.kind == "WAR":
 		return ["%s IS MASSING ITS FLEET AT %s AND WANTS EXPERIENCED PILOTS." % [job.target_name, job.place],
-			"SET OUT FOR %s, FLY TO THE WAR FLEETS AND DRIVE OFF THE ENEMY'S FIGHTERS. THE FLEET PAYS ON THE SPOT." % job.place]
+			"SET OUT FOR %s AND JOIN THE FIGHTING. THE FLEET PAYS ONCE THE SIEGE IS WON." % job.place]
 	return ["A CARGO POD WAS LOST OVER %s. SOMEONE WANTS IT BACK." % job.target_name,
 		"FLY INTO THE POD TO PICK IT UP, THEN BRING IT BACK TO %s." % station]
 
