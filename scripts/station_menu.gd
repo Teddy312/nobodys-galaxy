@@ -120,7 +120,7 @@ func job_rows() -> Array:
 		for job in economy.jobs:
 			rows.append({"job": job, "slot": -1})
 	if not economy.contracts.is_empty():
-		rows.append({"heading": "WAR FLEETS"})
+		rows.append({"heading": "WAR CONTRACTS"})
 		for job in economy.contracts:
 			rows.append({"job": job, "slot": -2})
 	var board: Array = economy.boards[here()]
@@ -480,7 +480,7 @@ func _press_jobs(art: Vector2) -> void:
 			_reward = news
 			sound.play("cleared")
 			Input.vibrate_handheld(120)
-		elif viewing.kind == "WAR":
+		elif Economy.war_job(viewing):
 			var no := economy.enlist(viewing)
 			if no != "":
 				note = no
@@ -561,8 +561,8 @@ func release(at: Vector2) -> void:
 
 
 func _why_not(job: Economy.Job) -> String:
-	if job.kind == "WAR":
-		return "THE FLEET PAYS WHEN THE SIEGE IS WON."
+	if Economy.war_job(job):
+		return "THE FLEET PAYS ON THE SPOT, ONCE IT IS DONE."
 	if economy.can_complete(job) and not economy.room_for(job):
 		return "MAKE ROOM IN THE HOLD FOR %s." % job.extra()
 	if not job.done and not job.courier():
@@ -879,7 +879,7 @@ func _draw_list() -> void:
 		Pixel.text(_list, box.position + Vector2(7, 19), line, 1, Holo.GREEN)
 		if job.bonus != "":
 			Pixel.text(_list, box.position + Vector2(7 + Pixel.width(line, 1) + 12, 19), "+ " + job.extra(), 1, Holo.ORANGE)
-		if job.kind == "WAR" or job.where() != economy.system:
+		if Economy.war_job(job) or job.where() != economy.system:
 			var far := history.hops(economy.system, job.where())
 			var where := "HERE" if far == 0 else "%d GATE%s" % [far, "" if far == 1 else "S"]
 			Pixel.text(_list, Vector2(box.end.x - 7 - Pixel.width(where, 1), box.position.y + 6), where, 1, Holo.ORANGE)
@@ -913,6 +913,16 @@ func _describe(job: Economy.Job) -> Array:
 		"SCAN":
 			return ["SURVEYORS WANT FRESH READINGS OF %s." % job.target_name,
 				"SCAN %s, THEN BRING THE DATA BACK TO %s." % [job.target_name, station]]
+	match job.kind:
+		"SHIPS":
+			return ["%s IS AT WAR WITH %s AND PAYS FOR EVERY SHIP THEY LOSE." % [history.power_name(job.band).to_upper(), job.target_name],
+				"DESTROY %d %s SHIPS, ANYWHERE. THE FLEET PAYS ON THE SPOT." % [Economy.SHIPS_WANTED, job.target_name]]
+		"CONVOY":
+			return ["%s WANTS ITS CONVOYS KEPT SAFE AND %s CONVOYS TAKEN." % [history.power_name(job.band).to_upper(), job.target_name],
+				"FLY FOR THEM AND WIN %d CONVOY FIGHTS, ESCORTING OR RAIDING." % Economy.FIGHTS_WANTED]
+		"STATION":
+			return ["%s AND %s ARE FIGHTING OVER STATIONS." % [history.power_name(job.band).to_upper(), job.target_name],
+				"FLY FOR THEM AND WIN %d FIGHTS AT A STATION, ATTACKING OR DEFENDING." % Economy.FIGHTS_WANTED]
 	if job.kind == "WAR":
 		return ["%s IS MASSING ITS FLEET AT %s AND WANTS EXPERIENCED PILOTS." % [job.target_name, job.place],
 			"SET OUT FOR %s AND JOIN THE FIGHTING. THE FLEET PAYS ONCE THE SIEGE IS WON." % job.place]
@@ -942,7 +952,7 @@ func _draw_job() -> void:
 	for line: String in _wrap(text[1], 50):
 		_write(22, y, line, Holo.CREAM)
 		y += 13
-	if mine and job.kind == "HUNT" and not job.done:
+	if mine and (job.kind == "HUNT" or job.kind in ["SHIPS", "CONVOY", "STATION"]) and not job.done:
 		_write(22, y, "%d STILL TO GO." % job.size, Holo.ORANGE)
 		y += 13
 	y += 12
@@ -951,8 +961,8 @@ func _draw_job() -> void:
 	var faction: int = Law.OWNERS.get(job.turn_in(), Law.LAWGIVER)
 	if job.courier() and job.system != economy.system:
 		faction = maxi(economy.market.atlas.owner(job.system), 0)
-	if job.kind == "WAR":
-		faction = history.sim.factions[job.size].culture
+	if Economy.war_job(job):
+		faction = history.sim.factions[Economy.employer(job)].culture
 	_write(22, y, "%d CREDITS" % job.pay, Holo.GREEN)
 	_write(22, y + 13, "%s REPUTATION +%d" % [Faction.NAMES[faction].to_upper(), job.rep], Holo.GREEN)
 	if job.bonus != "":

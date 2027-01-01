@@ -57,6 +57,7 @@ class Pirate:
 	var civil: Traffic.Ship  ## set for the station's own traffic
 	var name := ""
 	var hits := 0.0          ## damage taken from the player
+	var by_you := 0.0        ## and from you and your wing together, never forgotten
 	var charged := false     ## the player has been fined for attacking this one
 	var raid := false        ## one of the pirates attacking a hauler
 	var band := -1           ## the pirate band it belongs to
@@ -97,6 +98,7 @@ class Shot:
 	var damage := PIRATE_SHOT_DAMAGE
 	var heavy := false          ## a big gun
 	var bombard := false        ## meant for a station
+	var wing := false           ## fired by one of your own ships
 	var power := 1.0         ## of the gun it came from
 
 
@@ -621,6 +623,7 @@ func aim_point(p: Pirate, from: Vector3, which := "") -> Vector3:
 
 ## Damage from the pilot or the wing to a point of a ship.
 func hit(p: Pirate, damage: float, at: Vector3, where: String) -> void:
+	p.by_you += damage
 	if p.size == 0:
 		hurt(p, damage, where)
 		return
@@ -808,6 +811,7 @@ func _fly_wing(p: Pirate, i: int, delta: float, flight: Flight) -> void:
 		var s := Shot.new()
 		s.mine = false
 		s.friendly = true
+		s.wing = true
 		s.victim = foe
 		s.position = p.position + p.forward * 8.0
 		s.velocity = (lead(s.position, foe.position, foe.velocity, PIRATE_SHOT_SPEED) - s.position).normalized() * PIRATE_SHOT_SPEED
@@ -935,10 +939,14 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 			elif v.size > 0:
 				var at: Variant = Battle.touches(v, from, s.position)
 				if at != null:
+					if s.wing:
+						v.by_you += s.damage
 					fight.damage(v, s.damage, at)
 					events.append(["spark", at, v])
 					spent = true
 			elif _crosses(from, s.position, v.position, v.radius):
+				if s.wing:
+					v.by_you += s.damage
 				hurt(v, PREY_DAMAGE if v.side == 0 and v.wing_id < 0 else s.damage, "HULL")
 				events.append(["spark", s.position, v])
 				spent = true
