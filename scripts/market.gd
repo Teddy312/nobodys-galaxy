@@ -68,6 +68,8 @@ class Ship extends Trade.Hauler:
 	var reach := REACH            ## how many gates from there it may go
 	var goods := 0                ## which goods it may carry, a bit each; 0 for any
 	var risk := 1                 ## 0 keeps out of war, 1 out of the enemy's, 2 goes anywhere
+	var hull: Dictionary = {}     ## a ship the player bought and gave a captain: as in Shipyard
+	var hold := HOLD              ## crates it carries
 
 
 class Place:
@@ -776,6 +778,25 @@ func buy_ship(system: int, port: String, job: int, culture: int) -> Ship:
 	return ship
 
 
+## A ship the player bought, handed to a captain where it is parked.
+func commission(system: int, port: String, hull: Dictionary, culture: int) -> Ship:
+	var ship := buy_ship(system, port, Job.FREIGHTER, culture)
+	ship.hull = hull
+	ship.hold = Shipyard.hold_of(hull)
+	ship.name = "%s %d" % [Shipyard.name_of(hull), hull.id]
+	ship.order = Order.HOLD
+	return ship
+
+
+## Takes a ship off the lanes, as when its captain is paid off.
+func withdraw(ship: Ship) -> void:
+	_unindex(ship)
+	ships.erase(ship.id)
+	for other: Ship in own_ships():
+		if other.order == Order.ESCORT and other.charge == ship.id:
+			give(other, Order.FREE)
+
+
 func own_ships() -> Array:
 	return ships.values().filter(func(s: Ship) -> bool: return s.mine)
 
@@ -1271,7 +1292,7 @@ func _arrive(ship: Ship) -> void:
 		# At the field: dig, then take it to whoever was after it.
 		var buyer := place(ship.bound, ship.bound_port)
 		var room := 0.0 if buyer == null else buyer.want[ship.good] * 1.2 - buyer.stock[ship.good] - _expected(ship.bound, ship.bound_port, ship.good)
-		var got := int(clampf(room, 0.0, HOLD))
+		var got := int(clampf(room, 0.0, ship.hold))
 		_set_off(ship, system, port, ship.bound, ship.bound_port, DIG)
 		ship.load = got
 		_expect(ship.bound, ship.bound_port, ship.good, got)
@@ -1284,7 +1305,7 @@ func _arrive(ship: Ship) -> void:
 		var dug := 0.0
 		if mine != null:
 			var room := mine.want[ship.good] * 1.2 - mine.stock[ship.good] - _expected(ship.home, ship.base, ship.good)
-			dug = clampf(room, 0.0, HOLD)
+			dug = clampf(room, 0.0, ship.hold)
 		ship.load = int(dug)
 		_expect(ship.home, ship.base, ship.good, ship.load)
 		made[ship.good] += ship.load
@@ -1451,6 +1472,12 @@ func _escorts(ship: Ship) -> Array:
 
 ## What the player tells a ship of theirs to do.
 func give(ship: Ship, order: int, at := -1, at2 := -1, charge := -1) -> void:
+	# A ship of your own hulls digs or hauls, as it is told.
+	if not ship.hull.is_empty():
+		var job := Job.MINER if order == Order.MINE else Job.FREIGHTER if order == Order.ROUTE or order == Order.AREA else ship.job
+		if job != ship.job:
+			ship.job = job
+			ship.goods = 0
 	ship.order = order
 	ship.at = at
 	ship.at2 = at2
@@ -1608,7 +1635,7 @@ func _prospect(ship: Ship) -> bool:
 				var short: float = p.want[good] * 1.2 - p.stock[good] - _expected(row[0], p.id, good)
 				if short < 6.0:
 					continue
-				var worth: float = minf(short, HOLD) * value(good, p.stock[good]) / (1.0 + 0.35 * row[1])
+				var worth: float = minf(short, ship.hold) * value(good, p.stock[good]) / (1.0 + 0.35 * row[1])
 				if worth > best:
 					best = worth
 					pick = [good, row[0], p.id]
@@ -1708,7 +1735,7 @@ func _load(ship: Ship, system: int, where: Array) -> bool:
 				var short: float = p.want[good] - p.stock[good] - (0.0 if coming == null else coming[good])
 				if short < 6.0:
 					continue
-				var crates := minf(minf(short, spare[good][1]), HOLD)
+				var crates := minf(minf(short, spare[good][1]), ship.hold)
 				var worth: float = crates * (short / p.want[good]) * sqrt(Economy.GOODS[good][1]) / slow
 				if ship.mine:
 					# The player's captains go by what it will fetch.
@@ -1921,7 +1948,12 @@ func at_port(system: int, port: String) -> Array:
 			elif ship.dest == system and ship.port == port and ship.duration - gone < 30.0:
 				phase = "in"
 		if phase != "":
-			out.append({"id": ship.id, "name": ship.name, "faction": ship.faction, "job": ship.job, "phase": phase})
+			var row := {"id": ship.id, "name": ship.name, "faction": ship.faction, "job": ship.job, "phase": phase}
+			# One you bought looks like itself: a courier, or else a freighter.
+			if not ship.hull.is_empty():
+				row.faction = ship.hull.faction
+				row.kind = 0 if Shipyard.HULLS[ship.hull.hull].role == "COURIER" else 3
+			out.append(row)
 	return out
 
 
@@ -1956,7 +1988,7 @@ func pack() -> Dictionary:
 		list.append([ship.name, ship.faction, ship.job, ship.home, ship.base, ship.sys, ship.source, ship.dest,
 			ship.port, ship.good, ship.load, ship.state, clock - ship.started, ship.duration, ship.due - clock,
 			ship.grudge, ship.mine, ship.captain, ship.runs, ship.earned, ship.cost, ship.bound, ship.bound_port,
-			[ship.order, ship.at, ship.at2, ship.charge, ship.reach, ship.goods, ship.risk, ship.id, ship.pirate]])
+			[ship.order, ship.at, ship.at2, ship.charge, ship.reach, ship.goods, ship.risk, ship.id, ship.pirate, ship.hull]])
 	var waiting := _new_ships.map(func(r: Array) -> Array: return [r[0] - clock, r[1], r[2], r[3]])
 	var built := []
 	var wrecked := []
@@ -2073,6 +2105,9 @@ func unpack(data: Dictionary) -> void:
 			ship.at = told[1]
 			ship.at2 = told[2]
 			ship.charge = told[3]
+			if told.size() > 9 and not told[9].is_empty():
+				ship.hull = told[9]
+				ship.hold = Shipyard.hold_of(ship.hull)
 			ship.reach = told[4]
 			ship.goods = told[5]
 			ship.risk = told[6]

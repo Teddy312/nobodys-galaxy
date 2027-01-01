@@ -8,7 +8,7 @@ const BUILD_HIT := Rect2(20, 622, 320, 40)
 const MORE_HIT := Rect2(20, 590, 320, 30)     ## back to the hulls from the slips
 const HULL_ROW := 53.0
 const SHIP_ROW := 54.0
-const CREW_ROW := 28.0                        ## a miner or trader with a captain
+const HIRE_ROW := 34.0                        ## more, for a cargo ship opened
 const OPEN_ROW := 168.0                       ## a ship of yours, tapped
 
 var menu: StationMenu
@@ -92,10 +92,6 @@ func rows() -> Array:
 	var waiting := _here_slips()
 	if not waiting.is_empty():
 		out.append({"slips": waiting.size()})
-	var e := menu.economy
-	out.append({"heading": "WITH A CAPTAIN  %d/%d" % [e.market.own_ships().size() + e.market.own_builds().size(), e.ships_most()]})
-	out.append({"crew": Market.Job.MINER, "text": "MINER AND CAPTAIN", "price": Industry.MINER_PRICE})
-	out.append({"crew": Market.Job.FREIGHTER, "text": "TRADER AND CAPTAIN", "price": Industry.TRADER_PRICE})
 	var size := -1
 	for i in Shipyard.HULLS.size():
 		if Shipyard.HULLS[i].size != size:
@@ -108,14 +104,12 @@ func rows() -> Array:
 func height(row: Dictionary) -> float:
 	if row.has("hull"):
 		return HULL_ROW
-	if row.has("crew"):
-		return CREW_ROW
 	if row.has("slips"):
 		return 34.0
 	if row.has("heading"):
 		return StationMenu.HEADING
 	if row.has("ship") and not row.flying and row.ship.id == picked:
-		return OPEN_ROW
+		return OPEN_ROW + (HIRE_ROW if Shipyard.carries(row.ship) and row.ship.ferry <= 0.0 else 0.0)
 	return SHIP_ROW
 
 
@@ -176,6 +170,10 @@ static func captain_rect(r: Rect2) -> Rect2:
 	return Rect2(r.position + Vector2(8, 101), Vector2(298, 28))
 
 
+static func hire_rect(r: Rect2) -> Rect2:
+	return Rect2(r.position + Vector2(8, 164), Vector2(298, 28))
+
+
 static func gps_rect(r: Rect2) -> Rect2:
 	return Rect2(r.position + Vector2(8, 133), Vector2(298, 26))
 
@@ -187,11 +185,6 @@ func draw_row(on: CanvasItem, row: Dictionary, r: Rect2) -> void:
 		on.draw_rect(Rect2(r.position.x, r.end.y - 2, r.size.x - 6, 1), Holo.DIM)
 	elif row.has("slips"):
 		_button(on, box, "ON THE SLIPS HERE: %d" % row.slips, Holo.ORANGE, Holo.ORANGE)
-	elif row.has("crew"):
-		var can: bool = menu.economy.credits >= row.price
-		_box(on, box, Holo.BLUE if can else Holo.DIM)
-		_say(on, box.position.x + 8, box.position.y + 9, row.text, Holo.LIGHT if can else Holo.DIM)
-		_right(on, box.end.x - 8, box.position.y + 9, "%d CR" % row.price, Holo.GREEN if can else Holo.RED)
 	elif row.has("hull"):
 		var n: int = row.hull
 		var data: Dictionary = Shipyard.HULLS[n]
@@ -245,6 +238,8 @@ func _draw_ship_row(on: CanvasItem, row: Dictionary, box: Rect2) -> void:
 		_say(on, at.x + 10, at.y + 91, "A CAPTAIN: %d CR, %s" % [yard().ferry_price(gates), minutes(yard().ferry_time(gates))], Holo.GREEN)
 		_button(on, captain_rect(r), "ORDER A CAPTAIN TO FLY IT HERE", Holo.CYAN, Holo.CREAM)
 		_button(on, gps_rect(r), "I'LL GO TO IT  -  SET GPS")
+	if Shipyard.carries(ship) and ship.ferry <= 0.0:
+		_button(on, hire_rect(r), "GIVE IT A CAPTAIN  %d CR" % Shipyard.CAPTAIN_FEE, Holo.ORANGE, Holo.CREAM)
 
 
 ## A tap on a list row. `art` is where, `r` is the row's place.
@@ -254,12 +249,6 @@ func tap_row(row: Dictionary, r: Rect2, art: Vector2) -> void:
 		menu.sound.play("click")
 		view = "slips"
 		menu.note = ""
-	elif row.has("crew"):
-		var no := e.buy_ship(row.crew)
-		menu.note = no if no != "" else "ORDERED."
-		menu.sound.play("deny" if no != "" else "repair")
-		if no == "":
-			menu.changed.emit()
 	elif row.has("hull"):
 		if not Shipyard.open_to(row.hull, standing()):
 			menu.sound.play("deny")
@@ -275,6 +264,14 @@ func tap_row(row: Dictionary, r: Rect2, art: Vector2) -> void:
 		if ship.id != picked:
 			menu.sound.play("click")
 			picked = ship.id
+		elif Shipyard.carries(ship) and ship.ferry <= 0.0 and hire_rect(box).has_point(art):
+			var out := yard().hire(e, ship.id)
+			menu.note = out.get("no", "SIGNED ON. GIVE YOUR ORDERS.")
+			menu.sound.play("deny" if out.has("no") else "repair")
+			if out.has("ship"):
+				picked = -1
+				menu.changed.emit()
+				menu.orders_asked.emit(out.ship.id)
 		elif yard().here(e, ship) and Shipyard.flyable(ship) and fly_rect(box).has_point(art):
 			var no: String = menu.board.call(ship.id)
 			menu.note = no

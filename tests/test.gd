@@ -1303,13 +1303,7 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("SHIPYARD")))
 	check(h.page == "SHIPYARD" and page.view == "list", "the station has a shipyard")
 	check(StationMenu.BUTTONS.find("COMPANY") < 0, "the station menu has no COMPANY button")
-	h.scroll = 0.0
-	var had_ordered: int = e.market.own_builds().size() + e.market.own_ships().size()
-	tap_list.call(row_of.call("crew", Market.Job.MINER).get_center())
-	check(e.market.own_builds().size() + e.market.own_ships().size() == had_ordered + 1
-		and e.credits == 20000 - Industry.MINER_PRICE, "a miner and captain are ordered at the shipyard (%s)" % h.note)
-	e.credits = 20000
-	h.note = ""
+	check(row_of.call("crew", null) == Rect2(), "miners and traders are no longer sold apart")
 	# A second station is no hub: it sells ships only if it builds hulls.
 	var hub_port := e.port
 	e.port = "kestrel2"
@@ -1393,8 +1387,47 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	await process_frame
 	tap.call(StationMenu.LAUNCH_HIT)
 	check(h.page == "YOUR SHIP", "and BACK returns")
+	_test_captains(main)
 	main.restart()
 	check(main.economy.yard.fleet.is_empty(), "starting over leaves one ship")
+
+
+func _test_captains(main: Node) -> void:
+	var e: Economy = main.economy
+	var market := e.market
+	var yard: Shipyard = e.yard
+	e.credits = 50000
+	var courier := {"id": 90, "hull": 1, "faction": Law.LAWGIVER, "parts": Shipyard.preset(1, 0.0),
+		"system": e.system, "port": e.port, "damage": 100.0, "ammo": Combat.MISSILES, "ferry": 0.0}
+	yard.fleet.append(courier.duplicate(true))
+	var fighter := courier.duplicate(true)
+	fighter.merge({"id": 91, "hull": 0}, true)
+	yard.fleet.append(fighter)
+	check(yard.hire(e, 91).has("no"), "a fighter takes no trading captain")
+	var before := market.own_ships().size()
+	var out := yard.hire(e, 90)
+	check(out.has("ship") and market.own_ships().size() == before + 1 and e.credits == 50000 - Shipyard.CAPTAIN_FEE
+		and not yard.fleet.any(func(s: Dictionary) -> bool: return s.id == 90), "a courier takes a captain and leaves your ships")
+	if not out.has("ship"):
+		return
+	var ship: Market.Ship = out.ship
+	check(ship.hold == Shipyard.hold_of(courier) and ship.order == Market.Order.HOLD and ship.captain != "",
+		"it holds what the hull holds and waits for orders")
+	main.company_list.show_orders(ship.id)
+	check(main.company_list.order_list().size() == 9, "it can be told to mine or trade")
+	market.give(ship, Market.Order.MINE, e.system)
+	check(ship.job == Market.Job.MINER, "told to mine, it is a miner")
+	market.give(ship, Market.Order.AREA, e.system)
+	check(ship.job == Market.Job.FREIGHTER, "told to trade, it is a trader")
+	var kept := Market.new(main.atlas)
+	kept.unpack(market.pack())
+	var again: Market.Ship = kept.ships.get(ship.id)
+	check(again != null and again.hull.get("id", -1) == 90 and again.hold == ship.hold, "its hull is saved with it")
+	market.give(ship, Market.Order.HOLD)
+	var no := yard.lay_off(e, ship)
+	check(no == "" and market.own_ships().size() == before
+		and yard.fleet.any(func(s: Dictionary) -> bool: return s.id == 90), "paid off, it is yours to fly again (%s)" % no)
+	main.company_list.close()
 
 
 func _test_loop(main: Node, c: Controls) -> void:

@@ -8,6 +8,7 @@ signal restart_pressed
 signal changed
 signal build_asked(system: int)      ## where to put a station of your own
 signal modules_asked(system: int)                  ## something was bought, sold or taken: worth saving
+signal orders_asked(ship: int)       ## a ship has just been given a captain
 signal accepted(job: Economy.Job)
 signal gps_asked(job: Economy.Job)
 signal star_asked(system: int)   ## a headline was tapped: show where it happened
