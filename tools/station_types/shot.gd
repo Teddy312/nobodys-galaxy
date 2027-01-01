@@ -28,8 +28,8 @@ func _go() -> void:
 		var place: Market.Place = main.economy.market.place(main.economy.system, p.id)
 		var type: String = main._type_of(main.economy.system, p)
 		print(p.id, " ", p.name, " ", type, " ", [] if place == null else place.works)
-		if type != "":
-			out.append([p.id, type])
+		if type != "" or p.id == "kestrel2":
+			out.append([p.id, type if type != "" else "plain"])
 	for row: Array in out:
 		main.dock(row[0])
 		await wait(30)
@@ -40,9 +40,11 @@ func _go() -> void:
 		main.docking.inside = false
 		main.docking.cleared = false
 		var at: Vector3 = main.docking.system.local(row[0])
-		var far := 4200.0 if row[1] == "shipyard" else 2600.0
-		main.flight.position = at + Vector3(0.62, 0.3, -0.72).normalized() * far
-		main.flight.basis = Basis.looking_at(at - main.flight.position)
+		var far := 3800.0 if row[1] == "shipyard" else 1800.0
+		main.flight.position = at + (((main.docking.system.local("sun") - at).normalized() + Vector3(0.5, 0.35, -0.4)).normalized()) * far
+		var mid: Vector3 = main.docking.system.places[row[0]]["design"].bounds.get_center()
+		main.flight.position += mid
+		main.flight.basis = Basis.looking_at(at + mid - main.flight.position)
 		main.flight.throttle = 0.0
 		main.flight.velocity = Vector3.ZERO
 		await wait(30)
