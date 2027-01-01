@@ -31,6 +31,12 @@ const WAR_PAY := 0.4             ## and how much more work pays there
 const FLEET_PAY := 550           ## for winning a skirmish under contract
 ## War work: a siege to support, ships to destroy, convoy fights and station fights to win.
 const WAR_KINDS := ["WAR", "SHIPS", "CONVOY", "STATION"]
+## Mining and charting work pays this, and more for the ranked sort.
+const MINE_PAY := 80             ## on top of twice what the goods are worth
+const CHART_PAY := 220
+const CHART_STEP := 260          ## more for each rank a chart job asks
+const CHART_REACH := 34.0        ## light years away a chart job may send you
+const RANK_PAY := 0.5            ## extra for each rank a haul or a hunt asks
 const SHIPS_WANTED := 8
 const FIGHTS_WANTED := 2
 const WAR_WORK_PAY := {"SHIPS": 320, "CONVOY": 300, "STATION": 450}
@@ -44,12 +50,14 @@ const SHORT_LEAST := 3           ## crates short before anyone posts a job about
 const RUSH_SHORT := 0.2          ## and this share of the shelf empty before it is urgent
 const FAR_PAY := 0.35            ## extra for each gate
 ## What each line of a job board is for, so there is always some of every sort.
-const SLOTS := ["HAUL", "HAUL", "HAUL", "RUSH", "HUNT", "HUNT", "HUNT", "SCAN", "SCAN", "SCAN", "FETCH", "FETCH", "FETCH"]
-const BOARD_SIZE := 13
+const SLOTS := ["HAUL", "HAUL", "HAUL", "RUSH", "HUNT", "HUNT", "HUNT", "SCAN", "SCAN", "SCAN", "FETCH", "FETCH", "FETCH",
+	"HAUL", "HUNT", "MINE", "MINE", "CHART", "CHART"]
+const RANKED := [13, 14, 16, 18]  ## the lines of a board that ask for a rank
+const BOARD_SIZE := 19
 ## The sorts of work, in the order the board lists them.
-const TYPES := [["COURIER", ["HAUL", "RUSH"]], ["HUNTING", ["HUNT"]], ["SCANNING", ["SCAN"]], ["RETRIEVAL", ["FETCH"]], ["FLEET", ["WAR", "SHIPS", "CONVOY", "STATION"]]]
-const REPUTATION := {"WAR": 8, "SHIPS": 6, "CONVOY": 6, "STATION": 8, "HAUL": 3, "RUSH": 5, "HUNT": 6, "SCAN": 4, "FETCH": 5}
-const LOOT_CHANCE := {"WAR": 0.3, "SHIPS": 0.15, "CONVOY": 0.2, "STATION": 0.25, "HAUL": 0.06, "RUSH": 0.1, "HUNT": 0.15, "SCAN": 0.1, "FETCH": 0.2}
+const TYPES := [["COURIER", ["HAUL", "RUSH"]], ["HUNTING", ["HUNT"]], ["SCANNING", ["SCAN"]], ["RETRIEVAL", ["FETCH"]], ["MINING", ["MINE"]], ["EXPLORING", ["CHART"]], ["FLEET", ["WAR", "SHIPS", "CONVOY", "STATION"]]]
+const REPUTATION := {"WAR": 8, "SHIPS": 6, "CONVOY": 6, "STATION": 8, "HAUL": 3, "RUSH": 5, "HUNT": 6, "SCAN": 4, "FETCH": 5, "MINE": 5, "CHART": 5}
+const LOOT_CHANCE := {"WAR": 0.3, "SHIPS": 0.15, "CONVOY": 0.2, "STATION": 0.25, "HAUL": 0.06, "RUSH": 0.1, "HUNT": 0.15, "SCAN": 0.1, "FETCH": 0.2, "MINE": 0.1, "CHART": 0.15}
 const GOODS_CHANCE := 0.15      ## or else some trade goods on top of the pay
 const STIMS := 5                ## illegal, so never handed out
 ## Rare things a job sometimes turns up, and what a collector gives for them.
@@ -89,6 +97,7 @@ class Job:
 	var progress := 0.0          ## SCAN: how much of it is taken, 0 to 1
 	var bonus := ""              ## a rare find or a trade good paid on top, "" for neither
 	var bonus_count := 0
+	var tier := 0               ## the rank it asks for, in the career it belongs to
 
 	## The extra pay in words, such as "STAR GEM" or "3 ORE".
 	func extra() -> String:
@@ -118,6 +127,10 @@ class Job:
 
 	func title() -> String:
 		match kind:
+			"MINE":
+				return "MINE %d %s" % [size, Economy.GOODS[good][0]]
+			"CHART":
+				return "CHART %s" % place
 			"HUNT":
 				var at := " AT %s" % place if gates > 0 else ""
 				return ("HUNT %d PIRATES" % size if size > 0 else "HUNT PIRATES") + at
@@ -139,7 +152,7 @@ class Job:
 
 	## The system where it is handed in.
 	func pay_system() -> int:
-		return posted if kind == "HUNT" and posted >= 0 else system
+		return posted if (kind == "HUNT" or kind == "MINE" or kind == "CHART") and posted >= 0 else system
 
 	## The system it wants the ship in next.
 	func where() -> int:
@@ -194,6 +207,12 @@ var charts := {}                  ## system -> {"best": [worlds], "done": [world
 var data: Array = []              ## survey data aboard: {"system", "what", "pay", "first"}
 var firsts := {}                  ## system -> the name it is charted under, once you sold it first
 var pilot := ""                   ## the name that goes on the charts
+var career := {"FIGHT": 0, "TRADE": 0, "MINE": 0, "EXPLORE": 0}  ## what counts towards rank
+var gear := {}                    ## career -> true once its gear is bought
+var mined: Array[int] = _none()   ## of what is aboard, what you dug yourself
+var bought: Array[int] = _none()  ## and what you paid for, and how much
+var spent: Array[float] = []
+var promotions: Array[String] = [] ## new titles, not yet told
 var law := Law.new()
 var yard := Shipyard.new()     ## the ships you own
 var war := 0.0                  ## 1 where war fleets are, 0.5 where the owner is at war
@@ -214,6 +233,8 @@ func _init(seed_value := 0) -> void:
 	else:
 		_rng.seed = seed_value
 	market = Market.new()
+	spent.resize(Industry.COUNT)
+	spent.fill(0.0)
 	_stock_up()
 	trade = Trade.new(seed_value)
 	look()
@@ -395,7 +416,70 @@ func hunted_by(culture: int) -> bool:
 
 
 func ship_stats() -> Dictionary:
-	return Shipyard.stats(yard.own, levels)
+	var out := Shipyard.stats(yard.own, levels)
+	if gear.has("FIGHT"):
+		out.power *= Ranks.CANNON
+	if gear.has("TRADE"):
+		out.hold += Ranks.HOLD_EXTRA
+	return out
+
+
+# --- ranks ---
+
+func rank(track: String) -> int:
+	return Ranks.level(track, career[track])
+
+
+## Counts towards a career's rank, and notes a new title when one is reached.
+func earn(track: String, points: int) -> void:
+	if points <= 0:
+		return
+	var was := rank(track)
+	career[track] += points
+	if rank(track) > was:
+		promotions.append(Ranks.TITLES[track][rank(track)])
+
+
+## Returns "" or why not.
+func buy_gear(track: String) -> String:
+	var item: Dictionary = Ranks.GEAR[track]
+	if gear.has(track):
+		return "ALREADY FITTED."
+	if rank(track) < Ranks.GEAR_RANK:
+		return "ONLY SOLD TO A %s." % Ranks.TITLES[track][Ranks.GEAR_RANK]
+	if credits < item.price:
+		return "YOU CAN'T AFFORD THAT YET."
+	credits -= item.price
+	gear[track] = true
+	return ""
+
+
+## A crate of your own digging has come aboard.
+func dug(good: int, count := 1) -> void:
+	mined[good] = mini(mined[good], cargo[good] - count) + count
+	earn("MINE", GOODS[good][1] * count)
+	check_mined()
+
+
+## Mining jobs are ready while enough of what they ask for is aboard, dug by you.
+func check_mined() -> void:
+	for job in jobs:
+		if job.kind != "MINE":
+			continue
+		var enough := mini(mined[job.good], cargo[job.good]) >= job.size
+		if enough and not job.done:
+			goal_met(job)
+		elif not enough:
+			job.done = false
+
+
+## A system has been scanned, or a world in it looked at: charting jobs may be met.
+func check_chart(at: int) -> void:
+	var chart: Dictionary = charts.get(at, {})
+	for job in jobs:
+		if job.kind == "CHART" and not job.done and job.system == at and not chart.is_empty() \
+				and (job.tier == 0 or chart.best.all(func(n: String) -> bool: return chart.done.has(n))):
+			goal_met(job)
 
 
 # --- prices and trading ---
@@ -437,12 +521,15 @@ func cargo_value() -> int:
 ## Buys up to a lot, one unit at a time so the price climbs. Returns how many.
 func buy(good: int, amount := LOT) -> int:
 	var got := 0
+	_trim(good)
 	while got < amount and used() < hold() and stock[port][good] >= 1.0:
 		var cost := price(port, good)
 		if credits < cost:
 			break
 		credits -= cost
 		cargo[good] += 1
+		bought[good] += 1
+		spent[good] += cost
 		stock[port][good] -= 1.0
 		got += 1
 	look()
@@ -451,13 +538,33 @@ func buy(good: int, amount := LOT) -> int:
 
 func sell(good: int, amount := LOT) -> int:
 	var sold := 0
+	var profit := 0.0
+	_trim(good)
 	while sold < amount and cargo[good] > 0:
 		stock[port][good] += 1.0
-		credits += sell_price(port, good)
+		var paid := sell_price(port, good)
+		credits += paid
+		# Only what you bought and sold dearer counts as trading.
+		if bought[good] > 0:
+			var cost := spent[good] / bought[good]
+			profit += maxf(paid - cost, 0.0)
+			bought[good] -= 1
+			spent[good] -= cost
 		cargo[good] -= 1
 		sold += 1
+	_trim(good)
+	earn("TRADE", roundi(profit))
+	check_mined()
 	look()
 	return sold
+
+
+## Cargo can go without being sold: what was dug or bought cannot be more than is there.
+func _trim(good: int) -> void:
+	mined[good] = mini(mined[good], cargo[good])
+	if bought[good] > cargo[good]:
+		spent[good] *= float(cargo[good]) / bought[good]
+		bought[good] = cargo[good]
 
 
 ## Remember what things cost here.
@@ -513,6 +620,7 @@ func tick(delta: float) -> void:
 	# Once a second, take down what is no longer so.
 	var look_over := int(clock) != int(clock - delta)
 	for p in PORTS:
+		_fill(p)
 		for n in BOARD_SIZE:
 			var job: Job = boards[p][n]
 			job.shelf -= delta
@@ -552,11 +660,19 @@ func _offer(p: String, slot: int) -> Job:
 	job.kind = SLOTS[slot]
 	job.rep = REPUTATION[job.kind]
 	var found := true
+	if RANKED.has(slot):
+		var track: String = Ranks.JOBS[job.kind]
+		# What you can take now, or the next thing to work towards.
+		job.tier = clampi(rank(track) + _rng.randi_range(0, 1), 1, Ranks.TITLES[track].size() - 1)
 	match job.kind:
 		"HAUL", "RUSH":
 			found = _find_shortage(job)
 		"HUNT":
 			found = _find_band(job)
+		"MINE":
+			found = _find_rocks(job)
+		"CHART":
+			found = _find_uncharted(job)
 		"SCAN", "FETCH":
 			# One of the few nearest worlds: further off pays more.
 			var near: Array = targets.get(p, [["planet", "THE PLANET", 60.0], ["moon", "THE MOON", 90.0]])
@@ -568,8 +684,12 @@ func _offer(p: String, slot: int) -> Job:
 			job.pay = base + roundi(trip * (0.4 if job.kind == "SCAN" else 0.55))
 	if not found:
 		# Nothing of the sort is going on: look again shortly.
-		return _gap(_rng.randf_range(20.0, 45.0))
+		# With no map yet there is nothing to look at: fill it as soon as there is.
+		var blind := market.atlas == null or system < 0
+		return _gap(0.0 if blind else _rng.randf_range(20.0, 45.0))
 	_add_bonus(job)
+	if job.courier() or job.kind == "HUNT":
+		job.pay = roundi(job.pay * (1.0 + job.tier * RANK_PAY))
 	job.pay = roundi(job.pay * (1.0 + war * WAR_PAY) * (1.0 + job.gates * FAR_PAY))
 	# A hub is where the money is.
 	if p == HUB:
@@ -686,11 +806,66 @@ func _find_band(job: Job) -> bool:
 	return true
 
 
+## A miner's order, filled from the nearest belt or ring.
+func _find_rocks(job: Job) -> bool:
+	var atlas := market.atlas
+	if atlas == null or system < 0:
+		return false
+	var seen := {system: 0}
+	var queue := [system]
+	while not queue.is_empty():
+		var at: int = queue.pop_front()
+		var field := "belt" if atlas.belt(at) > 0.0 else ""
+		for p: Dictionary in atlas.layout(at) if field == "" else []:
+			if p.has("ring"):
+				field = "ring:%s" % p.name
+				break
+		if field != "":
+			job.system = at
+			job.target = field
+			job.good = good_index("CRYSTALS" if _rng.randf() < 0.3 else "ORE")
+			job.size = mini(4 + 2 * job.tier, 12)
+			if GOODS[job.good][0] == "CRYSTALS":
+				job.size = mini(3 + job.tier, 12)
+			job.place = atlas.star(at).name.to_upper()
+			job.pay = MINE_PAY + job.size * int(GOODS[job.good][1]) * 2
+			job.pay = roundi(job.pay * (1.0 + 0.25 * job.tier))
+			return true
+		if seen[at] < 2:
+			for next: int in atlas.gates(at):
+				if not seen.has(next):
+					seen[next] = seen[at] + 1
+					queue.append(next)
+	return false
+
+
+## Somewhere nearby that nobody has settled and you have not scanned.
+func _find_uncharted(job: Job) -> bool:
+	var atlas := market.atlas
+	if atlas == null or system < 0:
+		return false
+	var here := atlas.at(system)
+	var open: Array = atlas.near(here, CHART_REACH).filter(func(id: int) -> bool:
+		return (id != system and not atlas.settled(id) and not BlackHoles.is_hole(id) and not charts.has(id)
+			and not jobs.any(func(j: Job) -> bool: return j.kind == "CHART" and j.system == id)))
+	if open.is_empty():
+		return false
+	open.sort_custom(func(a: int, b: int) -> bool: return atlas.at(a).distance_squared_to(here) < atlas.at(b).distance_squared_to(here))
+	var pick: int = open[_rng.randi() % mini(open.size(), 8)]
+	job.system = pick
+	job.target = "sun"
+	job.place = atlas.star(pick).name.to_upper()
+	job.pay = CHART_PAY + CHART_STEP * job.tier + roundi(atlas.distance(system, pick) * 4.0)
+	return true
+
+
 ## Whether an offer on a board is still about something real.
 func _stands(job: Job) -> bool:
 	if job.courier():
 		var at := market.place(job.system, job.to)
 		return job.good >= 0 and at != null and _short(job.system, at, job.good) >= job.size and _spare(job.from, job.good) >= job.size
+	if job.kind == "CHART":
+		return not charts.has(job.system) and not market.atlas.settled(job.system)
 	if job.kind == "HUNT":
 		var band: Pirates.Band = market.pirates.bands.get(job.band)
 		return band != null and band.at == job.system and band.ships.size() >= job.size
@@ -728,11 +903,20 @@ func post_boards(about: Dictionary) -> void:
 	targets = about
 	for p in PORTS:
 		var board: Array = boards[p]
+		_fill(p)
 		for n in BOARD_SIZE:
 			var job: Job = board[n]
 			var world := job.kind == "SCAN" or job.kind == "FETCH"
-			if job.posted != system or (world and not _about(p, job)) or not _stands(job):
+			var waiting := job.kind == "" and job.shelf <= 0.0
+			if waiting or job.posted != system or (world and not _about(p, job)) or not _stands(job):
 				board[n] = _offer(p, n)
+
+
+## A board saved with fewer lines than there are now gets the rest.
+func _fill(p: String) -> void:
+	var board: Array = boards[p]
+	while board.size() < BOARD_SIZE:
+		board.append(_offer(p, board.size()))
 
 
 func _about(p: String, job: Job) -> bool:
@@ -746,6 +930,8 @@ func take(slot: int) -> String:
 		return "NOBODY HERE WILL HIRE YOU."
 	if job.kind == "":
 		return "NOTHING POSTED THERE YET."
+	if locked(job):
+		return "THEY WANT A %s." % Ranks.TITLES[Ranks.JOBS[job.kind]][job.tier]
 	if used() + job.space() > hold():
 		return "NOT ENOUGH ROOM IN THE HOLD."
 	if not _stands(job):
@@ -758,7 +944,13 @@ func take(slot: int) -> String:
 		market._expect(job.system, job.to, job.good, job.size)
 	# The space on the board stays empty until someone posts something new.
 	boards[port][slot] = _gap(_rng.randf_range(45.0, 110.0))
+	check_mined()
 	return ""
+
+
+## Whether a job asks for a rank you do not have.
+func locked(job: Job) -> bool:
+	return job.tier > 0 and rank(Ranks.JOBS[job.kind]) < job.tier
 
 
 ## The job is off and whatever it carried never arrives.
@@ -892,6 +1084,7 @@ func search(kind: String, number: int) -> String:
 			if count <= 0:
 				return ""
 			cargo[good] += count
+			dug(good, count)
 			return "MINED %d %s" % [count, GOODS[good][0]]
 		"HIDEOUT":
 			var money := rng.randi_range(8, 30) * 10
@@ -943,7 +1136,7 @@ func heading(job: Job) -> String:
 	if job.done or job.courier():
 		return job.turn_in()
 	match job.kind:
-		"SCAN", "WAR", "SHIPS", "CONVOY", "STATION":
+		"MINE", "CHART", "SCAN", "WAR", "SHIPS", "CONVOY", "STATION":
 			return job.target
 		"FETCH":
 			return job.pod()
@@ -961,6 +1154,13 @@ func complete(job: Job) -> Array[String]:
 		return news
 	jobs.erase(job)
 	credits += job.pay
+	if job.courier():
+		earn("TRADE", job.pay)
+	if job.kind == "MINE":
+		cargo[job.good] -= job.size
+		mined[job.good] -= job.size
+		stock[port][job.good] += job.size
+		_trim(job.good)
 	if job.courier() and job.good >= 0:
 		var at := market.place(job.system, job.to)
 		if at != null:
@@ -1000,6 +1200,8 @@ func sell_loot(i: int) -> int:
 		return 0
 	var paid := loot_price(loot[i])
 	credits += paid
+	if loot[i].ends_with(" DATA") or loot[i].ends_with(" SURVEY"):
+		earn("EXPLORE", paid)
 	loot.remove_at(i)
 	return paid
 
@@ -1015,6 +1217,7 @@ func data_value() -> int:
 func sell_data() -> int:
 	var paid := data_value()
 	credits += paid
+	earn("EXPLORE", paid)
 	for row: Dictionary in data:
 		if row.first:
 			firsts[row.system] = pilot
@@ -1032,7 +1235,7 @@ func arrive(at: String) -> Array[String]:
 	if jobs.any(can_complete):
 		news.append("JOB READY TO HAND IN.")
 		news.append("OPEN THE JOB BOARD.")
-	if StarSystem.hangar(at) and cargo[5] > 0 and _rng.randf() < SCAN_CHANCE:
+	if StarSystem.hangar(at) and cargo[5] > 0 and not gear.has("TRADE") and _rng.randf() < SCAN_CHANCE:
 		var fine := mini(credits, cargo[5] * FINE_PER_UNIT)
 		news.push_front("SCANNED! STIMS SEIZED, FINE %d" % fine)
 		credits -= fine
@@ -1179,7 +1382,7 @@ func _pack() -> Dictionary:
 static func _row(j: Job) -> Array:
 	return [j.kind, j.from, j.to, j.size, j.pay, j.left, j.system, j.place,
 		j.done, j.rep, j.target, j.target_name, j.serial, j.progress,
-		j.bonus, j.bonus_count, j.good, j.band, j.posted, j.gates]
+		j.bonus, j.bonus_count, j.good, j.band, j.posted, j.gates, j.tier]
 
 
 ## Rows from older saves stop after the pay and time, or the system and place.
@@ -1213,6 +1416,8 @@ static func _job(row: Array) -> Job:
 		job.gates = row[19]
 	else:
 		job.posted = job.system
+	if row.size() > 20 and row[20] is int:
+		job.tier = row[20]
 	return job
 
 
@@ -1289,6 +1494,11 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "firsts", firsts)
 	cfg.set_value("ship", "data", data)
 	cfg.set_value("ship", "pilot", pilot)
+	cfg.set_value("ship", "career", career)
+	cfg.set_value("ship", "gear", gear)
+	cfg.set_value("ship", "mined", mined)
+	cfg.set_value("ship", "bought", bought)
+	cfg.set_value("ship", "spent", spent)
 	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "follow", follow)
 	cfg.set_value("ship", "wing_order", wing_order)
@@ -1332,6 +1542,17 @@ func load_save(path := SAVE_PATH) -> bool:
 	firsts = cfg.get_value("galaxy", "firsts", {})
 	data = cfg.get_value("ship", "data", [])
 	pilot = cfg.get_value("ship", "pilot", "")
+	career.merge(cfg.get_value("ship", "career", {}), true)
+	gear = cfg.get_value("ship", "gear", {})
+	var dug_saved: Array = cfg.get_value("ship", "mined", [])
+	var bought_saved: Array = cfg.get_value("ship", "bought", [])
+	var spent_saved: Array = cfg.get_value("ship", "spent", [])
+	for i in mini(dug_saved.size(), mined.size()):
+		mined[i] = dug_saved[i]
+	for i in mini(bought_saved.size(), bought.size()):
+		bought[i] = bought_saved[i]
+	for i in mini(spent_saved.size(), spent.size()):
+		spent[i] = spent_saved[i]
 	# A save from before this was kept: you have at least been where you are.
 	if system >= 0:
 		visited[system] = true

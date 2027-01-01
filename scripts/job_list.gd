@@ -152,6 +152,10 @@ func hand_in_here(job: Economy.Job) -> bool:
 func where(job: Economy.Job) -> String:
 	if not job.done:
 		match job.kind:
+			"MINE":
+				return "A BELT OR RING"
+			"CHART":
+				return "%s, ITS SUN" % job.place
 			"SCAN":
 				return job.target_name
 			"FETCH":
@@ -190,6 +194,10 @@ func state(job: Economy.Job) -> String:
 			return "SCANNED %d%%" % floori(job.progress * 100.0)
 		"FETCH":
 			return "POD NOT PICKED UP"
+		"MINE":
+			return "%d OF %d DUG" % [mini(game.economy.mined[job.good], game.economy.cargo[job.good]), job.size]
+		"CHART":
+			return "NOT CHARTED YET"
 		"WAR":
 			return "FIGHT NOT WON"
 		"SHIPS":

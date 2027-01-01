@@ -316,6 +316,7 @@ func _run_all() -> void:
 	_test_variety(main)
 	_test_mining(main, c)
 	_test_exploring(main, c)
+	await _test_ranks(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -1687,13 +1688,13 @@ func _test_jobs(main: Node, c: Controls) -> void:
 	e.jobs.clear()
 	main.dock("kestrel")
 
-	var named := e.boards["kestrel"].filter(func(j: Economy.Job) -> bool: return j.target != "") as Array
+	var named := e.boards["kestrel"].filter(func(j: Economy.Job) -> bool: return j.kind == "SCAN" or j.kind == "FETCH") as Array
 	check(named.all(func(j: Economy.Job) -> bool: return j.target_name == StarSystem.NAMES[j.target]), "jobs name real worlds")
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("JOB BOARD")))
 	var headings := h.job_rows().filter(func(r: Dictionary) -> bool: return r.has("heading")).map(func(r: Dictionary) -> String: return r.heading)
 	# A war near the new galaxy's home adds the fleets' own offers above.
 	headings.erase("WAR FLEETS")
-	check(headings == ["COURIER", "HUNTING", "SCANNING", "RETRIEVAL"], "jobs are listed by sort")
+	check(headings == ["COURIER", "HUNTING", "SCANNING", "RETRIEVAL", "MINING", "EXPLORING"], "jobs are listed by sort")
 	var from := h.to_canvas(StationMenu.LIST.get_center())
 	h.press(from)
 	h.drag(from + Vector2(0, -200) * h.art_scale())
@@ -1801,7 +1802,8 @@ func _test_job_list(main: Node, c: Controls) -> void:
 	var home: int = e.system
 	var by_kind := {}
 	for i in e.boards["kestrel"].size():
-		by_kind[(e.boards["kestrel"][i] as Economy.Job).kind] = i
+		if not e.locked(e.boards["kestrel"][i]):
+			by_kind[(e.boards["kestrel"][i] as Economy.Job).kind] = i
 	e.take(by_kind["HAUL"])
 	e.take(by_kind["FETCH"])
 	var haul: Economy.Job = e.jobs[0]
@@ -4364,6 +4366,99 @@ func _test_wild(main: Node, c: Controls) -> void:
 	economy.stripped = {}
 	economy.picked = ""
 	_home(main)
+
+
+## Titles in the four careers, the work they open and the gear they sell.
+func _test_ranks(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var h: StationMenu = main.hangar
+	check(e.rank("MINE") == 0 and Ranks.title("FIGHT", 0) == "RECRUIT" and Ranks.title("FIGHT", 40) == "ACE", "titles come with what you have done")
+	var board: Array = e.boards["kestrel"]
+	check(board.size() == Economy.BOARD_SIZE, "the board has its lines")
+	var ranked: Economy.Job = null
+	var at := -1
+	var mine: Economy.Job = null
+	var chart: Economy.Job = null
+	for i in board.size():
+		var job: Economy.Job = board[i]
+		if job.tier > 0 and ranked == null:
+			ranked = job
+			at = i
+		if job.kind == "MINE" and job.tier == 0:
+			mine = job
+		if job.kind == "CHART" and job.tier == 0:
+			chart = job
+	check(ranked != null and e.locked(ranked), "some work asks for a rank you do not have")
+	check(e.take(at).begins_with("THEY WANT A"), "and they will not give it to you")
+	check(mine != null and chart != null, "there is mining and charting work for anyone %s" % [board.map(func(j: Economy.Job) -> Array: return [j.kind, j.tier])])
+	# A miner's order: only your own digging fills it.
+	var slot := board.find(mine)
+	check(e.take(slot) == "" and e.heading(mine) == mine.target, "a mining order points to rocks (%s)" % mine.target)
+	e.cargo[mine.good] = mine.size
+	e.check_mined()
+	check(not mine.done and not e.can_complete(mine), "bought crates do not fill it")
+	e.cargo[mine.good] = 0
+	for i in mine.size:
+		e.cargo[mine.good] += 1
+		e.dug(mine.good)
+	check(mine.done and e.can_complete(mine) and e.career["MINE"] == mine.size * int(Economy.GOODS[mine.good][1]), "your own crates do, and count towards your rank")
+	var had := e.credits
+	e.complete(mine)
+	check(e.credits == had + mine.pay and e.cargo[mine.good] == 0 and e.mined[mine.good] == 0, "and are handed over for the pay")
+	# A chart job is met by scanning its system.
+	check(e.take(board.find(chart)) == "" and not main.atlas.settled(chart.system) and e.heading(chart) == "sun", "a chart job sends you out to the wild")
+	e.charts[chart.system] = {"best": [], "done": []}
+	e.check_chart(chart.system)
+	check(chart.done and chart.pay_system() == e.system, "scanning the system meets it, to be paid back here")
+	# Trading counts what you gained, not what you moved.
+	e.cargo.fill(0)
+	e.bought.fill(0)
+	e.credits = 100000
+	var food := Economy.good_index("FOOD")
+	e.stock["kestrel"][food] = 100.0
+	e.buy(food, 4)
+	e.sell(food, 4)
+	check(e.career["TRADE"] == 0, "selling back what you just bought earns no standing as a trader")
+	var paid := e.spent.duplicate()
+	e.buy(food, 4)
+	e.stock["kestrel"][food] = 5.0
+	var before := e.credits
+	e.sell(food, 4)
+	check(e.career["TRADE"] > 0 and e.career["TRADE"] <= e.credits - before, "selling dearer does (%d)" % e.career["TRADE"])
+	# Gear: only for the ranked.
+	check(e.buy_gear("MINE").begins_with("ONLY SOLD TO"), "the deep core laser is not sold to a picker")
+	e.earn("MINE", 5000)
+	check(e.rank("MINE") == 2 and not e.promotions.is_empty(), "a new title is noted")
+	main._promote()
+	check(h.lines.any(func(l: String) -> bool: return "PROSPECTOR" in l), "and the dock chief says so")
+	e.promotions.clear()
+	e.port = "kestrel"
+	h.page = "YOUR SHIP"
+	h.press(h.to_canvas(StationMenu.RANKS_HIT.get_center()))
+	check(h.page == "RANKS", "YOUR SHIP leads to the ranks")
+	had = e.credits
+	h.press(h.to_canvas(StationMenu.gear_rect(Ranks.TRACKS.find("MINE")).get_center()))
+	check(e.gear.has("MINE") and e.credits == had - Ranks.GEAR["MINE"].price, "where a prospector buys the laser")
+	var hold := e.hold()
+	var power: float = e.ship_stats().power
+	e.gear["TRADE"] = true
+	e.gear["FIGHT"] = true
+	check(e.hold() == hold + Ranks.HOLD_EXTRA and e.ship_stats().power > power, "the hidden hold and the cannon go with you")
+	h.press(h.to_canvas(StationMenu.LAUNCH_HIT.get_center()))
+	check(h.page == "YOUR SHIP", "BACK leaves the ranks")
+	var path := "user://test_ranks.cfg"
+	e.save(path)
+	var again := Economy.new()
+	again.load_save(path)
+	check(again.career["MINE"] == e.career["MINE"] and again.gear.has("MINE"), "ranks and gear are saved")
+	DirAccess.remove_absolute(path)
+	# A ranked job opens up.
+	for track: String in Ranks.TRACKS:
+		e.career[track] = Ranks.NEEDS[track][4]
+	check(board.all(func(j: Economy.Job) -> bool: return j.kind == "" or not e.locked(j)), "a legend is turned away from nothing")
+	await main.restart()
 
 
 ## Scanning a system nobody has settled, then its best worlds, and selling what you learn.

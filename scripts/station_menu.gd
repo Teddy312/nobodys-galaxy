@@ -27,7 +27,8 @@ const NEWS_LINE := 11.0
 const LIST := Rect2(20, 286, 320, 372)
 const ROW := 34.0
 const HEADING := 18.0
-const SHIPS_HIT := Rect2(20, 448, 320, 26)    ## on YOUR SHIP, the way to the others
+const SHIPS_HIT := Rect2(20, 448, 156, 26)    ## on YOUR SHIP, the way to the others
+const RANKS_HIT := Rect2(184, 448, 156, 26)   ## and to your titles and their gear
 const NO_HIT := Rect2(20, 624, 156, 36)      ## DECLINE, or SET GPS
 const YES_HIT := Rect2(184, 624, 156, 36)    ## ACCEPT, or COMPLETE
 const DRAG := 8.0               ## a finger that moves further than this is scrolling
@@ -258,6 +259,57 @@ func _manner() -> String:
 	return "kestrel" if here() == "picket_city" else Economy.kind(here())
 
 
+## Word of a new title reaches the dock chief.
+func promoted(title: String) -> void:
+	_say(PEOPLE[_manner()]["chief"], ["WORD GETS ROUND. YOU ARE", "NOW RANKED %s." % title, "SEE YOUR SHIP, RANKS."])
+	queue_redraw()
+
+
+static func gear_rect(i: int) -> Rect2:
+	return Rect2(236, 330 + i * 86, 100, 24)
+
+
+func _press_ranks(art: Vector2) -> void:
+	for i in Ranks.TRACKS.size():
+		if gear_rect(i).grow(3).has_point(art):
+			var track: String = Ranks.TRACKS[i]
+			var no := economy.buy_gear(track)
+			note = no if no != "" else "%s FITTED." % Ranks.GEAR[track].name
+			sound.play("deny" if no != "" else "repair")
+			if no == "":
+				changed.emit()
+
+
+func _draw_ranks() -> void:
+	for i in Ranks.TRACKS.size():
+		var track: String = Ranks.TRACKS[i]
+		var points: int = economy.career[track]
+		var at := economy.rank(track)
+		var y := 276.0 + i * 86
+		_write(22, y, Ranks.NAMES[track], Holo.BLUE)
+		Pixel.text(self, Vector2(22, y + 12), Ranks.TITLES[track][at], 2, Holo.LIGHT)
+		var full := 1.0
+		if at + 1 < Ranks.TITLES[track].size():
+			var from: int = Ranks.NEEDS[track][at]
+			var to: int = Ranks.NEEDS[track][at + 1]
+			full = clampf(float(points - from) / (to - from), 0.0, 1.0)
+			var next := "NEXT: %s" % Ranks.TITLES[track][at + 1]
+			_write(336 - Pixel.width(next, 1), y + 16, next, Holo.BLUE)
+		draw_rect(Rect2(22, y + 31, 314, 5), Color(Holo.GREEN, 0.18))
+		draw_rect(Rect2(22, y + 31, roundf(314 * full), 5), Holo.GREEN)
+		var item: Dictionary = Ranks.GEAR[track]
+		_write(22, y + 44, item.name, Holo.CREAM if at >= Ranks.GEAR_RANK else Holo.DIM)
+		_write(22, y + 58, item.says, Holo.BLUE)
+		if economy.gear.has(track):
+			_write(gear_rect(i).position.x + 24, y + 62, "FITTED", Holo.GREEN)
+		elif at >= Ranks.GEAR_RANK:
+			_button(gear_rect(i), "BUY %d" % item.price, economy.credits >= item.price)
+		else:
+			var need: String = Ranks.TITLES[track][Ranks.GEAR_RANK]
+			_write(336 - Pixel.width(need, 1), y + 44, need, Holo.ORANGE)
+	_write(22, 632, note, Holo.CYAN)
+
+
 ## The name that goes on the charts beside what you found first, typed on the
 ## phone's own keyboard.
 func ask_name() -> void:
@@ -386,7 +438,7 @@ func press(at: Vector2) -> void:
 			sound.play("click")
 			note = ""
 			queue_redraw()
-		elif page == "YOUR SHIPS":
+		elif page == "YOUR SHIPS" or page == "RANKS":
 			sound.play("click")
 			page = "YOUR SHIP"
 			note = ""
@@ -413,6 +465,8 @@ func press(at: Vector2) -> void:
 			_press_jobs(art)
 		"YOUR SHIP":
 			_press_ship(art)
+		"RANKS":
+			_press_ranks(art)
 		"GALAXY NEWS", "YOUR SHIPS":
 			if LIST.has_point(art):
 				_touch_list(art)
@@ -606,6 +660,11 @@ func _press_ship(art: Vector2) -> void:
 			note = "TAP AGAIN TO LOSE EVERYTHING."
 		return
 	_sure = false
+	if RANKS_HIT.grow(2).has_point(art):
+		sound.play("click")
+		page = "RANKS"
+		note = ""
+		return
 	if SHIPS_HIT.grow(2).has_point(art):
 		sound.play("click")
 		page = "YOUR SHIPS"
@@ -744,7 +803,7 @@ func _draw() -> void:
 	var s := art_scale()
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	var panel := FRONT if page == "" else PANEL
-	if page == "JOB BOARD" or page == "GALAXY NEWS" or page == "MARKET":
+	if page == "JOB BOARD" or page == "GALAXY NEWS" or page == "MARKET" or page == "RANKS":
 		panel = TALL
 	elif page == "SHIPYARD" or page == "YOUR SHIPS":
 		panel = yards.panel()
@@ -767,6 +826,8 @@ func _draw() -> void:
 			_draw_jobs()
 		"YOUR SHIP":
 			_draw_ship()
+		"RANKS":
+			_draw_ranks()
 		"SHIPYARD", "YOUR SHIPS":
 			yards.draw()
 
@@ -906,8 +967,14 @@ func _draw_list() -> void:
 		if Economy.war_job(job) or job.where() != economy.system:
 			var far := history.hops(economy.system, job.where())
 			var where := "HERE" if far == 0 else "%d GATE%s" % [far, "" if far == 1 else "S"]
+			# No gate runs out to the wild: say how far it is to jump.
+			if job.kind == "CHART" and not job.done:
+				where = "%d LY" % ceili(atlas.distance(economy.system, job.system))
 			Pixel.text(_list, Vector2(box.end.x - 7 - Pixel.width(where, 1), box.position.y + 6), where, 1, Holo.ORANGE)
 		var state := "READY!" if ready else "DONE" if job.done and not job.courier() else ">"
+		if not mine and job.tier > 0:
+			var need: String = Ranks.TITLES[Ranks.JOBS[job.kind]][job.tier]
+			state = "NEEDS %s" % need if economy.locked(job) else "%s >" % need
 		Pixel.text(_list, Vector2(box.end.x - 7 - Pixel.width(state, 1), box.position.y + 19), state, 1, Holo.GREEN if ready else Holo.BLUE)
 	var longest := _longest_scroll()
 	if longest > 0.0:
@@ -934,6 +1001,13 @@ func _describe(job: Economy.Job) -> Array:
 			var where := "THIS SYSTEM" if job.system == economy.system else economy.market.atlas.star(job.system).name.to_upper()
 			return ["%s ARE PREYING ON SHIPPING IN %s." % [who, where],
 				"DESTROY THEM, THEN REPORT BACK TO %s." % station]
+		"MINE":
+			var where := "A BELT OR RING HERE" if job.system == economy.system else "A BELT OR RING IN %s" % job.place
+			return ["THE WORKS WANT %s, AND PAY WELL FOR IT FRESH." % Economy.GOODS[job.good][0],
+				"MINE %d %s YOURSELF, IN %s, THEN BRING IT TO %s." % [job.size, Economy.GOODS[job.good][0], where, station]]
+		"CHART":
+			return ["THE CARTOGRAPHERS WANT %s ON THE CHARTS." % job.place,
+				"SCAN THE SYSTEM%s, THEN REPORT TO %s. THE DATA IS YOURS TO SELL." % ["" if job.tier == 0 else " AND ITS BEST WORLDS", station]]
 		"SCAN":
 			return ["SURVEYORS WANT FRESH READINGS OF %s." % job.target_name,
 				"SCAN %s, THEN BRING THE DATA BACK TO %s." % [job.target_name, station]]
@@ -961,6 +1035,9 @@ func _draw_job() -> void:
 	for type: Array in Economy.TYPES:
 		if (type[1] as Array).has(job.kind):
 			_write(22, y, "%s JOB" % type[0], Holo.ORANGE)
+	if job.tier > 0:
+		var need := "FOR %s AND UP" % Ranks.TITLES[Ranks.JOBS[job.kind]][job.tier]
+		_write(338 - Pixel.width(need, 1), y, need, Holo.RED if not mine and economy.locked(job) else Holo.GREEN)
 	y += 18
 	for line: String in _wrap(job.title(), 26):
 		Pixel.text(self, Vector2(22, y), line, 2, Holo.LIGHT)
@@ -1006,7 +1083,8 @@ func _draw_job() -> void:
 
 
 func _draw_ship() -> void:
-	_button(SHIPS_HIT, "YOUR SHIPS  (%d)  >" % (1 + economy.yard.fleet.size()), true)
+	_button(SHIPS_HIT, "YOUR SHIPS (%d) >" % (1 + economy.yard.fleet.size()), true)
+	_button(RANKS_HIT, "RANKS AND GEAR >", true)
 	var bought: Dictionary = economy.yard.own
 	if bought.hull >= 0:
 		_write(22, 492, "%s, %s" % [Shipyard.name_of(bought), Shipyard.HULLS[bought.hull].role], Holo.LIGHT)
