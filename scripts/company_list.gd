@@ -311,10 +311,7 @@ func ship_told() -> Market.Ship:
 func order_list() -> Array:
 	var ship := ship_told()
 	var out: Array = [[Market.Order.FREE, "WORK FREELY"], [Market.Order.GOTO, "GO TO..."]]
-	if not ship.hull.is_empty():
-		out.append_array([[Market.Order.MINE, "MINE AT..."], [Market.Order.ROUTE, "RUN A ROUTE..."],
-			[Market.Order.AREA, "TRADE AN AREA..."]])
-	elif ship.job == Market.Job.MINER:
+	if ship.job == Market.Job.MINER:
 		out.append([Market.Order.MINE, "MINE AT..."])
 	else:
 		out.append_array([[Market.Order.ROUTE, "RUN A ROUTE..."], [Market.Order.AREA, "TRADE AN AREA..."]])

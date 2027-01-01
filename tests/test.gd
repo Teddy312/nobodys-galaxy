@@ -301,6 +301,7 @@ func _run_all() -> void:
 	await _test_travel(main)
 	await _test_cruise(main, c)
 	await _test_through(main, c)
+	await _test_overshoot(main)
 	await _test_debug(main, c)
 	await _test_history(main, c)
 	_test_fixed_stars()
@@ -1423,6 +1424,8 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	e.port = "kestrel_yard"
 	check(h.ship_sizes() == [Shipyard.Size.LARGE, Shipyard.Size.CAPITAL], "a shipyard sells large and capital ships")
 	check(page.rows().filter(func(r: Dictionary) -> bool: return r.has("hull")).size() == 4, "and lists only those")
+	e.port = "kestrel_wharf"
+	check(page.rows().any(func(r: Dictionary) -> bool: return r.get("hull") == Shipyard.MINER), "a wharf sells mining ships")
 	e.port = hub_port
 	check(h.ship_sizes().size() == 4, "a hub sells every size")
 	tap_list.call(row_of.call("hull", 0).get_center())
@@ -1520,11 +1523,30 @@ func _test_captains(main: Node) -> void:
 	check(ship.hold == Shipyard.hold_of(courier) and ship.order == Market.Order.HOLD and ship.captain != "",
 		"it holds what the hull holds and waits for orders")
 	main.company_list.show_orders(ship.id)
-	check(main.company_list.order_list().size() == 9, "it can be told to mine or trade")
-	market.give(ship, Market.Order.MINE, e.system)
-	check(ship.job == Market.Job.MINER, "told to mine, it is a miner")
+	check(main.company_list.order_list().size() == 8, "it can be told to trade")
+	check(not main.company_list.order_list().any(func(o: Array) -> bool: return o[0] == Market.Order.MINE),
+		"only a mining ship mines")
 	market.give(ship, Market.Order.AREA, e.system)
-	check(ship.job == Market.Job.FREIGHTER, "told to trade, it is a trader")
+	check(ship.job == Market.Job.FREIGHTER, "a courier is a trader")
+	var digger := courier.duplicate(true)
+	digger.merge({"id": 92, "hull": Shipyard.MINER}, true)
+	yard.fleet.append(digger)
+	var dug := yard.hire(e, 92)
+	check(dug.has("ship") and dug.ship.job == Market.Job.MINER, "a mining ship with a captain is a miner")
+	if dug.has("ship"):
+		var here := market.at_port(e.system, e.port).filter(func(r: Dictionary) -> bool: return r.id == dug.ship.id)
+		var traffic := Traffic.new()
+		traffic.sync(here, true)
+		check(traffic.ships.any(func(s: Traffic.Ship) -> bool: return s.id == dug.ship.id and s.miner),
+			"at the station it is drawn as a mining ship")
+		var combat := Combat.new()
+		combat.set_wing([{"id": 1, "name": "X", "faction": 1, "miner": true, "look": 2}], Flight.new())
+		check(combat.wing[0].miner and combat.wing[0].look == 2, "and so is one in your wing")
+		market.withdraw(dug.ship)
+	for f in 5:
+		var model := Designs.model(f, Designs.hull_model(Shipyard.MINER))
+		check(model.get_child_count() > 0 and Shipyard.NAMES[f].size() == Shipyard.HULLS.size(), "%s have a mining ship" % Designs.FACTIONS[f])
+		model.free()
 	var kept := Market.new(main.atlas)
 	kept.unpack(market.pack())
 	var again: Market.Ship = kept.ships.get(ship.id)
@@ -2271,12 +2293,14 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	check(main.cruise.speed < held - 5000.0, "throttle down brakes")
 	c.release(2)
 
-	# By hand, a station in the way slows the drive and stops it rather than being flown through.
+	# By hand at the three quarter mark, the drive comes in and stops at the station.
 	_home(main)
 	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200000), main.docking.mouth())
 	main.economy.port = "picket"
 	main.cruise.engage(main.flight, "kestrel")
-	took = _cruise_for(main, 200.0)
+	_cruise_for(main, 4.0)
+	main.flight.throttle = Cruise.SWEET
+	took = _cruise_for(main, 300.0)
 	check(absf(main.cruise.clear_of("kestrel", main.flight.position)) < 5.0, "flying by hand, the drive stops at the station (%.0fs)" % took)
 
 	# The same for every kind of world, from a long way out at full throttle.
@@ -2640,8 +2664,11 @@ func _test_trade(main: Node, c: Controls) -> void:
 	main.economy.market._set_off(h, main.economy.system, "kestrel", main.economy.system, "picket")
 	h.duration = 0.5
 	main.economy.market._wake(h, main.economy.market.clock + 0.5)
-	for i in 60:
+	# Ships falling due take turns over the next ticks, so give this one its turn.
+	for i in 600:
 		main._physics_process(1.0 / 60.0)
+		if h.state != Trade.State.ROUTE:
+			break
 	check(main.economy.law.fine == Law.ASSAULT_FINE, "a hauler you only shot reports you when it gets in")
 
 	# Too late.
@@ -2978,6 +3005,54 @@ func _test_through(main: Node, c: Controls) -> void:
 	check(main.economy.system == to and not main.cruise.active(), "out of super cruise at the other star")
 
 
+## Coming in Elite's way: three quarters throttle arrives, flat out flies past.
+func _test_overshoot(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	_home(main)
+	main.docking.traffic.ships.clear()
+	var cruise: Cruise = main.cruise
+	for throttle: float in [Cruise.SWEET, 1.0]:
+		var door: Vector3 = cruise.centre("kestrel")
+		_free_at(main, door + Vector3(0, 0, -200000), door)
+		main._shift(main.docking.system.reframe("kestrel"))
+		_free_at(main, cruise.centre("kestrel") + Vector3(0, 0, -200000), cruise.centre("kestrel"))
+		cruise.stop()
+		cruise.engage(main.flight, "kestrel")
+		cruise.target = "kestrel"
+		var missed := 0.0
+		for i in 60 * 400:
+			if cruise.cruising():
+				main.flight.throttle = throttle
+				if cruise.passing == "" and missed == 0.0:
+					main.flight.basis = Basis.looking_at(cruise.centre("kestrel") - main.flight.position)
+			main._physics_process(1.0 / 60.0)
+			main.combat.countdown = -1.0
+			if cruise.passing == "kestrel" and missed == 0.0:
+				missed = cruise.speed
+			if not cruise.active() or missed > 0.0:
+				break
+		if throttle == Cruise.SWEET:
+			check(missed == 0.0 and not cruise.active() and absf(cruise.clear_of("kestrel", main.flight.position)) < 5.0, "three quarters throttle arrives cleanly")
+		else:
+			check(missed > Cruise.DROP_MAX and missed < 5000.0 and cruise.cruising(), "full throttle flies past (%d m/s)" % roundi(missed))
+	# Slowing down after a miss, you can still come round and stop.
+	for i in 60 * 300:
+		if not cruise.active():
+			break
+		main.flight.throttle = 0.5 if cruise.speed < Cruise.DROP_MAX else 0.2
+		main.flight.basis = Basis.looking_at(cruise.centre("kestrel") - main.flight.position)
+		main._physics_process(1.0 / 60.0)
+		main.combat.countdown = -1.0
+	check(not cruise.active(), "and you can come round and arrive")
+	# Gravity: slow beside a world, free far from it.
+	var body: String = main.docking.system.bodies().filter(func(b: String) -> bool: return b != "sun")[0]
+	var radius: float = main.docking.system.radius(body)
+	var near: float = cruise.gravity_limit(cruise.centre(body) + Vector3(radius * 1.1, 0, 0))
+	var wide: float = cruise.gravity_limit(cruise.centre(body) + Vector3(radius * 20.0, 0, 0))
+	check(near < wide / 20.0, "a world holds the drive down beside it (%d, %d m/s)" % [roundi(near), roundi(wide)])
+
+
 func _jump(main: Node, by_gate: bool) -> void:
 	if not by_gate:
 		var at := Vector3(0, 0, -30000)
@@ -3143,6 +3218,7 @@ func _test_debug(main: Node, c: Controls) -> void:
 	var e: Economy = main.economy
 	var atlas: Atlas = main.atlas
 	await _war_fleets(main)
+	await _war_work(main)
 	# That played its own game: start another for what follows.
 	await main.restart()
 	await process_frame
@@ -3804,7 +3880,9 @@ func _war_fleets(main: Node) -> void:
 	var money: int = e.credits
 	var first: int = main.fighting_for.action
 	_sink_all(main)
-	check(e.credits == money + Economy.SKIRMISH_PAY and e.jobs.has(job), "winning one fight pays a bounty, not yet the contract")
+	var flown := Economy.BOUNTY[0] * enemy_flying
+	check(e.credits >= money and e.credits <= money + flown * h.sim.factions[enemy].wars.size() + 2000 and e.jobs.has(job),
+		"winning one fight pays bounties, not yet the siege contract")
 	check(main.war_zone.action(first).is_empty() and not main.war_zone.here().is_empty(), "and the war goes on")
 	check(h.navy(enemy)[Warship.Kind.CORVETTE] == maxi(enemy_had - enemy_flying, 0),
 		"the fighters lost are gone from their navy (%d corvettes, %d lost, then %d)" % [enemy_had, enemy_flying, h.navy(enemy)[0]])
@@ -3948,6 +4026,59 @@ func _war_fleets(main: Node) -> void:
 	check(not main.combat.battle and main.economy.contracts.all(func(j: Economy.Job) -> bool: return main.history.fronts(main.economy.clock).any(
 		func(f: Dictionary) -> bool: return f.id == j.serial)) and not main.economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "WAR"),
 		"resetting the galaxy leaves no old war behind")
+
+
+## War contracts pay for the work asked; bounties are paid to anyone.
+func _war_work(main: Node) -> void:
+	main.restart()
+	await process_frame
+	_home(main)
+	var e: Economy = main.economy
+	var h: History = main.history
+	var home: int = e.system
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+	check(h.stage_war(home, e.clock), "a war to hire for")
+	main._update_war()
+	var holder: int = main.atlas.holder(home)
+	var foe: int = h.sim.factions[holder].wars.keys()[0]
+	for kind: String in ["SHIPS", "CONVOY", "STATION"]:
+		check(e.contracts.any(func(j: Economy.Job) -> bool: return j.kind == kind and j.good == foe and j.band == holder),
+			"the station offers a %s contract" % kind)
+
+	var money: int = e.credits
+	var pay: int = Economy.BOUNTY[0] * h.sim.factions[foe].wars.size()
+	main._bounty(foe, 0)
+	check(e.credits == money + pay, "destroying an enemy ship with no contract pays the bounty only")
+	var ships: Economy.Job = e.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "SHIPS" and j.good == foe)[0]
+	check(e.enlist(ships) == "" and ships.size == Economy.SHIPS_WANTED, "take the ship contract")
+	money = e.credits
+	for i in Economy.SHIPS_WANTED - 1:
+		main._bounty(foe, 0)
+	check(e.jobs.has(ships) and ships.size == 1, "it counts them")
+	main._bounty(foe, 0)
+	check(not e.jobs.has(ships) and e.credits == money + pay * Economy.SHIPS_WANTED + ships.pay, "and pays contract and bounties both")
+
+	var convoy: Economy.Job = e.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "CONVOY" and j.good == foe)[0]
+	e.enlist(convoy)
+	e.war_progress("CONVOY", foe, foe)
+	check(convoy.size == Economy.FIGHTS_WANTED, "a fight won for the other side does not count")
+	for i in Economy.FIGHTS_WANTED:
+		e.war_progress("CONVOY", foe, holder)
+	check(not e.jobs.has(convoy), "two convoy fights won finish the contract")
+
+	var station: Economy.Job = e.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "STATION" and j.good == foe)[0]
+	e.enlist(station)
+	var row := Economy._row(station)
+	var back := Economy._job(row)
+	check(back.kind == "STATION" and back.good == foe and back.band == holder and back.size == station.size, "a war contract survives being saved")
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+	check(not e.jobs.has(station) and e.contracts.is_empty(), "peace ends the contracts")
 
 
 ## Jobs answer real shortages, and pirates are real ships of real bands.

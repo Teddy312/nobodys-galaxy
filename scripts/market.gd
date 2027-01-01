@@ -53,7 +53,10 @@ class Ship extends Trade.Hauler:
 	var due := 0.0                ## when it next needs seeing to
 	var held := false             ## the player is with it: the clock does not move it
 	var gone := false
-	var mine := false             ## the player's own
+	var mine := false:            ## the player's own
+		set(value):
+			mine = value
+			Market._owning += 1
 	var captain := ""             ## who flies it for them
 	var runs := 0                 ## runs that got in
 	var earned := 0.0             ## credits it has brought the player
@@ -142,6 +145,12 @@ var _wanted := {}                ## and asked for
 var _by_system := {}             ## system -> {id: Ship}, those that start or end there
 var _queue := {}                 ## bucket -> Array of ids
 var _bucket := 0
+static var _owning := 0          ## goes up whenever any ship becomes someone's, or stops being
+var _roster := 0                 ## goes up whenever a ship is added or struck off
+var _own: Array = []             ## the player's, as of `_own_as_of`
+var _own_as_of := Vector2i(-1, -1)
+var _waiting := {}               ## ids whose time has come, in order -> the bucket they were in
+const SPREAD := 45.0             ## ticks over which ships falling due together are seen to
 var _new_ships: Array = []       ## [time, home, base, job]: replacements not yet ordered
 var founded := {}                ## system -> [port]: stations the powers have put up since
 var notices: Array[String] = []  ## for the player, about their building and their stations
@@ -783,7 +792,7 @@ func buy_ship(system: int, port: String, job: int, culture: int) -> Ship:
 
 ## A ship the player bought, handed to a captain where it is parked.
 func commission(system: int, port: String, hull: Dictionary, culture: int) -> Ship:
-	var ship := buy_ship(system, port, Job.FREIGHTER, culture)
+	var ship := buy_ship(system, port, Job.MINER if hull.hull == Shipyard.MINER else Job.FREIGHTER, culture)
 	ship.hull = hull
 	ship.hold = Shipyard.hold_of(hull)
 	ship.name = "%s %d" % [Shipyard.name_of(hull), hull.id]
@@ -795,13 +804,25 @@ func commission(system: int, port: String, hull: Dictionary, culture: int) -> Sh
 func withdraw(ship: Ship) -> void:
 	_unindex(ship)
 	ships.erase(ship.id)
+	_roster += 1
 	for other: Ship in own_ships():
 		if other.order == Order.ESCORT and other.charge == ship.id:
 			give(other, Order.FREE)
 
 
+## Whose shapes a ship is built in: its hull's, if the player bought it.
+static func look(ship: Ship) -> int:
+	return ship.faction if ship.hull.is_empty() else int(ship.hull.faction)
+
+
+## Asked for many times a second, and there are thousands of ships to look through, so the
+## answer is kept until a ship comes, goes or changes hands.
 func own_ships() -> Array:
-	return ships.values().filter(func(s: Ship) -> bool: return s.mine)
+	var now := Vector2i(_owning, _roster)
+	if now != _own_as_of:
+		_own_as_of = now
+		_own = ships.values().filter(func(s: Ship) -> bool: return s.mine)
+	return _own.duplicate()
 
 
 ## -- ships to order ---------------------------------------------------------
@@ -1156,6 +1177,7 @@ func _christen(home: int, base: String, job: int, wait: float) -> Ship:
 	ship.base = base
 	_park(ship, home, base)
 	ships[ship.id] = ship
+	_roster += 1
 	_index(ship)
 	_wake(ship, clock + wait)
 	return ship
@@ -1228,21 +1250,13 @@ func _fly(seconds: float) -> void:
 	pirates.tick(clock, player_at)
 	var last := int(clock / BUCKET)
 	while true:
-		var due: Array = _queue.get(_bucket, [])
+		for id: int in _queue.get(_bucket, []):
+			_waiting[id] = _bucket
 		_queue.erase(_bucket)
-		var i := 0
-		while i < due.size():
-			var ship: Ship = ships.get(due[i])
-			i += 1
-			if ship == null or int(ship.due / BUCKET) > _bucket:
-				continue
-			if ship.held or ship.state == Trade.State.ATTACKED:
-				_wake(ship, clock + 10.0)
-			else:
-				_arrive(ship)
 		if _bucket >= last:
 			break
 		_bucket += 1
+	_see_to_waiting(seconds)
 	while not _new_ships.is_empty() and _new_ships[0][0] <= clock:
 		var row: Array = _new_ships.pop_front()
 		# A new ship costs its owner: a power bled dry is slow to find the money.
@@ -1257,6 +1271,23 @@ func _fly(seconds: float) -> void:
 	if _yard_wait <= 0.0 or seconds >= 1.0:
 		_yard_wait = 1.0
 		_work_yards()
+
+
+## Ships fall due a couple of hundred at a time, and choosing where to go next is slow
+## enough to stall the game if they all do it at once. While you play they take turns over
+## the next ticks; skipping time, all are seen to straight away.
+func _see_to_waiting(seconds: float) -> void:
+	var most := _waiting.size() if seconds >= 0.5 else ceili(_waiting.size() / SPREAD)
+	for id: int in _waiting.keys().slice(0, most):
+		var bucket: int = _waiting[id]
+		_waiting.erase(id)
+		var ship: Ship = ships.get(id)
+		if ship == null or int(ship.due / BUCKET) > bucket:
+			continue
+		if ship.held or ship.state == Trade.State.ATTACKED:
+			_wake(ship, clock + 10.0)
+		else:
+			_arrive(ship)
 
 
 ## A ship's time is up: it has got where it was going, or has waited long enough.
@@ -1287,6 +1318,7 @@ func _arrive(ship: Ship) -> void:
 		ship.gone = true
 		_unindex(ship)
 		ships.erase(ship.id)
+		_roster += 1
 		return
 	if ship.grudge:
 		ship.grudge = false
@@ -1399,6 +1431,7 @@ func take_cargo(ship: Ship) -> Ship:
 	prize.base = fence[1]
 	prize.good = ship.good
 	ships[prize.id] = prize
+	_roster += 1
 	_set_off(prize, ship.sys, ship.source, fence[0], fence[1])
 	prize.load = ship.load
 	_expect(prize.dest, prize.port, prize.good, prize.load)
@@ -1494,12 +1527,6 @@ func _escorts(ship: Ship) -> Array:
 
 ## What the player tells a ship of theirs to do.
 func give(ship: Ship, order: int, at := -1, at2 := -1, charge := -1) -> void:
-	# A ship of your own hulls digs or hauls, as it is told.
-	if not ship.hull.is_empty():
-		var job := Job.MINER if order == Order.MINE else Job.FREIGHTER if order == Order.ROUTE or order == Order.AREA else ship.job
-		if job != ship.job:
-			ship.job = job
-			ship.goods = 0
 	ship.order = order
 	ship.at = at
 	ship.at2 = at2
@@ -1832,6 +1859,7 @@ func keep_only(near: Dictionary) -> void:
 		if not near.has(ship.home):
 			_unindex(ship)
 			ships.erase(ship.id)
+			_roster += 1
 
 
 ## Something true about a run in or out of a port, or nothing.
@@ -1901,6 +1929,7 @@ func lose(ship: Ship) -> void:
 		_expect(ship.dest, ship.port, ship.good, -ship.load)
 	_unindex(ship)
 	ships.erase(ship.id)
+	_roster += 1
 	if ship.mine:
 		fallen.append(ship)
 	elif not ship.pirate:
@@ -1971,10 +2000,11 @@ func at_port(system: int, port: String) -> Array:
 				phase = "in"
 		if phase != "":
 			var row := {"id": ship.id, "name": ship.name, "faction": ship.faction, "job": ship.job, "phase": phase}
-			# One you bought looks like itself: a courier, or else a freighter.
+			# One you bought looks like itself: a courier, a miner, or else a freighter.
 			if not ship.hull.is_empty():
-				row.faction = ship.hull.faction
-				row.kind = 0 if Shipyard.HULLS[ship.hull.hull].role == "COURIER" else 3
+				row.faction = look(ship)
+				if ship.job != Job.MINER:
+					row.kind = 0 if Shipyard.HULLS[ship.hull.hull].role == "COURIER" else 3
 			out.append(row)
 	return out
 
@@ -2079,8 +2109,10 @@ func unpack(data: Dictionary) -> void:
 	if not data.has("ships"):
 		return
 	ships.clear()
+	_roster += 1
 	_by_system.clear()
 	_queue.clear()
+	_waiting.clear()
 	_new_ships.clear()
 	builds.clear()
 	clock = 0.0
@@ -2134,11 +2166,17 @@ func unpack(data: Dictionary) -> void:
 			if told.size() > 9 and not told[9].is_empty():
 				ship.hull = told[9]
 				ship.hold = Shipyard.hold_of(ship.hull)
+				# Before there were mining ships, cargo ships could be told to dig.
+				if ship.hull.hull != Shipyard.MINER and ship.job == Job.MINER:
+					ship.job = Job.FREIGHTER
+					ship.order = Order.HOLD
+					ship.goods = 0
 			ship.reach = told[4]
 			ship.goods = told[5]
 			ship.risk = told[6]
 			ship.pirate = told.size() > 8 and told[8]
 		ships[ship.id] = ship
+		_roster += 1
 		_index(ship)
 		_wake(ship, maxf(row[14], 1.0))
 		if ship.load > 0:

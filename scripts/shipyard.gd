@@ -10,7 +10,7 @@ const STANDING := [Law.DISTRUST + 0.1, 0.0, 30.0, 60.0]
 const LOCKED := ["THE %s WON'T SELL TO YOU", "THE %s MUST LIKE YOU", "THE %s MUST TRUST YOU", "THE %s MUST HONOUR YOU"]
 const TRUSTED := 30.0            ## and this much before it sells the best parts
 
-## The eight hulls every power builds, in the order of its models. speed, toughness
+## The hulls every power builds, in the order of its models (see Designs.hull_model). speed, toughness
 ## (damage taken) and guns are against the fighter a pilot starts in.
 const HULLS := [
 	{"role": "FIGHTER", "size": Size.SMALL, "price": 9000, "time": 240.0, "hold": 12, "speed": 1.1, "taken": 1.0, "guns": 1.0},
@@ -21,14 +21,18 @@ const HULLS := [
 	{"role": "HAULER", "size": Size.LARGE, "price": 600000, "time": 9000.0, "hold": 500, "speed": 0.45, "taken": 0.25, "guns": 1.5},
 	{"role": "CARRIER", "size": Size.CAPITAL, "price": 2500000, "time": 18000.0, "hold": 200, "speed": 0.35, "taken": 0.1, "guns": 5.0},
 	{"role": "COLONY SHIP", "size": Size.CAPITAL, "price": 3000000, "time": 21600.0, "hold": 600, "speed": 0.3, "taken": 0.1, "guns": 1.0},
+	{"role": "MINER", "size": Size.MEDIUM, "price": 30000, "time": 900.0, "hold": 60, "speed": 0.65, "taken": 0.6, "guns": 0.5},
 ]
+const MINER := 8
+## The order the shipyard lists them in, miners in a group of their own.
+const LISTED := [0, 1, 2, 3, MINER, 4, 5, 6, 7]
 ## Each power's names for them, in the order of Designs.FACTIONS.
 const NAMES := [
-	["LANCER", "HERALD", "HALBERD", "QUARTERMASTER", "JUSTICIAR", "LEGION", "SOVEREIGN", "EXODUS"],
-	["BROKER", "PARCEL", "WARDEN", "DIVIDEND", "UNDERWRITER", "BULKLINE", "CHAIRMAN", "PROSPECTUS"],
-	["MAGPIE", "MULE", "MASTIFF", "PACKRAT", "WARHORSE", "CARAVAN", "HOMESTEAD", "WANDERER"],
-	["CANTOR", "ECHO", "TENOR", "PSALM", "DIRGE", "LITANY", "ANTIPHON", "REFRAIN"],
-	["SEEDLING", "DRIFTER", "THORNBACK", "GOURD", "MANTIS", "ORCHARD", "WORLDTREE", "SEEDFALL"],
+	["LANCER", "HERALD", "HALBERD", "QUARTERMASTER", "JUSTICIAR", "LEGION", "SOVEREIGN", "EXODUS", "PROSPECTOR"],
+	["BROKER", "PARCEL", "WARDEN", "DIVIDEND", "UNDERWRITER", "BULKLINE", "CHAIRMAN", "PROSPECTUS", "DIGGER"],
+	["MAGPIE", "MULE", "MASTIFF", "PACKRAT", "WARHORSE", "CARAVAN", "HOMESTEAD", "WANDERER", "GOPHER"],
+	["CANTOR", "ECHO", "TENOR", "PSALM", "DIRGE", "LITANY", "ANTIPHON", "REFRAIN", "STONESONG"],
+	["SEEDLING", "DRIFTER", "THORNBACK", "GOURD", "MANTIS", "ORCHARD", "WORLDTREE", "SEEDFALL", "BURROWER"],
 ]
 
 const SLOTS := ["engine", "gun1", "gun2", "shield", "extra"]
@@ -63,7 +67,7 @@ const STANDARD := {"engine": 1, "gun1": 0, "gun2": 0, "shield": 1, "extra": 1}
 const BEST := {"engine": 2, "gun1": 3, "gun2": 3, "shield": 2, "extra": 2}
 const PRESET_NAMES := ["BASIC", "STANDARD", "BEST"]
 
-const CARGO_ROLES := ["COURIER", "FREIGHTER", "HAULER"]   ## these can be given a captain
+const CARGO_ROLES := ["COURIER", "FREIGHTER", "HAULER"]   ## these can be given a captain, and haul
 const CAPTAIN_FEE := 1000        ## to sign a captain on, who then keeps a share
 const MOST := 6                  ## ships of your own, the one you fly among them
 const SCRAPED_TOGETHER := 900.0  ## a yard this long without the goods builds anyway
@@ -100,7 +104,7 @@ static func hold_of(ship: Dictionary) -> int:
 
 
 static func carries(ship: Dictionary) -> bool:
-	return ship.hull >= 0 and CARGO_ROLES.has(HULLS[ship.hull].role)
+	return ship.hull >= 0 and (ship.hull == MINER or CARGO_ROLES.has(HULLS[ship.hull].role))
 
 
 static func locked_part(slot: String, n: int, standing: float) -> bool:

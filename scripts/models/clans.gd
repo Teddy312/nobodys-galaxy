@@ -4,7 +4,7 @@
 extends "faction_kit.gd"
 
 const MODELS := ["magpie", "mule", "mastiff", "packrat", "warhorse", "caravan", "homestead", "wanderer",
-	"swap_meet", "breaker_yard", "hideout", "moon_camp", "moot"]
+	"swap_meet", "breaker_yard", "hideout", "moon_camp", "moot", "miner"]
 const HUB := "moot"
 
 const RUST := Color("#a9582f")
@@ -628,4 +628,42 @@ func moot() -> Node3D:
 		pennant(out * 500 + Vector3(0, 0, 500), 330, [RUST, HAZARD, TEAL, BONE][i])
 	for s in [-1.0, 1.0]:
 		burner(Vector3(s * 170, 0, 1720), 120.0)
+	return finish()
+
+
+# ---------------------------------------------------------------- mining
+
+## Gopher rock-breaker, about 110 m: one huge old drill, a crane and a netted haul.
+func miner() -> Node3D:
+	uv_scale = 13.0
+	hull([[-22, 10, 8, 9], [-12, 12, 10, 10], [6, 11, 9, 10], [12, 7, 6, 6]], OCHRE, 0, 0, 8, 0.35)
+	bubble_glass(Vector3(0, 11, -8), 5, 4, 12)
+	# The drill off some planetside quarry.
+	tube(0, -1, [[-60, 0.3], [-50, 4.5], [-49, 3.6], [-42, 7.5], [-41, 6.2], [-33, 10.0], [-32, 8.4], [-26, 11.5], [-22, 8.0]],
+		func(i: int, k: int) -> Color: return HAZARD if i % 2 == 0 and k % 3 == 0 else STEEL if i % 2 == 0 else SOOT, 10)
+	truss(Vector3(0, 0, 10), Vector3(0, 0, 46), 5.0)
+	# Crane reaching over the top with a claw.
+	var root := Vector3(-8, 10, 2)
+	var knee := Vector3(-22, 26, -16)
+	var wrist := Vector3(-14, 16, -44)
+	_beam(root, knee, 3.0, HAZARD)
+	_beam(knee, wrist, 2.4, HAZARD)
+	for d: Vector3 in [Vector3(5, -6, -5), Vector3(-6, -6, -4), Vector3(0, -8, 4)]:
+		_beam(wrist, wrist + d, 1.3, SOOT)
+	# The haul, lashed to the spine.
+	for i in 4:
+		var at := Vector3(11 if i % 2 == 0 else -11, -1 + (i % 3) * 2, 18 + i * 8)
+		rock(at, Vector3(8, 7, 7), 20 + i)
+		_beam(Vector3(0, 0, at.z), at, 0.8, SOOT)
+		_beam(at + Vector3(0, 8, -3), Vector3(0, 3, at.z + 4), 0.4, BONE)
+	hull([[46, 9, 8, 8], [50, 12, 10, 10], [58, 12, 10, 10], [62, 8, 7, 7]], RUST, 0, 0, 8, 0.4)
+	for s in [-1.0, 1.0]:
+		burner(Vector3(s * 7, 0, 68), 4.2, STEEL if s < 0 else BONE)
+		tank(Vector3(s * 13, 2, -6), 3.4, 22, TEAL if s < 0 else RUST)
+	hazard(Vector3(0, 9.6, 54), Vector3(7, 0, 0), Vector3(0, 0, 2), Vector3.UP, 10)
+	rig(Vector3(0, 10.5, 53), 3.4, 1)
+	scraps(Vector3(0, 0, -8), Vector3(11, 9, 12), 20, 4.0)
+	ports(12.2, 2.0, -16, 0, 8, 0.9, 0.9)
+	pennant(Vector3(5, 10, 50), 11, RUST)
+	_nav(18, 30, 1.8)
 	return finish()

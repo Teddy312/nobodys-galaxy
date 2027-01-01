@@ -29,8 +29,14 @@ const FINE_PER_UNIT := 40
 const WAR_DEAR := [0.4, 0.35, 0.3, 0.6, 0.0, 0.25, 0.3, 0.35, 0.4, 0.3, 0.4, 0.5]
 const WAR_PAY := 0.4             ## and how much more work pays there
 const FLEET_PAY := 550           ## for winning a skirmish under contract
-const SKIRMISH_PAY := 60
-const VOLUNTEER_PAY := 220       ## and without one
+## War work: a siege to support, ships to destroy, convoy fights and station fights to win.
+const WAR_KINDS := ["WAR", "SHIPS", "CONVOY", "STATION"]
+const SHIPS_WANTED := 8
+const FIGHTS_WANTED := 2
+const WAR_WORK_PAY := {"SHIPS": 320, "CONVOY": 300, "STATION": 450}
+## What each enemy of a ship's owner pays for destroying it: a fighter, a frigate, a
+## capital ship, a trader and a patrol.
+const BOUNTY := [25, 150, 600, 40, 30]
 
 const START_CREDITS := 250
 const HAUL_REACH := 2            ## gates away a shortage or a pirate band makes it on to a board
@@ -41,9 +47,9 @@ const FAR_PAY := 0.35            ## extra for each gate
 const SLOTS := ["HAUL", "HAUL", "HAUL", "RUSH", "HUNT", "HUNT", "HUNT", "SCAN", "SCAN", "SCAN", "FETCH", "FETCH", "FETCH"]
 const BOARD_SIZE := 13
 ## The sorts of work, in the order the board lists them.
-const TYPES := [["COURIER", ["HAUL", "RUSH"]], ["HUNTING", ["HUNT"]], ["SCANNING", ["SCAN"]], ["RETRIEVAL", ["FETCH"]], ["FLEET", ["WAR"]]]
-const REPUTATION := {"WAR": 8, "HAUL": 3, "RUSH": 5, "HUNT": 6, "SCAN": 4, "FETCH": 5}
-const LOOT_CHANCE := {"WAR": 0.3, "HAUL": 0.06, "RUSH": 0.1, "HUNT": 0.15, "SCAN": 0.1, "FETCH": 0.2}
+const TYPES := [["COURIER", ["HAUL", "RUSH"]], ["HUNTING", ["HUNT"]], ["SCANNING", ["SCAN"]], ["RETRIEVAL", ["FETCH"]], ["FLEET", ["WAR", "SHIPS", "CONVOY", "STATION"]]]
+const REPUTATION := {"WAR": 8, "SHIPS": 6, "CONVOY": 6, "STATION": 8, "HAUL": 3, "RUSH": 5, "HUNT": 6, "SCAN": 4, "FETCH": 5}
+const LOOT_CHANCE := {"WAR": 0.3, "SHIPS": 0.15, "CONVOY": 0.2, "STATION": 0.25, "HAUL": 0.06, "RUSH": 0.1, "HUNT": 0.15, "SCAN": 0.1, "FETCH": 0.2}
 const GOODS_CHANCE := 0.15      ## or else some trade goods on top of the pay
 const STIMS := 5                ## illegal, so never handed out
 ## Rare things a job sometimes turns up, and what a collector gives for them.
@@ -119,6 +125,12 @@ class Job:
 				return "RUSH %d %s TO %s" % [size, "MEDS" if good < 0 or good == 3 else Economy.GOODS[good][0], place]
 			"SCAN":
 				return "SCAN %s" % target_name
+			"SHIPS":
+				return "DESTROY %d %s SHIPS" % [SHIPS_WANTED, target_name]
+			"CONVOY":
+				return "WIN %d CONVOY FIGHTS VS %s" % [FIGHTS_WANTED, target_name]
+			"STATION":
+				return "WIN %d STATION FIGHTS VS %s" % [FIGHTS_WANTED, target_name]
 			"WAR":
 				return "FIGHT FOR %s AT %s" % [target_name, place]
 			"FETCH":
@@ -770,47 +782,83 @@ func contract(fleet_id: int, power: int, side: String, star: int, star_name: Str
 	return job
 
 
+## A contract against one enemy: `employer` wants `foe`'s ships destroyed, or fights
+## against them won. It is best done at `star`.
+func war_work(kind: String, employer: int, foe: int, foe_name: String, star: int, star_name: String, place_in: String, far: int) -> Job:
+	var job := Job.new()
+	job.kind = kind
+	job.from = port
+	job.to = port
+	job.band = employer
+	job.good = foe
+	job.serial = foe * 10 + WAR_KINDS.find(kind)
+	job.size = SHIPS_WANTED if kind == "SHIPS" else FIGHTS_WANTED
+	job.system = star
+	job.place = star_name
+	job.target = place_in
+	job.target_name = foe_name
+	job.pay = WAR_WORK_PAY[kind] + mini(far, 8) * 30
+	job.rep = REPUTATION[kind]
+	_add_bonus(job)
+	return job
+
+
+static func war_job(job: Job) -> bool:
+	return WAR_KINDS.has(job.kind)
+
+
+## The power that hires for a war contract.
+static func employer(job: Job) -> int:
+	return job.size if job.kind == "WAR" else job.band
+
+
 ## Signs up for a war contract. Returns "" or why not.
 func enlist(job: Job) -> String:
 	if law.distrusted(port):
 		return "NOBODY HERE WILL HIRE YOU."
-	if jobs.any(func(j: Job) -> bool: return j.kind == "WAR" and j.serial == job.serial):
+	if jobs.any(func(j: Job) -> bool: return j.kind == job.kind and j.serial == job.serial):
 		return "YOU HAVE SIGNED UP FOR THAT FIGHT."
 	contracts.erase(job)
 	jobs.append(job)
 	return ""
 
 
-## The skirmish is won for `culture`: the fleet pays on the spot.
+## A siege is won for `culture`. Only those under contract are paid.
 func war_won(fleet_id: int, culture: int, foe: int) -> Array[String]:
-	var pay := VOLUNTEER_PAY
-	var bonus := ""
-	var count := 0
-	for job in jobs.duplicate():
-		if job.kind == "WAR" and job.serial == fleet_id:
-			pay = job.pay
-			bonus = job.bonus
-			count = job.bonus_count
-			jobs.erase(job)
-	credits += pay
+	var news: Array[String] = []
 	law.like(culture, REPUTATION["WAR"])
 	law.like(foe, -6.0)
-	var news: Array[String] = ["FLEET PAY: +%d CR" % pay]
-	if loot_price(bonus) > 0:
-		loot.append(bonus)
-		news.append("RARE FIND: %s" % bonus)
-	elif bonus != "" and used() + count <= hold():
-		cargo[good_index(bonus)] += count
-		news.append("SALVAGE: %d %s" % [count, bonus])
+	for job in jobs.duplicate():
+		if job.kind == "WAR" and job.serial == fleet_id:
+			news.append_array(fleet_pays(job))
 	return news
 
 
-## One of the many fights of a war, won by the side you flew for.
-func skirmish_won(culture: int, foe: int) -> int:
-	credits += SKIRMISH_PAY
-	law.like(culture, 1.0)
-	law.like(foe, -2.0)
-	return SKIRMISH_PAY
+## A war contract is met: the fleet pays on the spot.
+func fleet_pays(job: Job) -> Array[String]:
+	jobs.erase(job)
+	credits += job.pay
+	var news: Array[String] = ["FLEET PAY: +%d CR" % job.pay]
+	if loot_price(job.bonus) > 0:
+		loot.append(job.bonus)
+		news.append("RARE FIND: %s" % job.bonus)
+	elif job.bonus != "" and used() + job.bonus_count <= hold():
+		cargo[good_index(job.bonus)] += job.bonus_count
+		news.append("SALVAGE: %d %s" % [job.bonus_count, job.bonus])
+	return news
+
+
+## One step on war contracts of a kind against `foe`. `winner` is the side the pilot
+## fought for, or -1 where it does not matter. Returns what was paid out, by contract.
+func war_progress(kind: String, foe: int, winner := -1) -> Array:
+	var paid: Array = []
+	for job in jobs.duplicate():
+		if job.kind != kind or job.good != foe or (winner >= 0 and job.band != winner):
+			continue
+		job.size -= 1
+		if job.size <= 0:
+			paid.append([job, fleet_pays(job)])
+	return paid
 
 
 ## Stripping a wreck: hull plate and guns, as much as there is room for.
@@ -857,11 +905,14 @@ func search(kind: String, number: int) -> String:
 
 
 ## Contracts whose fleets have gone, or been fought over, are off.
-func drop_contracts(live: Array) -> void:
+func drop_contracts(live: Array, at_war := Callable()) -> void:
 	for job in jobs.duplicate():
 		if job.kind == "WAR" and not live.has(job.serial):
 			jobs.erase(job)
 			notes.append("THE BATTLE AT %s IS OVER. CONTRACT ENDED" % job.place)
+		elif job.kind != "WAR" and war_job(job) and at_war.is_valid() and not at_war.call(job.band, job.good):
+			jobs.erase(job)
+			notes.append("PEACE WITH %s. CONTRACT ENDED" % job.target_name)
 
 
 ## One pirate destroyed. Returns the money earned: salvage only, the job pays when
@@ -888,7 +939,7 @@ func heading(job: Job) -> String:
 	if job.done or job.courier():
 		return job.turn_in()
 	match job.kind:
-		"SCAN", "WAR":
+		"SCAN", "WAR", "SHIPS", "CONVOY", "STATION":
 			return job.target
 		"FETCH":
 			return job.pod()
@@ -1078,7 +1129,7 @@ func settle_in(id: int) -> void:
 	for p in PORTS:
 		all.append_array(boards[p])
 	for job: Job in all:
-		if job.posted < 0 and job.kind != "WAR":
+		if job.posted < 0 and not war_job(job):
 			job.posted = id
 		if job.system < 0:
 			job.system = id

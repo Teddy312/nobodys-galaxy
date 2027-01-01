@@ -25,6 +25,7 @@ const NAMES := ["DAWN", "LEDGER", "MARGIN", "PATIENCE", "SPARROW", "TALLY", "AMB
 
 class Ship:
 	var kind := 0
+	var miner := false              ## it wears the mining ship's shape
 	var state := State.PARKED
 	var pad := -1
 	var wait := 0.0
@@ -204,6 +205,7 @@ func sync(rows: Array, instant := false) -> void:
 			ship.phase = ""
 		ship.name = row.name
 		ship.faction = row.faction
+		ship.miner = row.job == Market.Job.MINER
 		if row.phase == "out":
 			if ship.state == State.PARKED:
 				_depart(ship)

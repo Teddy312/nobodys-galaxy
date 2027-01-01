@@ -4,7 +4,7 @@
 extends "faction_kit.gd"
 
 const MODELS := ["seedling", "drifter", "thornback", "gourd", "mantis", "orchard", "worldtree", "seedfall",
-	"lily", "greenhouse", "lichen", "dewdrop", "heartwood"]
+	"lily", "greenhouse", "lichen", "dewdrop", "heartwood", "miner"]
 const HUB := "heartwood"
 
 const BARK := Color("#6b5a48")
@@ -477,4 +477,29 @@ func heartwood() -> Node3D:
 		vine(out * 90 + Vector3(0, 0, 1800), out * 300 + Vector3(0, 0, 2100), out * 100 + Vector3(0, 0, 2400), out * 420 + Vector3(0, 0, 2600), 70.0, 6.0, ROOT, 16)
 		sac(out * 420 + Vector3(0, 0, 2600), 40.0)
 	bloom(Vector3(0, 0, 2080), 150.0)
+	return finish()
+
+
+# ---------------------------------------------------------------- mining
+
+## Burrower, about 115 m: mandibles that grip a rock and roots that drink from it.
+func miner() -> Node3D:
+	uv_scale = 20.0
+	body([[-20, 5, 4, 4], [-10, 11, 9, 9], [6, 13, 11, 11], [22, 7, 6, 6], [30, 5, 4, 4]], 0, 0, ROOT.lightened(0.1), MOSS)
+	dome(Vector3(0, 10, -8), 5, 4, 8)
+	rock(Vector3(0, -3, -45), Vector3(11, 10, 11), 41)
+	for s in [-1.0, 1.0]:
+		vine(Vector3(s * 9, 0, -12), Vector3(s * 28, 2, -24), Vector3(s * 26, -2, -52), Vector3(s * 6, -3, -64), 4.0, 0.4, PALE, 16)
+		vine(Vector3(s * 6, -7, -14), Vector3(s * 10, -18, -30), Vector3(s * 14, -14, -46), Vector3(s * 5, -10, -50), 1.8, 0.2, BARK, 12)
+		leaf(Vector3(s * 11, 2, 2), Vector3(s * 34, 10, 30), 15.0, Vector3.UP, MOSS)
+		sac(Vector3(s * 8, 5, -16), 2.4)
+	# Roots into the stone.
+	for d: float in [-6.0, 0.0, 6.0]:
+		vine(Vector3(d * 0.4, -2, -20), Vector3(d, 3, -28), Vector3(d * 1.2, 4, -34), Vector3(d * 0.7, 3, -38), 1.2, 0.3, PLUM, 8, "glow")
+	# The crop of ore swells in pods behind.
+	for p: Vector3 in _z_around(3, 11.0, 38.0, PI):
+		body([[p.z - 10, 1, 1, 1], [p.z - 4, 8, 8, 8], [p.z + 5, 8.5, 8.5, 8.5], [p.z + 13, 2, 2, 2]], p.y, p.x, PETAL, BARK, 10)
+		sac(p + Vector3(0, 0, 13), 1.6)
+	bloom(Vector3(0, 0, 57), 6.0)
+	freckles(12.6, 0.0, -6, 14, 4, 1.2)
 	return finish()
