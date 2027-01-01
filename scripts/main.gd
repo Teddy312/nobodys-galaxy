@@ -119,6 +119,7 @@ func _ready() -> void:
 	glare.space = space
 	glare.view = _view
 	glare.screen = _screen
+	glare.covered = map_covers
 	layer.add_child(glare)
 
 	controls.flight = flight
@@ -633,6 +634,9 @@ func _design_places() -> void:
 		else:
 			entry["design"] = Port.of(Port.Kind.STATION, faction, variant)
 		(entry["design"] as Port).ready_solid()
+		# Its hangar's shapes too, now, and not as you come up on it.
+		if not StarSystem.outpost(p.id):
+			StationView.warm(entry["design"])
 
 
 func _dress_system() -> void:
@@ -1820,7 +1824,7 @@ func _station_takes_over() -> void:
 func _look(delta: float) -> void:
 	space.station.update(delta)
 	space.advance(flight, delta)
-	controls.queue_redraw()
+	_redraw_cockpit()
 
 
 func _layout() -> void:
@@ -1856,7 +1860,20 @@ func _turn_sky(delta: float) -> void:
 	docking.system.time = sky_time
 
 
+## A map over the whole screen: nothing under it need be drawn.
+func map_covers() -> bool:
+	return star_map.shown or system_map.shown
+
+
+func _redraw_cockpit() -> void:
+	if not map_covers():
+		controls.queue_redraw()
+
+
 func _physics_process(delta: float) -> void:
+	# The world goes on under a map, but is not drawn: it would be wasted work.
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED if map_covers() else SubViewport.UPDATE_ALWAYS
+	star_map.visible = not system_map.shown
 	controls.tick(delta)
 	_volumes()
 	economy.tick(delta)
@@ -1880,7 +1897,7 @@ func _physics_process(delta: float) -> void:
 		sound.engine(true, 1.6, 1.0, false)
 		controls.sway.tick(delta, flight.basis)
 		space.advance(flight, delta)
-		controls.queue_redraw()
+		_redraw_cockpit()
 		return
 	if docked:
 		economy.notes.clear()
@@ -2008,7 +2025,7 @@ func _physics_process(delta: float) -> void:
 	controls.sway.tick(delta, flight.basis)
 	space.camera.transform.basis *= controls.damage.camera_shake()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
-	controls.queue_redraw()
+	_redraw_cockpit()
 
 
 ## Near a solid world the ship goes round with it, and its ground is what stops you.

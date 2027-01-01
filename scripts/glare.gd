@@ -1,22 +1,44 @@
 ## A sun that shines: looking into it, its whole face blazes, long rays stream off it,
 ## and its light falls on the cockpit. Laid over the view and under the cockpit.
 class_name Glare
-extends ColorRect
+extends TextureRect
+
+## The shader draws in blocks this wide, so it is worked out once a block and blown up:
+## the same picture for a sixteenth of the work.
+const BLOCK := 4.0
 
 var space: Space
 var view: SubViewport
 var screen: Control
 var light: SunLight
 var _material := ShaderMaterial.new()
+var _small := SubViewport.new()
+var _sheet := ColorRect.new()
+var covered: Callable          ## whether a map hides it all
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_material.shader = preload("res://scripts/sun_blaze.gdshader")
-	material = _material
+	_sheet.material = _material
+	_small.disable_3d = true
+	_small.transparent_bg = true
+	_small.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_small.add_child(_sheet)
+	add_child(_small)
+	texture = _small.get_texture()
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var add := CanvasItemMaterial.new()
+	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	material = add
+	visible = false
 
 
 func _process(_delta: float) -> void:
+	if covered.is_valid() and covered.call():
+		_out()
+		return
 	var camera := space.camera
 	var system := space.docking.system
 	var kind: String = system.places.get("sun", {}).get("star_kind", "")
@@ -46,7 +68,12 @@ func _process(_delta: float) -> void:
 	var at := screen.position + spot * scale_
 	var tint: Color = space._sun.light_color
 	position = Vector2.ZERO
-	size = get_viewport_rect().size
+	var blocks := Vector2i((get_viewport_rect().size / BLOCK).ceil())
+	size = Vector2(blocks) * BLOCK
+	if _small.size != blocks:
+		_small.size = blocks
+		_sheet.size = Vector2(blocks)
+	_small.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	visible = true
 	_material.set_shader_parameter("at", at)
 	_material.set_shader_parameter("disc", spot.distance_to(edge) * scale_.y)
@@ -58,6 +85,7 @@ func _process(_delta: float) -> void:
 
 func _out() -> void:
 	visible = false
+	_small.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	light.shine(Vector2.ZERO, Color.BLACK, 0.0)
 
 
