@@ -322,6 +322,11 @@ func _guard(f: Faction) -> Array:
 	return Warship.count(f.navy).map(func(n: int) -> int: return ceili(n * 0.7 / maxi(1, f.wars.size())))
 
 
+## What the capital keeps by it, and the most any other system is posted.
+const GUARD := [4, 2, 1]             ## corvettes, frigates, capital ships
+const POSTED := [4, 1, 0]
+
+
 ## The warships in a system that are not in a fight there: a fleet passing through on
 ## its way, the guard at a capital, or the patrol of any other system its owner holds.
 ## {"power", "next", "force"}; next is the system the passing fleet is making for, or
@@ -339,21 +344,52 @@ func present(system: int, atlas: Atlas) -> Array:
 			out.append({"power": fleet.faction, "next": way[i + 1], "force": Warship.count(fleet.hulls)})
 	for f in sim.factions:
 		if f.alive and f.capital == system and not f.navy.is_empty():
-			out.append({"power": f.id, "next": -1, "force": Warship.count(f.navy)})
+			out.append({"power": f.id, "next": -1, "force": Warship.count(garrison(f.id, system))})
 	var holder: int = sim.map.stars[system].owner if system < sim.map.stars.size() else -1
 	if holder >= 0 and sim.factions[holder].alive and sim.factions[holder].capital != system:
-		var force := patrol_of(holder, system)
+		var force := Warship.count(garrison(holder, system))
 		if force != [0, 0, 0]:
 			out.append({"power": holder, "next": -1, "force": force, "patrol": true})
 	return out
 
 
-## The ships out of a power's home navy that have a system to look after: two to four
-## corvettes, and a frigate in one system out of two, as far as the navy stretches.
-func patrol_of(power: int, system: int) -> Array:
-	var have: Array = Warship.count(sim.factions[power].navy)
-	var pick := absi(hash("%d patrol" % system))
-	return [mini(2 + pick % 3, have[0]), mini(pick / 3 % 2, have[1]), 0]
+## The ships of a power's home navy that have a system to look after. Each ship is
+## posted to one system only: the capital has the first few, and the rest are shared
+## out round what else the power holds, no more to a system than can be seen.
+func garrison(power: int, system: int) -> Array:
+	var f: Faction = sim.factions[power]
+	var others: Array = []
+	for s: GalaxyMap.Star in sim.map.stars:
+		if s.owner == power and s.id != f.capital:
+			others.append(s.id)
+	var out: Array = []
+	var taken := [0, 0, 0]
+	for ship: Warship in f.navy:
+		var k := ship.kind
+		var n: int = taken[k]
+		taken[k] += 1
+		if n < GUARD[k]:
+			if system == f.capital:
+				out.append(ship)
+			continue
+		var at := others.find(system)
+		var left: int = n - GUARD[k]
+		if at >= 0 and left % others.size() == at and left / others.size() < POSTED[k]:
+			out.append(ship)
+	return out
+
+
+## One ship of a home navy, lost where it kept watch.
+func lose_warship(power: int, id: int) -> void:
+	if power < 0:
+		return
+	var f: Faction = sim.factions[power]
+	for i in f.navy.size():
+		if f.navy[i].id == id:
+			f.ships = maxf(f.ships - Warship.STRENGTH[f.navy[i].kind], 0.0)
+			f.navy.remove_at(i)
+			f.lost += 1
+			return
 
 
 ## The raiding parties out just now: star -> the power they belong to.

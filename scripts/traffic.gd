@@ -45,6 +45,9 @@ class Ship:
 	var fleeing := false
 	var id := -1                     ## the market's ship this is, or -1 for nobody
 	var phase := ""                  ## what the market last said it was doing
+	var key := ""                    ## which local craft this is (see Market.local_ship)
+	var guard := false               ## a warship or guard boat keeping watch
+	var navy := -1                   ## and the navy's ship it is, if it is one
 
 
 var real := false                             ## freight comes and goes only as sync() says
@@ -210,6 +213,7 @@ func sync(rows: Array, instant := false) -> void:
 		ship.name = row.name
 		ship.faction = row.faction
 		ship.miner = row.job == Market.Job.MINER
+		ship.key = ""
 		if row.phase == "out":
 			if ship.state == State.PARKED:
 				_depart(ship)
@@ -227,14 +231,28 @@ func sync(rows: Array, instant := false) -> void:
 			else:
 				_arrive(ship)
 		ship.phase = row.phase
-	if instant:
-		_locals()
 
 
-## As you come in, some of the local craft are parked and the rest are on their way.
-func _locals() -> void:
-	for ship in ships:
-		if not _local(ship) or ship.state != State.AWAY:
+## The shuttle and escort places are taken by the system's local craft: `who` gives
+## number i of them, or nothing while it is being replaced. With `instant` you have
+## just come in, and some are parked while the rest are on their way.
+func crew(who: Callable, instant := false) -> void:
+	for i in ships.size():
+		var ship := ships[i]
+		if ship.id >= 0 or ship.kind >= LOCAL_KINDS or (ship.state != State.AWAY and ship.key == ""):
+			continue
+		var row: Dictionary = who.call(i)
+		var newcomer := ship.key == ""
+		ship.key = row.get("key", "")
+		if row.is_empty():
+			continue
+		ship.name = row.name
+		ship.faction = row.faction
+		ship.miner = false
+		if ship.state != State.AWAY or not (instant or newcomer):
+			continue
+		if not instant:
+			ship.wait = _rng.randf_range(5.0, 60.0)
 			continue
 		var pad := _free_pad() if _rng.randf() < LOCAL_IN else -1
 		if pad >= 0:
@@ -311,7 +329,7 @@ func _free_pad(spare := SPARE_PADS) -> int:
 
 
 func _local(ship: Ship) -> bool:
-	return ship.id < 0 and ship.kind < LOCAL_KINDS
+	return ship.id < 0 and ship.key != ""
 
 
 func _pad_at(pad: int) -> Vector3:
