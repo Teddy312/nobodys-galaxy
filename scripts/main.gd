@@ -47,6 +47,7 @@ const SEARCH_TIME := 5.0
 const POD_REACH := 130.0
 const MEET := 2000.0             ## this close, a hauler in trouble becomes real
 const LEFT_BEHIND := 3500.0
+const OWN_KILL := 0.3             ## this much of its hull from you, and a kill is yours
 const WAR_MEET := 2800.0          ## this close to a fight, its ships are there
 
 var meeting: Trade.Hauler        ## the hauler the player has come to
@@ -831,7 +832,7 @@ func _update_war() -> void:
 		live.append(fighting_for.id)
 	else:
 		_watch_war()
-		economy.drop_contracts(live)
+		economy.drop_contracts(live, func(a: int, b: int) -> bool: return a < history.sim.factions.size() and history.sim.factions[a].wars.has(b))
 		var now: int = front.get("id", -1)
 		if now != -1 and now != had:
 			combat.say("WAR FLEETS IN THIS SYSTEM", 5.0)
@@ -878,7 +879,9 @@ func _war_events(events: Array) -> void:
 				# Paid to those who flew for the winner.
 				if e.side == e.winner:
 					var news := economy.war_won(e.fleet, winner.culture, history.sim.factions[e.loser].culture)
-					text = "%s WINS THE DAY. %s" % [side_name(e.winner), news[0]]
+					text = "%s WINS THE DAY" % side_name(e.winner)
+					if not news.is_empty():
+						text += ". " + news[0]
 					Input.vibrate_handheld(200)
 				combat.say(text, 6.0)
 				sound.play("cleared")
@@ -913,7 +916,8 @@ func _offer_contracts() -> void:
 	var holder := atlas.holder(economy.system)
 	var offers: Array[Economy.Job] = []
 	var near: Array = []
-	for f: Dictionary in history.fronts(economy.clock):
+	var fronts := history.fronts(economy.clock)
+	for f: Dictionary in fronts:
 		if f.aided or (f.att != holder and f.def != holder) or economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "WAR" and j.serial == f.id):
 			continue
 		var far := history.hops(economy.system, f.star)
@@ -923,8 +927,28 @@ func _offer_contracts() -> void:
 	for row: Array in near.slice(0, 3):
 		var f: Dictionary = row[1]
 		# Keep the one already on the list, so what is on screen does not change.
-		var kept: Array = economy.contracts.filter(func(j: Economy.Job) -> bool: return j.serial == f.id and j.size == holder and j.from == economy.port)
+		var kept: Array = economy.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "WAR" and j.serial == f.id and j.size == holder and j.from == economy.port)
 		offers.append(kept[0] if not kept.is_empty() else economy.contract(f.id, holder, side_name(holder), f.star, atlas.star(f.star).name.to_upper(), row[0]))
+	if holder >= 0:
+		var foes: Array = history.sim.factions[holder].wars.keys()
+		foes.sort()
+		for foe: int in foes.slice(0, 2):
+			# Where the two are fighting nearest, if a fleet is out anywhere.
+			var star := economy.system
+			var best := 13
+			for f: Dictionary in fronts:
+				if (f.att == holder and f.def == foe) or (f.att == foe and f.def == holder):
+					var far := history.hops(economy.system, f.star)
+					if far < best:
+						best = far
+						star = f.star
+			for kind: String in ["SHIPS", "CONVOY", "STATION"]:
+				if economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == kind and j.good == foe):
+					continue
+				var kept: Array = economy.contracts.filter(func(j: Economy.Job) -> bool:
+					return j.kind == kind and j.good == foe and j.band == holder and j.from == economy.port and j.system == star)
+				offers.append(kept[0] if not kept.is_empty() else economy.war_work(kind, holder, foe, side_name(foe), star,
+					atlas.star(star).name.to_upper(), "front" if best <= 12 else economy.port, best if best <= 12 else 0))
 	economy.contracts = offers
 
 
@@ -1043,6 +1067,10 @@ func _open_war(a: Dictionary, at: Vector3) -> void:
 		if job.kind == "WAR" and job.serial == zone.fleet:
 			war_join(1 if job.size == zone.att else 2)
 			return
+	for job in economy.jobs:
+		if job.kind in ["SHIPS", "CONVOY", "STATION"] and [zone.att, zone.holder].has(job.band) and [zone.att, zone.holder].has(job.good):
+			war_join(1 if job.band == zone.att else 2)
+			return
 	if zone.side >= 0:
 		war_join(1 if zone.side == zone.att else 2)
 		return
@@ -1073,12 +1101,44 @@ func _account() -> void:
 		# The storm is paid for when the system is decided.
 		if fighting_for.kind != "storm":
 			var loser: int = fighting_for.def if fight.decided == 1 else fighting_for.att
-			var paid := economy.skirmish_won(history.sim.factions[winner].culture, history.sim.factions[loser].culture)
-			combat.say("%s WINS THE FIGHT. +%d CR" % [side_name(winner), paid], 5.0)
+			economy.law.like(history.sim.factions[winner].culture, 1.0)
+			economy.law.like(history.sim.factions[loser].culture, -2.0)
+			combat.say("%s WINS THE FIGHT" % side_name(winner), 5.0)
 			sound.play("cleared")
 			Input.vibrate_handheld(200)
+	# Contracts for fights won against them.
+	if combat.joined != 0:
+		var mine: int = fighting_for.att if combat.joined == 1 else fighting_for.def
+		var kind: String = "CONVOY" if fighting_for.kind == "raid" else "STATION" if fighting_for.kind != "clash" else ""
+		if mine == winner and kind != "":
+			_paid(economy.war_progress(kind, fighting_for.def if mine == fighting_for.att else fighting_for.att, mine))
 	_war_events(war_zone.finish(fighting_for.action, fight.decided))
 	save()
+
+
+## Tells the pilot what war contracts have just paid.
+func _paid(paid: Array) -> void:
+	for row: Array in paid:
+		var job: Economy.Job = row[0]
+		economy.law.like(history.sim.factions[job.band].culture, job.rep)
+		combat.say("CONTRACT DONE. %s" % row[1][0], 6.0)
+		sound.play("cleared")
+
+
+## You destroyed a ship of `victim`'s: everyone at war with them pays for it.
+## `rank` picks the price: 0 to 2 a warship by size, 3 a trader, 4 a patrol.
+func _bounty(victim: int, rank: int) -> void:
+	if victim < 0:
+		return
+	var payers: Array = history.sim.factions[victim].wars.keys()
+	if not payers.is_empty():
+		var paid: int = Economy.BOUNTY[rank] * payers.size()
+		economy.credits += paid
+		for power: int in payers:
+			economy.law.like(history.sim.factions[power].culture, 0.5)
+		var who: String = side_name(payers[0]) + " BOUNTY" if payers.size() == 1 else "BOUNTIES"
+		combat.say("%s +%d CR" % [who, paid], 3.0)
+	_paid(economy.war_progress("SHIPS", victim))
 
 
 ## Big ships and their wrecks are solid.
@@ -1315,7 +1375,8 @@ func _wing_step() -> void:
 	var with_you: Array = []
 	if not docked:
 		for ship: Market.Ship in economy.market.wing(economy.system):
-			with_you.append({"id": ship.id, "name": ship.name, "faction": ship.faction})
+			with_you.append({"id": ship.id, "name": ship.name, "faction": ship.faction,
+				"miner": ship.job == Market.Job.MINER, "look": Market.look(ship)})
 	combat.wing_order = economy.wing_order
 	combat.set_wing(with_you, flight)
 	for id in combat.wing_lost:
@@ -2247,6 +2308,8 @@ func _hauler_down(p: Combat.Pirate) -> void:
 	if by_player:
 		message = "SCOOPED %d %s" % [taken, Economy.GOODS[h.good][0]] if taken > 0 else "NO ROOM FOR THE CARGO"
 	economy.trade.lose(h, economy)
+	if by_player and not h.mine and not h.pirate:
+		_bounty(h.faction, 3)
 	if by_player and not h.mine and not h.pirate and economy.offend(h.faction):
 		economy.law.destroyed(h.faction)
 		message += ". YOU ARE HUNTED"
@@ -2335,7 +2398,14 @@ func _offence(p: Combat.Pirate) -> void:
 
 
 func _shot_down(p: Combat.Pirate) -> void:
+	var yours := p.by_you >= p.full_hull * OWN_KILL
 	if p.side != 0:
+		# A warship of one of the two sides.
+		if yours and not fighting_for.is_empty():
+			var victim: int = fighting_for.att if p.side == 1 else fighting_for.def
+			economy.law.like(history.sim.factions[victim].culture, -1.0)
+			_bounty(victim, p.size)
+			save()
 		return
 	if p.trader != null:
 		_hauler_down(p)
@@ -2348,11 +2418,15 @@ func _shot_down(p: Combat.Pirate) -> void:
 		economy.law.destroyed(p.faction)
 		economy.offend(p.faction)
 		combat.say("%s DESTROYED. BOUNTY %d" % [p.name, economy.law.fine])
+		if yours:
+			_bounty(p.faction, 3)
 	elif p.patrol:
 		economy.law.patrol_destroyed()
 		patrol_due = PATROL_AGAIN
 		# A patrol ship is a real one: its navy is one corvette short.
 		var holder := atlas.holder(economy.system)
+		if yours:
+			_bounty(holder, 4)
 		if holder >= 0:
 			var power: Faction = history.sim.factions[holder]
 			power.ships = maxf(power.ships - history.sim.strike(power, power.navy, 1), 0.0)

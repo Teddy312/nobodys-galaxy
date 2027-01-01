@@ -96,6 +96,24 @@ func _build_ship(patrol := false, war := -1, gunship := false) -> Node3D:
 	return ship
 
 
+## A mining ship of your wing, laid out like the fighters so its drives can be put out.
+func _build_miner(faction: int) -> Node3D:
+	var ship := Node3D.new()
+	var baked := Designs.ship(faction, Designs.MINER, 34.0)
+	var model := MeshInstance3D.new()
+	model.mesh = baked.mesh
+	ship.add_child(model)
+	for x in [-3.0, 3.0]:
+		var exhaust := Node3D.new()
+		exhaust.name = "Flame%d" % int(signf(x) * 2.0)
+		exhaust.position = Vector3(x, 0, baked.stern)
+		model.add_child(exhaust)
+		Glow.add(exhaust, Color(1.0, 0.55, 0.15, 0.9), 9.0, Vector3(0, 0, 1.0))
+		Trail.add(exhaust, Color(1.0, 0.5, 0.15), 2.0, 70.0)
+	add_child(ship)
+	return ship
+
+
 func _burst(at: Vector3, count: int, speed: float, size: float, life: float) -> void:
 	for i in count:
 		var mi := _part(_cube, _spark if i % 3 else _theirs, self, at)
@@ -211,7 +229,7 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 			_ships.erase(p)
 	for p in flying:
 		if not _ships.has(p):
-			_ships[p] = _build_big(p.faction, p.size) if p.size > 0 else _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1, p.gunship)
+			_ships[p] = _build_big(p.faction, p.size) if p.size > 0 else _build_miner(p.look) if p.miner else _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1, p.gunship)
 		var ship: Node3D = _ships[p]
 		var up := Vector3.UP if absf(p.forward.y) < 0.99 else Vector3.RIGHT
 		ship.transform = Transform3D(Basis.looking_at(p.forward, up), p.position)
@@ -228,7 +246,12 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 		_convoy_of = combat.convoy
 		_convoy = MeshInstance3D.new()
 		# A hauler under way, in its owners' colours, bigger than the ones that dock.
-		var baked := Designs.ship(maxi(_convoy_of.faction, Faction.Culture.MANDATE), Designs.MEDIUM, 64.0)
+		var shape := Designs.MEDIUM
+		var side: int = _convoy_of.faction
+		if _convoy_of.civil != null and _convoy_of.civil.miner:
+			shape = Designs.MINER
+			side = _convoy_of.civil.faction
+		var baked := Designs.ship(maxi(side, Faction.Culture.MANDATE), shape, 64.0)
 		_convoy.mesh = baked.mesh
 		Glow.add(_convoy, Color(1.0, 0.7, 0.3, 0.7), 16.0, Vector3(0, 0, baked.stern))
 		add_child(_convoy)

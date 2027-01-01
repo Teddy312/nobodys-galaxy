@@ -71,6 +71,7 @@ class Pirate:
 	var civil: Traffic.Ship  ## set for the station's own traffic
 	var name := ""
 	var hits := 0.0          ## damage taken from the player
+	var by_you := 0.0        ## and from you and your wing together, never forgotten
 	var charged := false     ## the player has been fined for attacking this one
 	var raid := false        ## one of the pirates attacking a hauler
 	var band := -1           ## the pirate band it belongs to
@@ -80,6 +81,8 @@ class Pirate:
 	var side := 0            ## in a war skirmish: 1 attacks, 2 defends
 	var home := Vector3.ZERO ## where a war fighter circles with nobody to chase
 	var wing_id := -1        ## the market's number for a ship of your wing
+	var miner := false       ## and it is a mining ship, drawn as one
+	var look := -1           ## in whose shapes, when it is
 	# The rest are for the war fleets (see Battle).
 	var size := 0            ## 0 fighter, 1 frigate, 2 capital ship
 	var gunship := false     ## a medium ship: flies like a fighter, takes far more killing
@@ -117,6 +120,7 @@ class Shot:
 	var damage := PIRATE_SHOT_DAMAGE
 	var heavy := false          ## a big gun
 	var bombard := false        ## meant for a station
+	var wing := false           ## fired by one of your own ships
 	var huge := false           ## a main gun
 	var power := 1.0         ## of the gun it came from
 
@@ -470,6 +474,9 @@ func meet(h: Trade.Hauler, at: Vector3, heading: Vector3, attacked: bool, whose:
 	ship.kind = 3
 	ship.name = h.name
 	ship.faction = h.faction
+	if h is Market.Ship:
+		ship.miner = h.job == Market.Job.MINER
+		ship.faction = Market.look(h)
 	p.civil = ship
 	p.trader = h
 	p.name = h.name
@@ -670,9 +677,13 @@ func aim_point(p: Pirate, from: Vector3, which := "") -> Vector3:
 func hit(p: Pirate, damage: float, at: Vector3, where: String, missile := false) -> void:
 	var armour: float = 1.0 if missile else ARMOUR[size_class][class_of(p)]
 	if p.size == 0:
+		p.by_you += damage * armour
 		hurt(p, damage * armour, where)
 		return
+	# For a big ship what counts is the hull you really took off it.
+	var had: float = p.parts["HULL"]
 	var gone := fight.damage(p, damage, at, -1, armour)
+	p.by_you += had - p.parts["HULL"]
 	if gone != "":
 		say("%s DESTROYED" % gone, 2.0)
 		if not p.provoked:
@@ -782,7 +793,8 @@ static func wing_slot(i: int, flight: Flight) -> Vector3:
 	return flight.position + flight.basis * spot
 
 
-## Makes the wing match the ships that are with you: [{"id", "name", "faction", "kind"}].
+## Makes the wing match the ships that are with you: [{"id", "name", "faction"}], with
+## "miner" and "look" for a mining ship.
 func set_wing(ships: Array, flight: Flight) -> void:
 	var ids := ships.map(func(s: Dictionary) -> int: return s.id)
 	wing = wing.filter(func(p: Pirate) -> bool: return ids.has(p.wing_id))
@@ -794,6 +806,8 @@ func set_wing(ships: Array, flight: Flight) -> void:
 		p.wing_id = s.id
 		p.name = s.name
 		p.faction = s.faction
+		p.miner = s.get("miner", false)
+		p.look = s.get("look", s.faction)
 		p.full_shield = 60.0
 		p.shield = 60.0
 		p.full_hull = 140.0
@@ -860,6 +874,7 @@ func _fly_wing(p: Pirate, i: int, delta: float, flight: Flight) -> void:
 		var s := Shot.new()
 		s.mine = false
 		s.friendly = true
+		s.wing = true
 		s.victim = foe
 		s.position = p.position + p.forward * 8.0
 		s.velocity = (lead(s.position, foe.position, foe.velocity, PIRATE_SHOT_SPEED) - s.position).normalized() * PIRATE_SHOT_SPEED
@@ -993,10 +1008,15 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 			elif v.size > 0:
 				var at: Variant = Battle.touches(v, from, s.position)
 				if at != null:
+					var had: float = v.parts["HULL"]
 					fight.damage(v, s.damage, at, -1, 1.0, not s.heavy)
+					if s.wing:
+						v.by_you += had - v.parts["HULL"]
 					events.append(["spark", at, v])
 					spent = true
 			elif _crosses(from, s.position, v.position, v.radius):
+				if s.wing:
+					v.by_you += s.damage
 				hurt(v, PREY_DAMAGE if v.side == 0 and v.wing_id < 0 else s.damage, "HULL")
 				events.append(["spark", s.position, v])
 				spent = true

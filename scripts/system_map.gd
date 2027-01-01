@@ -242,7 +242,7 @@ func _world_of(place: String) -> String:
 			continue
 		if job.kind == "FETCH":
 			return job.target
-		if job.kind == "WAR":
+		if Economy.war_job(job) and job.target == "front":
 			# The same choice of world as when the fleets are placed there.
 			var worlds := atlas.layout(viewing).filter(func(p: Dictionary) -> bool: return p.radius > 0.0 and p.kind != "star")
 			return worlds[job.serial % worlds.size()].name if not worlds.is_empty() else ""
