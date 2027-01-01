@@ -27,6 +27,8 @@ var _ambush_at := AMBUSH_NEAR  ## how far along they are waiting
 var _towing := false
 ## Pirates keep their distance from the two places.
 const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0, "gate": 1500.0}
+const GATE_PICKET_OUT := 420.0
+const GATE_PICKET_UP := 140.0
 const GATE_CATCH := 70.0         ## fly this close to the middle of the ring to go through
 const SCOOP_RATE := 4.0          ## light years of fuel a second
 const CHARGE_TIME := 10.0   ## seconds the jump drive takes to spool up
@@ -74,6 +76,7 @@ var job_list := JobList.new()
 var company_list := CompanyList.new()
 var _port_wait := 0.0
 var port_real := true            ## tests of the station alone turn the market's ships off
+var bustle := Bustle.new()       ## the traffic of the system, out where you fly
 var _surfaces := {}           ## world -> its land, for the system you are in
 var jumping := 0.0               ## seconds left in the gate tunnel
 var charging := 0.0              ## seconds left before the jump drive fires
@@ -794,6 +797,7 @@ func _dress_system() -> void:
 		and not (docking.system.places.has(goal) and docking.system.is_station(goal) and not docking.system.open(goal))
 	economy.picked = goal if there else ""
 	docking.traffic.belong(owner, economy.system)
+	_bustle_clear()
 	combat.forget()
 	hop.stop()
 	_holder = atlas.holder(economy.system)
@@ -1501,6 +1505,37 @@ func _wing_step() -> void:
 	combat.wing_lost.clear()
 
 
+## Stations, outposts and gates all have ships about them in a settled system.
+func _bustle_step(delta: float) -> void:
+	var places := {}
+	if port_real and atlas.settled(economy.system) and not combat.battle:
+		for name: String in docking.system.calls():
+			if docking.system.is_station(name) and not docking.system.open(name):
+				continue
+			places[name] = docking.system.local(name)
+	bustle.ups.clear()
+	for name: String in places:
+		if docking.system.on_ground(name):
+			var under := docking.system.local(docking.system.world_of(name))
+			bustle.ups[name] = ((places[name] as Vector3) - under).normalized()
+	bustle.step(delta, places, flight.position, atlas.owner(economy.system), economy.trade.haulers)
+	_bustle_gone()
+	combat_view.traffic(bustle.ships())
+
+
+func _bustle_gone() -> void:
+	for ship: Traffic.Ship in bustle.gone:
+		combat.drop(ship)
+	bustle.gone.clear()
+
+
+## Nobody about: you are indoors, down on a world or somewhere else.
+func _bustle_clear() -> void:
+	bustle.clear()
+	_bustle_gone()
+	combat_view.traffic([])
+
+
 ## The ships at the station are the market's own: they come and go as they really do.
 func _port_step(delta: float) -> void:
 	_port_wait -= delta
@@ -1535,6 +1570,11 @@ func _show_fleets() -> void:
 			fleet.merge({"at": docking.mouth() + Vector3(box.get_center().x, box.end.y + GUARD_UP, box.get_center().z),
 				"heading": Vector3.FORWARD, "round": far})
 		rows.append(fleet)
+		# Wherever somebody keeps a guard, each gate has a pair watching it too.
+		if row.next < 0 and row.force[0] >= 2:
+			for gate: String in docking.system.gates():
+				rows.append({"faction": fleet.faction, "force": [2, 0, 0], "heading": Vector3.FORWARD,
+					"at": docking.system.local(gate) + Vector3(0, GATE_PICKET_UP, 0), "round": GATE_PICKET_OUT})
 	# The besiegers stand off where the station can see them, until they come in.
 	if not front.is_empty() and war_zone.system == economy.system and war_zone.besieged() \
 			and not war_zone.actions().any(func(a: Dictionary) -> bool: return a.kind == "storm"):
@@ -2180,6 +2220,8 @@ func _physics_process(delta: float) -> void:
 	_mine(delta)
 	if not docking.inside and not controls.tuning_open:
 		_explore_step(delta)
+	if docking.inside or land.active():
+		_bustle_clear()
 	if docking.inside:
 		cruise.stop()
 		# No fighting indoors, and pirates do not follow you in.
@@ -2199,7 +2241,8 @@ func _physics_process(delta: float) -> void:
 		_charge(delta)
 	elif not controls.tuning_open:
 		# The fight waits while the tuning panel is open.
-		combat.watch(space.docking.traffic, docking.mouth(), delta)
+		_bustle_step(delta)
+		combat.watch(space.docking.traffic, docking.mouth(), delta, bustle.ships())
 		combat.patrol(delta)
 		_meet()
 		_war(delta)

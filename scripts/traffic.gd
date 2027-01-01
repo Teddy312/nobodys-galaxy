@@ -7,7 +7,11 @@ enum State { PARKED, LEAVING, AWAY, ARRIVING }
 
 const KINDS := 4                              ## shuttle, fighter, freighter, hauler
 const RADIUS := [7.0, 7.0, 13.0, 16.0]
-const SHIPS := 22
+const SHIPS := 34
+const SPARE_PADS := 2                       ## kept empty, so there is always one for you
+## Shuttles and escorts nobody keeps account of come and go by themselves.
+const LOCAL_KINDS := 2
+const LOCAL_IN := 0.6                        ## share of them on a pad as you arrive
 const CRUISE := 34.0                          ## speed out in the open
 const HOVER := 12.0                           ## speed when lifting and settling
 const RUN := 200.0                            ## speed well clear of the station
@@ -43,7 +47,7 @@ class Ship:
 	var phase := ""                  ## what the market last said it was doing
 
 
-var real := false                             ## only real ships come and go, as sync() says
+var real := false                             ## freight comes and goes only as sync() says
 var ships: Array[Ship] = []
 var layout: Port                              ## the hangar; null until a station is given
 var turn := Basis.IDENTITY                    ## how far a hub's drum has gone round
@@ -124,7 +128,7 @@ func claim(wishes: Array) -> int:
 		if not _taken.has(pad):
 			_taken[pad] = true
 			return pad
-	var pad := _free_pad()
+	var pad := _free_pad(0)
 	_taken[pad] = true
 	return pad
 
@@ -223,6 +227,21 @@ func sync(rows: Array, instant := false) -> void:
 			else:
 				_arrive(ship)
 		ship.phase = row.phase
+	if instant:
+		_locals()
+
+
+## As you come in, some of the local craft are parked and the rest are on their way.
+func _locals() -> void:
+	for ship in ships:
+		if not _local(ship) or ship.state != State.AWAY:
+			continue
+		var pad := _free_pad() if _rng.randf() < LOCAL_IN else -1
+		if pad >= 0:
+			_settle(ship, pad)
+			ship.wait = _rng.randf_range(2.0, 60.0)
+		else:
+			ship.wait = _rng.randf_range(1.0, 40.0)
 
 
 ## Under attack: drop everything and run for open space.
@@ -254,12 +273,12 @@ func step(delta: float) -> void:
 	for ship in ships:
 		match ship.state:
 			State.PARKED:
-				if not real:
+				if not real or _local(ship):
 					ship.wait -= delta
 				if ship.wait <= 0.0:
 					_depart(ship)
 			State.AWAY:
-				if not real:
+				if not real or _local(ship):
 					ship.wait -= delta
 				if ship.wait <= 0.0:
 					_arrive(ship)
@@ -283,12 +302,16 @@ func _pads() -> int:
 	return Docking.pads(layout)
 
 
-func _free_pad() -> int:
+func _free_pad(spare := SPARE_PADS) -> int:
 	var free := []
 	for i in _pads():
 		if not _taken.has(i):
 			free.append(i)
-	return -1 if free.is_empty() else free[_rng.randi() % free.size()]
+	return -1 if free.size() <= spare else free[_rng.randi() % free.size()]
+
+
+func _local(ship: Ship) -> bool:
+	return ship.id < 0 and ship.kind < LOCAL_KINDS
 
 
 func _pad_at(pad: int) -> Vector3:

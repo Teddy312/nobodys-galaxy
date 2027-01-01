@@ -323,8 +323,9 @@ func _guard(f: Faction) -> Array:
 
 
 ## The warships in a system that are not in a fight there: a fleet passing through on
-## its way, or the guard at a capital. {"power", "next", "force"}; next is the system
-## the passing fleet is making for, or -1 for a guard.
+## its way, the guard at a capital, or the patrol of any other system its owner holds.
+## {"power", "next", "force"}; next is the system the passing fleet is making for, or
+## -1 for a guard or a patrol.
 func present(system: int, atlas: Atlas) -> Array:
 	var out: Array = []
 	for fleet in sim.fleets + sim.raids:
@@ -339,7 +340,20 @@ func present(system: int, atlas: Atlas) -> Array:
 	for f in sim.factions:
 		if f.alive and f.capital == system and not f.navy.is_empty():
 			out.append({"power": f.id, "next": -1, "force": Warship.count(f.navy)})
+	var holder: int = sim.map.stars[system].owner if system < sim.map.stars.size() else -1
+	if holder >= 0 and sim.factions[holder].alive and sim.factions[holder].capital != system:
+		var force := patrol_of(holder, system)
+		if force != [0, 0, 0]:
+			out.append({"power": holder, "next": -1, "force": force, "patrol": true})
 	return out
+
+
+## The ships out of a power's home navy that have a system to look after: two to four
+## corvettes, and a frigate in one system out of two, as far as the navy stretches.
+func patrol_of(power: int, system: int) -> Array:
+	var have: Array = Warship.count(sim.factions[power].navy)
+	var pick := absi(hash("%d patrol" % system))
+	return [mini(2 + pick % 3, have[0]), mini(pick / 3 % 2, have[1]), 0]
 
 
 ## The raiding parties out just now: star -> the power they belong to.

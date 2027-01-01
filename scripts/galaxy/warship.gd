@@ -5,7 +5,11 @@ extends RefCounted
 
 enum Kind { CORVETTE, FRIGATE, CAPITAL }
 const NAMES := ["CORVETTE", "FRIGATE", "CAPITAL SHIP"]
-const STRENGTH := [1.0, 3.0, 9.0]   ## how much one counts in a battle, and what it takes to build
+## Ships for each unit of strength. Navies are counted, fed and paid for in strength,
+## so this sets how many hulls the same power amounts to.
+const SCALE := 4
+## How much one counts in a battle, and what it takes to build.
+const STRENGTH := [1.0 / SCALE, 3.0 / SCALE, 9.0 / SCALE]
 ## What a yard lays down, in turn: mostly small ships, now and then a big one.
 ## How much each culture puts into big ships: they cost a lot and are very powerful,
 ## and how many a power has is its own choice. By Faction.Culture.

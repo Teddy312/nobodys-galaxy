@@ -232,7 +232,7 @@ func lie_in_wait(count: int, whose: Pirates.Band = null) -> bool:
 
 
 ## Keeps the station's ships that are out in the open where they really are.
-func watch(traffic: Traffic, mouth: Vector3, delta: float) -> void:
+func watch(traffic: Traffic, mouth: Vector3, delta: float, about: Array = []) -> void:
 	civilians.clear()
 	for ship in traffic.ships:
 		if ship.state == Traffic.State.AWAY:
@@ -242,26 +242,51 @@ func watch(traffic: Traffic, mouth: Vector3, delta: float) -> void:
 			continue
 		var p: Pirate = _known.get(ship)
 		if p == null:
-			p = Pirate.new()
-			p.civil = ship
-			p.name = ship.name
-			p.faction = ship.faction
-			p.radius = Traffic.RADIUS[ship.kind]
-			p.full_shield = CIVIL[ship.kind][0]
-			p.full_hull = CIVIL[ship.kind][1]
-			p.shield = p.full_shield
-			p.parts["HULL"] = p.full_hull
-			p.position = mouth + ship.position
-			_known[ship] = p
+			p = _civilian(ship, mouth + ship.position)
 		var at := mouth + ship.position
 		p.velocity = -ship.basis.z * ship.speed
 		p.forward = -ship.basis.z
 		p.position = at
 		civilians.append(p)
+	# The traffic of the system, which is measured as you are, not from the door.
+	for ship: Traffic.Ship in about:
+		var p: Pirate = _known.get(ship)
+		if p == null:
+			p = _civilian(ship, ship.position)
+		p.velocity = -ship.basis.z * ship.speed
+		p.forward = -ship.basis.z
+		p.position = ship.position
+		civilians.append(p)
 	if convoy != null:
 		convoy.position += convoy.velocity * delta
 		civilians.append(convoy)
 	if target != null and target.civil != null and not civilians.has(target):
+		target = pirates[0] if not pirates.is_empty() else null
+
+
+func _civilian(ship: Traffic.Ship, at: Vector3) -> Pirate:
+	var p := Pirate.new()
+	p.civil = ship
+	p.name = ship.name
+	p.faction = ship.faction
+	p.radius = Traffic.RADIUS[ship.kind]
+	p.full_shield = CIVIL[ship.kind][0]
+	p.full_hull = CIVIL[ship.kind][1]
+	p.shield = p.full_shield
+	p.parts["HULL"] = p.full_hull
+	p.position = at
+	_known[ship] = p
+	return p
+
+
+## A ship that has gone on its way is forgotten.
+func drop(ship: Traffic.Ship) -> void:
+	var p: Pirate = _known.get(ship)
+	if p == null:
+		return
+	civilians.erase(p)
+	_known.erase(ship)
+	if target == p:
 		target = pirates[0] if not pirates.is_empty() else null
 
 
