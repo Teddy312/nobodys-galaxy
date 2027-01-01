@@ -289,7 +289,7 @@ func tick(delta: float) -> void:
 ## Keeps the list's own window over its place on the panel.
 func _process(_delta: float) -> void:
 	_list.visible = visible and (page == "JOB BOARD" and viewing == null or page == "GALAXY NEWS" or yards.scrolls()) and economy != null
-	if not _list.visible:
+	if not _list.visible or map_open:
 		return
 	_list.position = to_canvas(LIST.position)
 	_list.size = LIST.size * art_scale()

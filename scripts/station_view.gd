@@ -77,7 +77,6 @@ func _build(design: Port) -> void:
 		_build_drum()
 	else:
 		_build_hangar()
-		_build_pads()
 		_build_life()
 	_build_entrance()
 	_build_ships()
@@ -162,7 +161,8 @@ func _holed(kit: MeshKit, z: float, low: Vector2, high: Vector2, hole: Vector2, 
 		kit.quad(Vector3(a.x, a.y, z), Vector3(b.x, a.y, z), Vector3(b.x, b.y, z), Vector3(a.x, b.y, z), color, normal)
 
 
-func _build_hangar() -> void:
+## The walls, decks, town and cargo of a hangar, as [shape, paint, whether it is shell].
+func _hangar_shapes() -> Array:
 	# Small stations are slimmer than their hangar, so its walls stick out of the
 	# hull and are drawn from everywhere. What is in it is not.
 	var lamplight := HangarLight.station.bind(_design.tunnel)
@@ -220,7 +220,6 @@ func _build_hangar() -> void:
 	for x: float in HangarLight.LAMPS_X:
 		for z: float in HangarLight.LAMPS_Z:
 			glow.box(Vector3(x, top - 6.0, z), Vector3(13, 1.0, 13), Color("#fff0cc"))
-			Glow.add(interior, Color(1.0, 0.85, 0.6, 0.35), 34.0, Vector3(x, top - 8.0, z))
 
 	# Decks of galleries round the walls, where the people of the station look out.
 	var length := end - start
@@ -269,14 +268,27 @@ func _build_hangar() -> void:
 
 	var lit := HangarLight.windows(_windows(Color("#3d4566"), [Color("#ffd58a"), Color("#fff0c8"), Color("#9fe8ff"), Color("#ffa060")], 0.55))
 	var metal := MeshKit.material(_plates(Color("#e0e4ee")))
-	walls.add_to(shell, lit)
-	outer.add_to(shell, lit)
-	deck.add_to(shell, MeshKit.material(_plates(Color("#9aa0b0"))))
-	ceiling.add_to(shell, metal)
-	town.add_to(interior, lit)
-	trim.add_to(interior, metal)
-	glow.add_to(interior, MeshKit.material())
+	return [
+		[walls.mesh(), lit, true],
+		[outer.mesh(), lit, true],
+		[deck.mesh(), MeshKit.material(_plates(Color("#9aa0b0"))), true],
+		[ceiling.mesh(), metal, true],
+		[town.mesh(), lit, false],
+		[trim.mesh(), metal, false],
+		[glow.mesh(), MeshKit.material(), false],
+	]
 
+
+## The names, boards and lamps of a hangar, which go up afresh with each station.
+func _dress_hangar() -> void:
+	var half := Port.HALL_HALF
+	var floor := Port.FLOOR
+	var top := Port.CEILING
+	var start := _design.tunnel
+	var end := Port.HALL_END
+	for x: float in HangarLight.LAMPS_X:
+		for z: float in HangarLight.LAMPS_Z:
+			Glow.add(interior, Color(1.0, 0.85, 0.6, 0.35), 34.0, Vector3(x, top - 8.0, z))
 	var title := _painted(_owner, Color("#ff9a30"), 2.0, interior)
 	_banner = title
 	title.position = Vector3(0, 58, end - 7.0)
@@ -295,7 +307,44 @@ func _build_hangar() -> void:
 			Glow.add(interior, Color(1.0, 0.82, 0.55, 0.16), 60.0, Vector3(x, top - 10.0, z))
 
 
-func _build_pads() -> void:
+## Lighting the walls and pads corner by corner takes long enough to feel, so each
+## design's are worked out once and shared.
+static var _made := {}          ## design -> [shapes, what the dice read afterwards]
+
+
+func _build_hangar() -> void:
+	if not _made.has(_design):
+		var shapes := _hangar_shapes()
+		shapes.append_array(_pad_shapes())
+		_made[_design] = [shapes, _rng.state]
+	for row: Array in _made[_design][0]:
+		var view := MeshInstance3D.new()
+		view.mesh = row[0]
+		view.material_override = row[1]
+		(shell if row[2] else interior).add_child(view)
+	_rng.state = _made[_design][1]
+	_dress_hangar()
+
+
+## Works a design's shapes out ahead of time, while nobody is watching.
+static func warm(design: Port) -> void:
+	if design.hub():
+		var all := []
+		for k in Port.Drum.FACES:
+			for row in Port.Drum.PAD_Z.size():
+				all.append([k, row])
+		Port.Drum.new().build(all).free()
+	elif not _made.has(design):
+		var view := StationView.new()
+		view._design = design
+		view._rng.seed = 23
+		var shapes := view._hangar_shapes()
+		shapes.append_array(view._pad_shapes())
+		_made[design] = [shapes, view._rng.state]
+		view.free()
+
+
+func _pad_shapes() -> Array:
 	var paint := MeshKit.new(1.0, HangarLight.station.bind(_design.tunnel), 14.0)
 	var glow := MeshKit.new()
 	for i in _design.pad_count():
@@ -318,8 +367,7 @@ func _build_pads() -> void:
 	# Guide lines down the middle of the deck.
 	for x in [-24.0, 24.0]:
 		paint.box(Vector3(x, Port.FLOOR + 0.2, 390), Vector3(1.2, 0.2, 590), Color("#e8b040"))
-	paint.add_to(interior, MeshKit.material())
-	glow.add_to(interior, MeshKit.material())
+	return [[paint.mesh(), MeshKit.material(), false], [glow.mesh(), MeshKit.material(), false]]
 
 
 ## The hub's drum of landing pads, the still way in to it, and the name over the far end.
