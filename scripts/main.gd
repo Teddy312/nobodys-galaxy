@@ -526,6 +526,7 @@ func _explore_step(delta: float) -> void:
 		else:
 			combat.say("%d WORLD%s. %d WORTH A LOOK" % [count, "" if count == 1 else "S", best.size()], 5.0)
 			_point_at_next()
+		economy.check_chart(economy.system)
 		sound.play("cleared")
 		save()
 		return
@@ -533,14 +534,15 @@ func _explore_step(delta: float) -> void:
 	if not cruise.cruising() and combat.lost <= 0.0 and docking.phase == Docking.Phase.FREE:
 		for name: String in to_study():
 			var at := cruise.centre(name)
-			if flight.position.distance_to(at) <= cruise.lock_of(name) * SCAN_REACH \
+			var further := Ranks.SCANNER_REACH if economy.gear.has("EXPLORE") else 1.0
+			if flight.position.distance_to(at) <= cruise.lock_of(name) * SCAN_REACH * further \
 					and flight.forward().angle_to(at - flight.position) <= SCAN_AIM:
 				body = name
 				break
 	if body == "":
 		_study = 0.0
 		return
-	_study += delta / Explore.LOOK_TIME
+	_study += delta / Explore.LOOK_TIME * (Ranks.SCANNER_SPEED if economy.gear.has("EXPLORE") else 1.0)
 	combat.say("SCANNING %s %d%%" % [StarSystem.NAMES[body], floori(minf(_study, 1.0) * 100.0)], 0.5)
 	if _study < 1.0:
 		return
@@ -551,6 +553,7 @@ func _explore_step(delta: float) -> void:
 	combat.say("%s. DATA: %d CR" % [Explore.look_name(world), paid], 5.0)
 	sound.play("cleared")
 	_point_at_next()
+	economy.check_chart(economy.system)
 	save()
 
 
@@ -558,7 +561,7 @@ func _explore_step(delta: float) -> void:
 func _point_at_next() -> void:
 	var left := to_study()
 	var chart: Dictionary = economy.charts.get(economy.system, {})
-	if economy.picked != "" and not chart.get("done", []).has(economy.picked):
+	if economy.picked != "" and economy.picked != "sun" and not chart.get("done", []).has(economy.picked):
 		return
 	economy.picked = "" if left.is_empty() else left[0]
 	economy.goal_system = economy.system if not left.is_empty() else -1
@@ -1572,7 +1575,7 @@ func _finished_jobs() -> void:
 		var job: Economy.Job = economy.finished.pop_front()
 		var there := economy.heading(job)
 		set_gps(job.where(), there)
-		var what := "SCAN COMPLETE" if job.kind == "SCAN" else "POD ABOARD" if job.kind == "FETCH" else "HUNT DONE"
+		var what: String = {"SCAN": "SCAN COMPLETE", "FETCH": "POD ABOARD", "MINE": "ORDER DUG", "CHART": "CHARTED"}.get(job.kind, "HUNT DONE")
 		combat.say("%s. RETURN TO %s" % [what, StarSystem.NAMES.get(there, "THE STATION")], 5.0)
 		sound.play("cleared")
 		save()
@@ -2097,6 +2100,7 @@ func _physics_process(delta: float) -> void:
 		docking.land = space.landfall
 		_stop_mining(delta)
 		_station_step(delta)
+		_promote()
 		# Coming in and leaving, the station turns the ship; parked, all is still.
 		if docking.phase == Docking.Phase.PARKED:
 			controls.sway.clear()
@@ -2213,6 +2217,7 @@ func _physics_process(delta: float) -> void:
 		_jobs_step(delta)
 		_charge(delta)
 	_finished_jobs()
+	_promote()
 	_follow_step()
 	_wing_step()
 	if not economy.market.notices.is_empty() and combat.message == "":
@@ -2236,6 +2241,8 @@ func _mine(delta: float) -> void:
 	var where := {} if docking.inside or space.landfall.active() \
 		else Mining.field(docking.system, flight.position, cruise.cruising())
 	var mining := space.mining
+	mining.reach = Ranks.LASER_REACH if economy.gear.has("MINE") else Mining.REACH
+	mining.cool = Ranks.LASER_COOL if economy.gear.has("MINE") else Mining.COOL
 	var hot := mining.overheated
 	for event: String in mining.step(delta, flight, economy, where, controls.lasing and controls.mine_shown()):
 		match event.get_slice(":", 0):
@@ -2260,6 +2267,7 @@ func _mine(delta: float) -> void:
 				Input.vibrate_handheld(80)
 			"got":
 				var good := int(event.get_slice(":", 1))
+				economy.dug(good)
 				combat.say("+1 %s  HOLD %d/%d" % [Economy.GOODS[good][0], economy.used(), economy.hold()], 1.5)
 				sound.play("scoop")
 				save()
@@ -2270,6 +2278,19 @@ func _mine(delta: float) -> void:
 	if hot and not mining.overheated and mining.active:
 		sound.play("click")
 	sound.laser(mining.cutting and not controls.tuning_open, mining.heat)
+
+
+## Tells the pilot of a new title: on the glass, or by the dock chief when parked.
+func _promote() -> void:
+	if economy.promotions.is_empty() or (not docked and combat.message != ""):
+		return
+	var title: String = economy.promotions.pop_front()
+	if docked:
+		hangar.promoted(title)
+	else:
+		combat.say("NEW RANK: %s" % title, 5.0)
+	sound.play("cleared")
+	save()
 
 
 ## Docked, jumping or otherwise away from it all: the rocks are left behind.
@@ -2568,6 +2589,7 @@ func _shot_down(p: Combat.Pirate) -> void:
 		if yours and not fighting_for.is_empty():
 			var victim: int = fighting_for.att if p.side == 1 else fighting_for.def
 			economy.law.like(history.sim.factions[victim].culture, -1.0)
+			economy.earn("FIGHT", Ranks.KILL[mini(p.size, 2)])
 			_bounty(victim, p.size)
 			save()
 		return
@@ -2596,6 +2618,8 @@ func _shot_down(p: Combat.Pirate) -> void:
 			power.ships = maxf(power.ships - history.sim.strike(power, power.navy, 1), 0.0)
 	else:
 		economy.law.pirate_down()
+		if yours:
+			economy.earn("FIGHT", Ranks.KILL[mini(p.size, 2)])
 		combat.say("SALVAGE +%d CR" % economy.killed(p.band, p.number))
 	save()
 

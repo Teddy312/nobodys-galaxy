@@ -99,6 +99,18 @@ paid, upgrade.
 - Data not yet sold is lost with the ship.
 - The rules are in `scripts/explore.gd`.
 
+## Ranks
+
+You earn a title in four kinds of work: fighting (pirates and enemy warships
+you shoot down), trading (profit on goods and courier pay), mining (what you dig
+yourself) and exploring (survey data you sell). There are no skill points and
+your ship flies and fights the same at every rank.
+
+A title opens better paid jobs on the board, and at the third title it lets you
+buy one piece of special gear: a warden cannon, a hidden hold, a deep core
+laser or a long scanner. **RANKS AND GEAR** on the YOUR SHIP page shows where
+you stand. The board also has mining orders and charting jobs for anyone.
+
 ## Other ships and the law
 
 - Tap any ship outside the station to see who it is. Tap it again to let it go.
