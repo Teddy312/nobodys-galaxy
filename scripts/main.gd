@@ -83,6 +83,8 @@ var _search := 0.0               ## and how much of a site has been searched
 var jump_to := -1
 const DEAD_STAR_ROOM := 3.0e8   ## a jump ends at least this far from a sun's middle
 var _by_gate := true             ## how the jump under way is made
+var _cruise_on := false          ## super cruise carries on out of the far gate
+var _cruise_steering := false    ## and whether the autopilot had the ship
 var patrol_due := -1.0
 var answer_left := 0.0
 
@@ -1466,6 +1468,11 @@ func start_jump(by_gate := true, through := -1) -> void:
 		return
 	charging = CHARGE_TIME
 	controls.charging = charging
+	# In super cruise the nose has to stay on the star, so the autopilot lets go.
+	if cruise.active():
+		cruise.autopilot = false
+		if cruise.cruising():
+			flight.throttle = (Cruise.HOLD_LOW + Cruise.HOLD_HIGH) / 2.0
 	sound.play("arm")
 
 
@@ -1483,7 +1490,7 @@ func stop_charging(why := "") -> void:
 func _charge(delta: float) -> void:
 	if charging <= 0.0:
 		return
-	if cruise.active() or docking.inside or docking.cleared:
+	if docking.inside or docking.cleared:
 		stop_charging("JUMP DRIVE STOPPED")
 		return
 	var no := controls.jump_blocked(Controls.HOLD)
@@ -1535,6 +1542,8 @@ func _jump(by_gate: bool, to: int, slung := false, swallowed := false) -> void:
 	jump_to = to
 	jumping = JUMP_TIME
 	controls.jumping = jumping
+	_cruise_on = by_gate and cruise.cruising()
+	_cruise_steering = cruise.autopilot
 	cruise.stop()
 	controls.release_all()
 	controls.set_armed(false)
@@ -1576,6 +1585,10 @@ func _come_out() -> void:
 	flight.throttle = 0.5
 	flight.velocity = out * flight.throttle * flight.top_speed
 	_arrived()
+	if _cruise_on:
+		_cruise_on = false
+		# If the way on is a jump by drive, the autopilot leaves the lining up to you.
+		cruise.carry_on(flight, economy.usual_course(), _cruise_steering and controls.jump_ly <= 0.0)
 
 
 func _arrived() -> void:
@@ -1917,6 +1930,10 @@ func _physics_process(delta: float) -> void:
 		sound.play("launch")
 		controls.damage.shake(3.0)
 		Input.vibrate_handheld(80)
+	elif drive == "through":
+		_reached(cruise.target)
+		start_jump(true, int(cruise.target.get_slice(":", 1)))
+		return
 	elif drive == "arrived":
 		# Over a city or a camp the course stays up until you have set down.
 		if not docking.system.on_ground(cruise.target):
