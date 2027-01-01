@@ -157,6 +157,11 @@ var _roster := 0                 ## goes up whenever a ship is added or struck o
 var _own: Array = []             ## the player's, as of `_own_as_of`
 var _own_as_of := Vector2i(-1, -1)
 var _dry := {}                   ## system -> until when there is nothing to carry from it
+## The local craft of the systems: shuttles, tugs, escorts and guard boats that work
+## one place and never leave it for long. Who they are follows from where they work,
+## so only those that have been lost need writing down: key -> [times lost, and when
+## the next one is on station, by the market's clock].
+var lost_locals := {}
 var _waiting := {}               ## ids whose time has come, in order -> the bucket they were in
 const SPREAD := 45.0             ## ticks over which ships falling due together are seen to
 var _new_ships: Array = []       ## [time, home, base, job]: replacements not yet ordered
@@ -832,6 +837,32 @@ func own_ships() -> Array:
 		_own_as_of = now
 		_own = ships.values().filter(func(s: Ship) -> bool: return s.mine)
 	return _own.duplicate()
+
+
+## -- local craft --------------------------------------------------------------
+
+## Local craft number `i` of a berth, or nothing while a lost one is being replaced.
+func local_ship(system: int, berth: String, i: int, owner: int) -> Dictionary:
+	var key := "%d|%s|%d" % [system, berth, i]
+	var gone: Array = lost_locals.get(key, [0, 0.0])
+	if gone[1] > clock:
+		return {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d %s %d" % [0 if atlas == null else atlas.seed_value, key, gone[0]])
+	var caller: int = Traffic.CALLERS[rng.randi() % Traffic.CALLERS.size()]
+	var faction := owner if caller == Faction.Culture.COMBINE or rng.randf() < 0.5 else caller
+	return {"key": key, "faction": faction, "kind": rng.randi() % Traffic.KINDS, "miner": rng.randf() < 0.6,
+		"name": "%s %d" % [Traffic.NAMES[rng.randi() % Traffic.NAMES.size()], rng.randi_range(2, 91)]}
+
+
+## It is gone. Its owner pays for another, which takes a while to arrive.
+func lose_local(key: String) -> void:
+	var gone: Array = lost_locals.get(key, [0, 0.0])
+	lost_locals[key] = [gone[0] + 1, clock + REPLACE]
+	lost += 1
+	var owner := _faction(int(key.get_slice("|", 0)))
+	if owner != null:
+		owner.money = maxf(owner.money - REPLACE_PRICE, 0.0)
 
 
 ## -- ships to order ---------------------------------------------------------
@@ -2073,7 +2104,10 @@ func pack() -> Dictionary:
 	var slips := builds.map(func(b: Build) -> Array:
 		return [b.yard, b.port, b.home, b.base, b.job, b.mine, b.captain, b.culture, clock - b.asked,
 			-1.0 if b.done < 0.0 else b.done - clock])
-	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked, "builds": slips,
+	var locals := {}
+	for key: String in lost_locals:
+		locals[key] = [lost_locals[key][0], lost_locals[key][1] - clock]
+	return {"locals": locals, "shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked, "builds": slips,
 		"crowd": CROWD, "sites": sites, "founded": founded.duplicate(true), "pirates": pirates.pack(clock)}
 
 
@@ -2128,6 +2162,7 @@ func unpack(data: Dictionary) -> void:
 	_queue.clear()
 	_waiting.clear()
 	_dry.clear()
+	lost_locals = data.get("locals", {}).duplicate(true)
 	_new_ships.clear()
 	builds.clear()
 	clock = 0.0

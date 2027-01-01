@@ -138,7 +138,8 @@ func traffic(ships: Array) -> void:
 		seen[ship] = true
 		var node: MeshInstance3D = _craft.get(ship)
 		if node == null:
-			var baked := Designs.caller(ship.faction, ship.kind, absi(hash(ship.name)) % 8, ship.miner)
+			var baked: Variant = Designs.ship(ship.faction, Designs.SMALL, HULL_LENGTH[0]) if ship.guard \
+				else Designs.caller(ship.faction, ship.kind, absi(hash(ship.name)) % 8, ship.miner)
 			node = MeshInstance3D.new()
 			node.mesh = baked.mesh
 			var at := Vector3(0, 0, baked.stern)
@@ -152,7 +153,7 @@ func traffic(ships: Array) -> void:
 			add_child(node)
 			_craft[ship] = node
 		node.position = ship.position
-		node.basis = ship.basis.scaled(Vector3.ONE * UNDER_WAY)
+		node.basis = ship.basis.scaled(Vector3.ONE * (1.0 if ship.guard else UNDER_WAY))
 	for ship: Traffic.Ship in _craft.keys():
 		if not seen.has(ship):
 			_craft[ship].queue_free()

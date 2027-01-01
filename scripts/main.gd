@@ -27,8 +27,7 @@ var _ambush_at := AMBUSH_NEAR  ## how far along they are waiting
 var _towing := false
 ## Pirates keep their distance from the two places.
 const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0, "gate": 1500.0}
-const GATE_PICKET_OUT := 420.0
-const GATE_PICKET_UP := 140.0
+const GATE_GUARD := 2             ## guard boats at each gate of a held system
 const GATE_CATCH := 70.0         ## fly this close to the middle of the ring to go through
 const SCOOP_RATE := 4.0          ## light years of fuel a second
 const CHARGE_TIME := 10.0   ## seconds the jump drive takes to spool up
@@ -77,6 +76,7 @@ var company_list := CompanyList.new()
 var _port_wait := 0.0
 var port_real := true            ## tests of the station alone turn the market's ships off
 var bustle := Bustle.new()       ## the traffic of the system, out where you fly
+var posted: Array = []           ## the navy's corvettes on watch in this system
 var _surfaces := {}           ## world -> its land, for the system you are in
 var jumping := 0.0               ## seconds left in the gate tunnel
 var charging := 0.0              ## seconds left before the jump drive fires
@@ -1518,6 +1518,16 @@ func _bustle_step(delta: float) -> void:
 		if docking.system.on_ground(name):
 			var under := docking.system.local(docking.system.world_of(name))
 			bustle.ups[name] = ((places[name] as Vector3) - under).normalized()
+	var holder := atlas.holder(economy.system)
+	bustle.posts.clear()
+	if holder >= 0:
+		for name: String in places:
+			if name.begins_with("gate:"):
+				bustle.posts[name] = GATE_GUARD
+		if places.has(docking.host):
+			bustle.posts[docking.host] = posted.size()
+	bustle.hangar = docking.host
+	bustle.who = _local_craft
 	bustle.step(delta, places, flight.position, atlas.owner(economy.system), economy.trade.haulers)
 	_bustle_gone()
 	combat_view.traffic(bustle.ships())
@@ -1527,6 +1537,32 @@ func _bustle_gone() -> void:
 	for ship: Traffic.Ship in bustle.gone:
 		combat.drop(ship)
 	bustle.gone.clear()
+
+
+## Which of the holder's corvettes are posted here. Worked out when the fleets are
+## looked at again, not every tick: it goes through the whole navy.
+func _post() -> void:
+	var holder := atlas.holder(economy.system)
+	posted = [] if holder < 0 else history.garrison(holder, economy.system).filter(
+		func(s: Warship) -> bool: return s.kind == Warship.Kind.CORVETTE)
+
+
+## Who has place `slot` at an anchor: a local craft, or for the guard at the station
+## one of the navy's corvettes posted to this system.
+func _local_craft(anchor: String, slot: int, guard: bool) -> Dictionary:
+	var owner := atlas.owner(economy.system)
+	var row := economy.market.local_ship(economy.system, ("guard " if guard else "") + anchor, slot, owner)
+	if row.is_empty() or not guard:
+		return row
+	row.faction = owner
+	if not anchor.begins_with("gate:"):
+		if slot >= posted.size():
+			return {}
+		row.navy = posted[slot].id
+		row.name = "PATROL %d" % posted[slot].id
+	else:
+		row.name = "GUARD %s" % row.name.get_slice(" ", 1)
+	return row
 
 
 ## Nobody about: you are indoors, down on a world or somewhere else.
@@ -1552,12 +1588,16 @@ func _sync_port(instant := false) -> void:
 	economy.market.player_at = economy.system
 	var rows: Array = economy.market.at_port(economy.system, "kestrel") if atlas.settled(economy.system) else []
 	docking.traffic.sync(rows, instant)
+	var owner := atlas.owner(economy.system)
+	docking.traffic.crew(func(i: int) -> Dictionary:
+		return economy.market.local_ship(economy.system, "hangar", i, owner), instant)
 
 
 ## Warships here that are not fighting: passing through by the gates, or on guard.
 func _show_fleets() -> void:
 	var rows: Array = []
 	var box := docking.shape().bounds
+	_post()
 	for row: Dictionary in history.present(economy.system, atlas):
 		var fleet := {"faction": history.sim.factions[row.power].culture, "force": row.force}
 		if row.next >= 0 and docking.system.places.has("gate:%d" % row.next):
@@ -1569,12 +1609,10 @@ func _show_fleets() -> void:
 			var far := Vector2(box.size.x, box.size.z).length() / 2.0 + GUARD_OUT
 			fleet.merge({"at": docking.mouth() + Vector3(box.get_center().x, box.end.y + GUARD_UP, box.get_center().z),
 				"heading": Vector3.FORWARD, "round": far})
+		# The corvettes of a guard are out there ship by ship (see _bustle_step).
+		if row.next < 0:
+			fleet.force = [0, row.force[1], row.force[2]]
 		rows.append(fleet)
-		# Wherever somebody keeps a guard, each gate has a pair watching it too.
-		if row.next < 0 and row.force[0] >= 2:
-			for gate: String in docking.system.gates():
-				rows.append({"faction": fleet.faction, "force": [2, 0, 0], "heading": Vector3.FORWARD,
-					"at": docking.system.local(gate) + Vector3(0, GATE_PICKET_UP, 0), "round": GATE_PICKET_OUT})
 	# The besiegers stand off where the station can see them, until they come in.
 	if not front.is_empty() and war_zone.system == economy.system and war_zone.besieged() \
 			and not war_zone.actions().any(func(a: Dictionary) -> bool: return a.kind == "storm"):
@@ -2603,14 +2641,19 @@ func _offence(p: Combat.Pirate) -> void:
 		combat.say("%s: HOLD YOUR FIRE!" % p.name)
 		return
 	if p.civil != null:
-		docking.traffic.flee(p.civil)
+		# The guard does not run.
+		if not p.civil.guard:
+			docking.traffic.flee(p.civil)
 		if p.charged:
 			return
 		if p.hits < Law.WARNING and p.alive():
 			combat.say("%s: CEASE FIRE!" % p.name)
 			return
 		p.charged = true
-		economy.law.assault(p.faction)
+		if p.civil.guard:
+			economy.law.patrol_assault()
+		else:
+			economy.law.assault(p.faction)
 		combat.say("ASSAULT. BOUNTY %d CR" % economy.law.fine)
 	else:
 		# Firing on the patrol ends the talking.
@@ -2642,7 +2685,14 @@ func _shot_down(p: Combat.Pirate) -> void:
 		var real: Market.Ship = economy.market.ships.get(p.civil.id)
 		if real != null:
 			economy.market.lose(real)
+		# A navy's ship comes off its strength; a local craft off the books here.
+		if p.civil.navy >= 0:
+			history.lose_warship(atlas.holder(economy.system), p.civil.navy)
+			_post()
+		elif p.civil.key != "":
+			economy.market.lose_local(p.civil.key)
 		p.civil.id = -1
+		p.civil.key = ""
 		docking.traffic.destroy(p.civil)
 		economy.law.destroyed(p.faction)
 		economy.offend(p.faction)

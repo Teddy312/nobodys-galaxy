@@ -1,7 +1,8 @@
 ## The everyday traffic of a settled system, out where you fly: ships dropping in to
-## every station, outpost and gate near you, ships pulling away from them, and tugs,
-## miners and customs boats working round them. Where the market has a ship just
-## setting out or getting in, one of these is that ship. No scene code here.
+## every station, outpost and gate near you, ships pulling away from them, tugs and
+## miners working round them, and the guard. Every one of them is somebody: a local
+## craft with its place on the books, one of the market's ships just setting out or
+## getting in, or a warship of the holder's navy. No scene code here.
 class_name Bustle
 extends RefCounted
 
@@ -28,11 +29,17 @@ class Craft:
 	var height := 0.0
 	var angle := 0.0
 	var turn := 0.0               ## radians a second
-	var wait := 0.0               ## shot down or run off: until another takes its place
+	var wait := 0.0              ## lost: until the next look for who has its place
+	var slot := 0                ## which of the anchor's craft this is
+	var guard := false           ## on watch
+	var extra := false           ## a market ship, here only while it comes or goes
 
 
 var craft: Array[Craft] = []
 var gone: Array = []             ## ships struck off in the last step, for whoever drew them
+var who: Callable                 ## (anchor, slot, guard) -> the local craft there, or {}
+var posts: Dictionary = {}       ## anchor -> how many stand guard there
+var hangar := ""                 ## whose own coming and going is shown from its pads (Traffic)
 var ups: Dictionary = {}         ## anchors on a world's ground -> which way is up there
 var _rng := RandomNumberGenerator.new()
 var _busy := {}                  ## anchor -> true
@@ -72,16 +79,60 @@ func step(delta: float, places: Dictionary, at: Vector3, owner: int, rows: Array
 			continue
 		_busy[name] = true
 		var size: Array = _size(name)
-		for i in int(size[0]):
+		for i in int(size[0]) + int(posts.get(name, 0)):
 			var c := Craft.new()
 			c.anchor = name
-			c.run = [Run.IN, Run.OUT, Run.IN, Run.OUT, Run.ROUND][i % 5]
+			c.guard = i >= int(size[0])
+			c.slot = i - int(size[0]) if c.guard else i
+			c.run = Run.ROUND if c.guard else [Run.IN, Run.OUT, Run.IN, Run.OUT, Run.ROUND][i % 5]
 			craft.append(c)
-			_launch(c, places, owner, rows)
+			_launch(c, places, owner)
 			# The system did not start when you got here.
 			c.time = _rng.randf() * c.duration
+	_market(places, owner, rows)
+	for c in craft.duplicate():
+		_move(c, delta, places, owner)
+
+
+## The market's ships that are just leaving one of these places, or nearly there.
+func _market(places: Dictionary, owner: int, rows: Array) -> void:
+	var about := {}              ## those still near an end of their run
 	for c in craft:
-		_move(c, delta, places, owner, rows)
+		if c.extra:
+			about[c.ship.id] = true
+	for row: Variant in rows:
+		var real := row as Market.Ship
+		if real.mine or real.state != Trade.State.ROUTE or real.held:
+			continue
+		if real.progress < ENDS or real.progress > 1.0 - ENDS:
+			about[real.id] = true
+		if _used.has(real.id):
+			continue
+		var run := -1
+		var anchor := ""
+		if real.from != hangar and _busy.has(real.from) and real.progress < ENDS and places.has(real.from):
+			run = Run.OUT
+			anchor = real.from
+		elif real.to != hangar and _busy.has(real.to) and real.progress > 1.0 - ENDS and places.has(real.to):
+			run = Run.IN
+			anchor = real.to
+		if run < 0:
+			continue
+		var c := Craft.new()
+		c.anchor = anchor
+		c.run = run
+		c.extra = true
+		craft.append(c)
+		_launch(c, places, owner)
+		_used[real.id] = true
+		c.ship.id = real.id
+		c.ship.name = real.name
+		c.ship.faction = Market.look(real)
+		c.ship.miner = real.job == Market.Job.MINER
+		c.ship.kind = 2 if c.ship.miner else 2 + real.id % 2
+	for id: int in _used.keys():
+		if not about.has(id):
+			_used.erase(id)
 
 
 static func _size(name: String) -> Array:
@@ -92,7 +143,6 @@ static func _size(name: String) -> Array:
 
 func _strike(c: Craft) -> void:
 	gone.append(c.ship)
-	_used.erase(c.ship.id)
 	craft.erase(c)
 
 
@@ -106,36 +156,31 @@ func _lane(name: String, places: Dictionary) -> Vector3:
 	return (out + spread * 0.18).normalized()
 
 
-## A ship for this run: a new record each time, so nothing carries over from the last.
-func _launch(c: Craft, places: Dictionary, owner: int, rows: Array) -> void:
+## The craft's next run. It is the same ship as before, coming back or going again.
+func _launch(c: Craft, places: Dictionary, owner: int) -> void:
 	if c.ship != null:
 		gone.append(c.ship)
-		_used.erase(c.ship.id)
 	var ship := Traffic.Ship.new()
 	c.ship = ship
 	c.time = 0.0
 	c.wait = 0.0
-	ship.kind = _rng.randi() % Traffic.KINDS
-	var caller: int = Traffic.CALLERS[_rng.randi() % Traffic.CALLERS.size()]
-	ship.faction = owner if caller == Faction.Culture.COMBINE or _rng.randf() < 0.5 else caller
-	ship.name = "%s %d" % [Traffic.NAMES[_rng.randi() % Traffic.NAMES.size()], _rng.randi_range(2, 91)]
 	ship.state = Traffic.State.ARRIVING if c.run == Run.IN else Traffic.State.LEAVING
-	for row: Variant in rows:
-		var real := row as Market.Ship
-		if c.run == Run.ROUND or _used.has(real.id) or real.mine or real.state != Trade.State.ROUTE or real.held:
-			continue
-		if (c.run == Run.OUT and real.from == c.anchor and real.progress < ENDS) \
-				or (c.run == Run.IN and real.to == c.anchor and real.progress > 1.0 - ENDS):
-			_used[real.id] = true
-			ship.id = real.id
-			ship.name = real.name
-			ship.faction = Market.look(real)
-			ship.miner = real.job == Market.Job.MINER
-			ship.kind = 2 if ship.miner else 2 + real.id % 2
-			break
+	if not c.extra:
+		var row: Dictionary = who.call(c.anchor, c.slot, c.guard) if who.is_valid() else {}
+		if row.is_empty():
+			# Nobody has this place just now.
+			ship.state = Traffic.State.AWAY
+			c.wait = 10.0
+		else:
+			ship.key = row.key
+			ship.name = row.name
+			ship.faction = row.faction
+			ship.guard = c.guard
+			ship.navy = row.get("navy", -1)
+			ship.kind = 1 if c.guard else int(row.kind)
+			ship.miner = not c.guard and ship.kind >= 2 and row.miner and StarSystem.outpost(c.anchor)
 	var size: Array = _size(c.anchor)
 	if c.run == Run.ROUND:
-		ship.miner = ship.miner or (StarSystem.outpost(c.anchor) and _rng.randf() < 0.6)
 		c.radius = _rng.randf_range(float(size[1]) + 350.0, float(size[2]) * 0.6)
 		c.height = _rng.randf_range(-350.0, 450.0)
 		c.angle = _rng.randf() * TAU
@@ -151,15 +196,33 @@ func _launch(c: Craft, places: Dictionary, owner: int, rows: Array) -> void:
 	c.duration = c.start.distance_to(c.end) / _rng.randf_range(50.0, 110.0)
 
 
-func _move(c: Craft, delta: float, places: Dictionary, owner: int, rows: Array) -> void:
+## A run is over: a local craft turns round, and a market ship goes on its way.
+func _next(c: Craft, places: Dictionary, owner: int) -> void:
+	if c.extra:
+		_strike(c)
+		return
+	if c.run != Run.ROUND:
+		c.run = Run.OUT if c.run == Run.IN else Run.IN
+	elif c.ship.key != "" and c.time > 0.0:
+		# Going round has no end to it: carry on as you are.
+		c.time -= c.duration
+		c.angle += c.turn * c.duration
+		return
+	_launch(c, places, owner)
+
+
+func _move(c: Craft, delta: float, places: Dictionary, owner: int) -> void:
 	var ship := c.ship
 	if ship.state == Traffic.State.AWAY:
-		# Shot down: another comes along in a while.
+		if c.extra:
+			_strike(c)
+			return
+		# Just shot down: its place stays empty for a while.
 		if c.wait <= 0.0:
-			c.wait = _rng.randf_range(20.0, 60.0)
+			c.wait = _rng.randf_range(40.0, 90.0)
 		c.wait -= delta
 		if c.wait <= 0.0:
-			_launch(c, places, owner, rows)
+			_launch(c, places, owner)
 		return
 	c.time += delta
 	if ship.fleeing:
@@ -167,10 +230,15 @@ func _move(c: Craft, delta: float, places: Dictionary, owner: int, rows: Array) 
 		ship.position += -ship.basis.z * ship.speed * delta
 		if ship.position.distance_to(places[c.anchor]) > float(_size(c.anchor)[2]) * 1.5:
 			ship.state = Traffic.State.AWAY
+			c.wait = 60.0
 		return
 	if c.time >= c.duration:
-		_launch(c, places, owner, rows)
+		_next(c, places, owner)
+		if not craft.has(c):
+			return
 		ship = c.ship
+		if ship.state == Traffic.State.AWAY:
+			return
 	var old := c.anchor
 	var forward: Vector3
 	var offset: Vector3

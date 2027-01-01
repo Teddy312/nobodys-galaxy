@@ -53,6 +53,9 @@ const CIVIL := [[20.0, 50.0], [40.0, 80.0], [40.0, 160.0], [60.0, 200.0]]
 const PATROL_SPEED := 45.0           ## m/s, the guard on its rounds
 
 
+const GUARD_RADIUS := 20.0     ## a navy corvette on watch
+
+
 class Pirate:
 	var position := Vector3.ZERO
 	var forward := Vector3.BACK
@@ -275,6 +278,12 @@ func _civilian(ship: Traffic.Ship, at: Vector3) -> Pirate:
 	p.shield = p.full_shield
 	p.parts["HULL"] = p.full_hull
 	p.position = at
+	if ship.guard:
+		p.radius = GUARD_RADIUS
+		p.full_shield *= 2.0
+		p.shield = p.full_shield
+		p.full_hull *= 2.0
+		p.parts["HULL"] = p.full_hull
 	_known[ship] = p
 	return p
 
