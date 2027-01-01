@@ -77,6 +77,7 @@ var _down: Variant              ## where a finger came down on the list, or null
 var _from := 0.0                ## the scroll when it did
 var _dragged := false
 var _time := 0.0
+var _name_box: LineEdit
 
 
 func _ready() -> void:
@@ -257,6 +258,45 @@ func _manner() -> String:
 	return "kestrel" if here() == "picket_city" else Economy.kind(here())
 
 
+## The name that goes on the charts beside what you found first, typed on the
+## phone's own keyboard.
+func ask_name() -> void:
+	if _name_box == null:
+		_name_box = LineEdit.new()
+		_name_box.max_length = 12
+		_name_box.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_name_box.placeholder_text = "NAME FOR THE CHARTS"
+		_name_box.text_submitted.connect(set_pilot)
+		_name_box.focus_exited.connect(func() -> void: set_pilot(_name_box.text))
+		add_child(_name_box)
+	_name_box.position = to_canvas(Vector2(70, 250))
+	_name_box.size = Vector2(220, 30) * art_scale()
+	_name_box.add_theme_font_size_override("font_size", roundi(16 * art_scale()))
+	_name_box.text = economy.pilot
+	_name_box.visible = true
+	_name_box.grab_focus()
+
+
+## Takes a typed name, keeping what the charts can print. The charts you already
+## signed take the new one.
+func set_pilot(text: String) -> void:
+	var name := ""
+	for letter in text.to_upper():
+		if "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -'.".contains(letter):
+			name += letter
+	name = name.strip_edges()
+	if name != "":
+		economy.pilot = name
+		for id: int in economy.firsts:
+			economy.firsts[id] = name
+		note = "CHARTS SIGNED %s" % name
+		changed.emit()
+	if _name_box != null and _name_box.visible:
+		_name_box.visible = false
+		_name_box.release_focus()
+	queue_redraw()
+
+
 func open(news: Array = []) -> void:
 	visible = true
 	page = ""
@@ -271,6 +311,8 @@ func open(news: Array = []) -> void:
 		_say(who["chief"], news.slice(0, 3))
 	elif economy.jobs.any(economy.can_complete):
 		_say(who["chief"], ["YOUR JOB CAN BE HANDED IN."])
+	elif not economy.data.is_empty():
+		_say(who["chief"], ["SURVEY DATA ABOARD? THE", "MARKET WILL BUY IT."])
 	elif combat.hull < 100.0 or combat.ammo < Combat.MISSILES:
 		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES."])
 	elif docking.system.sites.has("front"):
@@ -285,6 +327,8 @@ func open(news: Array = []) -> void:
 
 
 func close() -> void:
+	if _name_box != null and _name_box.visible:
+		set_pilot(_name_box.text)
 	visible = false
 
 
@@ -380,9 +424,31 @@ func press(at: Vector2) -> void:
 	queue_redraw()
 
 
+## Rows above the goods: the survey data, then rare finds.
+func _loot_row() -> int:
+	return 0 if economy.data.is_empty() and economy.firsts.is_empty() else 1
+
+
+static func name_rect() -> Rect2:
+	return Rect2(190, 268, 74, 14)
+
+
 func _press_market(art: Vector2) -> void:
-	for i in mini(economy.loot.size(), 3):
-		if loot_rect(i).grow(1).has_point(art):
+	if _loot_row() == 1:
+		if not economy.data.is_empty() and loot_rect(0).grow(1).has_point(art):
+			note = "SOLD SURVEY DATA FOR %d CR" % economy.sell_data()
+			if not economy.firsts.is_empty() and economy.pilot == "":
+				ask_name()
+			sound.play("click")
+			changed.emit()
+			return
+		if not economy.firsts.is_empty() and name_rect().grow(1).has_point(art):
+			sound.play("click")
+			ask_name()
+			return
+	var from := _loot_row()
+	for i in mini(economy.loot.size(), 3 - from):
+		if loot_rect(i + from).grow(1).has_point(art):
 			var thing: String = economy.loot[i]
 			note = "SOLD %s FOR %d CR" % [thing, economy.sell_loot(i)]
 			sound.play("click")
@@ -734,8 +800,18 @@ func _draw_front() -> void:
 
 
 func _draw_market() -> void:
-	for i in mini(economy.loot.size(), 3):
-		var r := loot_rect(i)
+	var from := _loot_row()
+	if from == 1:
+		var r := loot_rect(0)
+		if economy.data.is_empty():
+			_write(22, r.position.y + 4, "NO SURVEY DATA", Holo.DIM)
+		else:
+			_write(22, r.position.y + 4, "SURVEY DATA %d CR" % economy.data_value(), Holo.CYAN)
+			_button(r, "SELL", true)
+		if not economy.firsts.is_empty():
+			_button(name_rect(), "NAME", true)
+	for i in mini(economy.loot.size(), 3 - from):
+		var r := loot_rect(i + from)
 		_write(22, r.position.y + 4, "RARE: %s" % economy.loot[i], Holo.ORANGE)
 		_write(196, r.position.y + 4, "%d CR" % Economy.loot_price(economy.loot[i]), Holo.GREEN)
 		_button(r, "SELL", true)

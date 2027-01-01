@@ -78,6 +78,8 @@ var _surfaces := {}           ## world -> its land, for the system you are in
 var jumping := 0.0               ## seconds left in the gate tunnel
 var charging := 0.0              ## seconds left before the jump drive fires
 var _scan := 0.0                 ## how much of a black hole's readings are in
+var scanning := 0.0              ## seconds left of a system scan
+var _study := 0.0                ## how much of a close scan of a world is in
 var hop := Hop.new()             ## a long way across a world, under way
 var _survey := 0.0               ## how much of a world has been read for sites
 var _search := 0.0               ## and how much of a site has been searched
@@ -133,6 +135,9 @@ func _ready() -> void:
 	controls.docking = docking
 	controls.cruise = cruise
 	controls.settle = settle
+	controls.can_scan_system = can_scan_system
+	controls.scan_system = scan_system
+	controls.to_study = to_study
 	controls.sides = war_sides
 	controls.join = war_join
 	controls.answer_left = func() -> float: return answer_left
@@ -474,6 +479,92 @@ func _mark_sites(body: String) -> void:
 			StarSystem.NAMES[town.name] = Wild.NAMES[town.wild]
 
 
+## Whether this is somewhere nobody has settled, for you to chart.
+func uncharted() -> bool:
+	return not atlas.settled(economy.system) and not docking.system.hole
+
+
+func can_scan_system() -> bool:
+	return uncharted() and scanning <= 0.0 and not economy.charts.has(economy.system)
+
+
+func scan_system() -> void:
+	if not can_scan_system():
+		return
+	scanning = Explore.SCAN_TIME
+	combat.say("SCANNING THE SYSTEM", Explore.SCAN_TIME)
+	sound.play("scan")
+
+
+## The worlds of this system you have yet to look at closely.
+func to_study() -> Array:
+	var chart: Dictionary = economy.charts.get(economy.system, {})
+	return chart.get("best", []).filter(func(n: String) -> bool:
+		return not chart.done.has(n) and docking.system.places.has(n))
+
+
+func _data(what: String, base: int) -> int:
+	var first := not economy.firsts.has(economy.system)
+	var paid := Explore.pay(base, atlas.distance(atlas.home(), economy.system), first)
+	economy.data.append({"system": economy.system, "what": what, "pay": paid, "first": first})
+	return paid
+
+
+## The system scan, and then the close scan of each of the best worlds.
+func _explore_step(delta: float) -> void:
+	var system := docking.system
+	if scanning > 0.0:
+		scanning -= delta
+		if scanning > 0.0:
+			return
+		var count := Explore.worlds(system.places).size()
+		var best := Explore.best(system.places)
+		economy.charts[economy.system] = {"best": best, "done": []}
+		var paid := _data("%s SYSTEM" % atlas.star(economy.system).name.to_upper(), count * Explore.PER_WORLD)
+		if count == 0:
+			combat.say("NO WORLDS HERE. DATA: %d CR" % paid, 5.0)
+		else:
+			combat.say("%d WORLD%s. %d WORTH A LOOK" % [count, "" if count == 1 else "S", best.size()], 5.0)
+			_point_at_next()
+		sound.play("cleared")
+		save()
+		return
+	var body := ""
+	if not cruise.cruising() and combat.lost <= 0.0 and docking.phase == Docking.Phase.FREE:
+		for name: String in to_study():
+			var at := cruise.centre(name)
+			if flight.position.distance_to(at) <= cruise.lock_of(name) * SCAN_REACH \
+					and flight.forward().angle_to(at - flight.position) <= SCAN_AIM:
+				body = name
+				break
+	if body == "":
+		_study = 0.0
+		return
+	_study += delta / Explore.LOOK_TIME
+	combat.say("SCANNING %s %d%%" % [StarSystem.NAMES[body], floori(minf(_study, 1.0) * 100.0)], 0.5)
+	if _study < 1.0:
+		return
+	_study = 0.0
+	economy.charts[economy.system].done.append(body)
+	var world: Dictionary = system.places[body]
+	var paid := _data("%s, %s" % [StarSystem.NAMES[body], Explore.look_name(world)], Explore.worth(world))
+	combat.say("%s. DATA: %d CR" % [Explore.look_name(world), paid], 5.0)
+	sound.play("cleared")
+	_point_at_next()
+	save()
+
+
+## Points the way to the next world to look at, unless you are headed somewhere else.
+func _point_at_next() -> void:
+	var left := to_study()
+	var chart: Dictionary = economy.charts.get(economy.system, {})
+	if economy.picked != "" and not chart.get("done", []).has(economy.picked):
+		return
+	economy.picked = "" if left.is_empty() else left[0]
+	economy.goal_system = economy.system if not left.is_empty() else -1
+	economy.goal_place = economy.picked
+
+
 ## Holding the nose on a world from close by reads it for anything worth going down for.
 func _survey_step(delta: float) -> void:
 	var system := docking.system
@@ -482,7 +573,8 @@ func _survey_step(delta: float) -> void:
 			and system.calls().all(func(n: String) -> bool:
 				return system.on_ground(n) or flight.position.distance_to(system.local(n)) > Landfall.BERTH):
 		for name: String in system.bodies():
-			if not Surface.solid(system.places[name]) or economy.surveyed.has("%d:%s" % [economy.system, name]):
+			if not Surface.solid(system.places[name]) or economy.surveyed.has("%d:%s" % [economy.system, name]) \
+					or to_study().has(name):
 				continue
 			var to := system.local(name) - flight.position
 			if to.length() < system.radius(name) * 1.3 and flight.forward().angle_to(to) < SCAN_AIM \
@@ -671,6 +763,8 @@ func _dress_system() -> void:
 	docking.system.wild = wild
 	docking.system.hole = BlackHoles.is_hole(economy.system)
 	_scan = 0.0
+	scanning = 0.0
+	_study = 0.0
 	docking.system.belt = atlas.belt(economy.system)
 	docking.host = "kestrel"
 	docking.rock = "picket"
@@ -2080,6 +2174,8 @@ func _physics_process(delta: float) -> void:
 			economy.jolt()
 		controls.flash = 1.0
 	_mine(delta)
+	if not docking.inside and not controls.tuning_open:
+		_explore_step(delta)
 	if docking.inside:
 		cruise.stop()
 		# No fighting indoors, and pirates do not follow you in.

@@ -315,6 +315,7 @@ func _run_all() -> void:
 	_test_wild(main, c)
 	_test_variety(main)
 	_test_mining(main, c)
+	_test_exploring(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -4362,6 +4363,79 @@ func _test_wild(main: Node, c: Controls) -> void:
 	economy.surveyed = {}
 	economy.stripped = {}
 	economy.picked = ""
+	_home(main)
+
+
+## Scanning a system nobody has settled, then its best worlds, and selling what you learn.
+func _test_exploring(main: Node, c: Controls) -> void:
+	_home(main)
+	var system: StarSystem = main.docking.system
+	var economy: Economy = main.economy
+	var atlas: Atlas = main.atlas
+	c.release_all()
+	c.set_armed(false)
+	economy.jobs.clear()
+	economy.charts = {}
+	economy.data = []
+	economy.firsts = {}
+	economy.picked = ""
+	check(not main.can_scan_system(), "a settled system is charted already")
+	var wilds := range(atlas.stars.size()).filter(func(n: int) -> bool:
+		return not atlas.settled(n) and not BlackHoles.is_hole(n) and Explore.worlds_of(atlas, n) >= 3)
+	var there: int = wilds[0]
+	main.debug.teleport(there)
+	main.combat.leave()
+	main._physics_process(1.0 / 60.0)
+	check(main.can_scan_system() and c.system_scan_shown(), "out in the wild there is SCAN SYSTEM")
+	_tap_art(c, Cockpit.SYSTEM_SCAN_HIT)
+	check(main.scanning > 0.0, "tapping it starts the scan")
+	for i in int(Explore.SCAN_TIME * 60) + 3:
+		main._physics_process(1.0 / 60.0)
+	var best: Array = main.to_study()
+	check(economy.data.size() == 1 and economy.data[0].first and economy.data[0].pay > 0, "the scan is data aboard (%d CR)" % economy.data_value())
+	check(not best.is_empty() and economy.picked == best[0] and not c.system_scan_shown(), "and points at the best world (%s)" % str(best))
+	var name: String = best[0]
+	# Up close to it, nose on it.
+	main.debug.teleport_to(name)
+	var out := system.offset_between("sun", name).normalized()
+	main._shift(system.reframe(name, out * main.cruise.lock_of(name)))
+	main.flight.position = Vector3.ZERO
+	for i in int(Explore.LOOK_TIME * 60) + 10:
+		main.combat.leave()
+		main.flight.velocity = Vector3.ZERO
+		main.flight.basis = Basis.looking_at(main.cruise.centre(name) - main.flight.position)
+		main._physics_process(1.0 / 60.0)
+	check(economy.data.size() == 2 and not main.to_study().has(name), "holding the nose on it up close adds its data")
+	var worth := economy.data_value()
+	var path := "user://test_explore.cfg"
+	economy.save(path)
+	var again := Economy.new()
+	again.load_save(path)
+	check(again.data.size() == 2 and again.charts.has(there), "and the data and charts are saved")
+	DirAccess.remove_absolute(path)
+	# Hand it in.
+	main.debug.teleport(atlas.home())
+	main.dock("kestrel")
+	var h: StationMenu = main.hangar
+	h.page = "MARKET"
+	economy.pilot = ""
+	var had := economy.credits
+	h.press(h.to_canvas(StationMenu.loot_rect(0).get_center()))
+	check(economy.credits == had + worth and economy.data.is_empty() and economy.firsts.has(there), "a station's market buys it (%d CR)" % worth)
+	h.set_pilot("star_gazer 7")
+	check(economy.pilot == "STARGAZER 7", "your name goes on the charts (%s)" % economy.pilot)
+	# Lost with the ship, it can be gathered again.
+	economy.charts[wilds[1]] = {"best": [], "done": []}
+	economy.data = [{"system": wilds[1], "what": "X", "pay": 10, "first": true}]
+	economy.lose_ship()
+	check(economy.data.is_empty() and not economy.charts.has(wilds[1]) and economy.charts.has(there), "data lost with the ship can be gathered again")
+	economy.charts = {}
+	economy.firsts = {}
+	economy.picked = ""
+	main.docking.leaving = false
+	main.docked = false
+	main.hangar.close()
+	main.docking.phase = Docking.Phase.FREE
 	_home(main)
 
 

@@ -35,6 +35,9 @@ const CRUISE_JUMP_HIT := Rect2(140, 404, 80, 22)
 ## Picks out the rich rocks, among rocks worth mining.
 const SCAN_HIT := Rect2(140, 404, 80, 22)
 
+## Charts a system nobody has settled.
+const SYSTEM_SCAN_HIT := Rect2(128, 404, 104, 22)
+
 const THROTTLE_LOW := Vector2(57, 766)
 const THROTTLE_HIGH := Vector2(57, 698)
 const THROTTLE_HIT := Rect2(16, 676, 88, 104)

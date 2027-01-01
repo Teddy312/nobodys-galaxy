@@ -1043,6 +1043,9 @@ func _draw_info() -> void:
 	if BlackHoles.is_hole(selected):
 		owner = "BLACK HOLE, %s. NO FUEL." % ("FEEDING" if BlackHoles.glows(selected) else "QUIET")
 	var colour := DARK
+	if economy != null and mark == "" and economy.firsts.has(selected):
+		owner = "FIRST CHARTED BY %s" % (economy.pilot if economy.pilot != "" else "YOU")
+		colour = Holo.CYAN
 	if mark != "":
 		owner = Landmarks.kind(mark)
 		colour = Landmarks.COLOURS[Landmarks.kind(mark)]

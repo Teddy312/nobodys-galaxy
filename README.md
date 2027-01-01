@@ -88,6 +88,17 @@ paid, upgrade.
 - The starting system has no belt; there is one a gate away.
 - The rules are in `scripts/mining.gd`.
 
+## Exploring
+
+- In a system nobody has settled, tap SCAN SYSTEM. It charts every world and marks
+  the best ones, and the course is set for the first.
+- Cruise there and hold your nose on it from close by to scan it.
+- Sell the survey data in any station's MARKET. Further from home pays more, and
+  data nobody has sold before pays half as much again.
+- The first sale puts your name on the system, shown on the star map. NAME changes it.
+- Data not yet sold is lost with the ship.
+- The rules are in `scripts/explore.gd`.
+
 ## Other ships and the law
 
 - Tap any ship outside the station to see who it is. Tap it again to let it go.

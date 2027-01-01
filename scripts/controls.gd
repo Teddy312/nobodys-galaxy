@@ -61,6 +61,9 @@ var sling_ly := 0.0       ## how far a slingshot from here would throw you, or z
 var hole_at := 1.0e12     ## radii out from a black hole
 var charging := 0.0       ## seconds before the drive fires
 var jump: Callable
+var can_scan_system: Callable
+var scan_system: Callable
+var to_study: Callable      ## worlds here still to be looked at closely
 var _swipe_y := 0.0
 var _swipe_time := 0.0
 
@@ -261,7 +264,10 @@ func press(finger: int, at: Vector2) -> void:
 		sound.play("cleared")
 		Input.vibrate_handheld(30)
 		return
-	if mine_shown() and space.mining.can_scan() and Cockpit.SCAN_HIT.grow(3).has_point(art):
+	if system_scan_shown() and Cockpit.SYSTEM_SCAN_HIT.grow(3).has_point(art):
+		scan_system.call()
+		return
+	if mine_shown() and space.mining.can_scan() and not system_scan_shown() and Cockpit.SCAN_HIT.grow(3).has_point(art):
 		space.mining.scan()
 		combat.say("SCANNING THE ROCKS", Mining.SCAN_TIME)
 		sound.play("scan")
@@ -368,6 +374,13 @@ func _clear(spot: Vector2i) -> bool:
 ## The cruise button is there whenever you are out flying and not coming in to dock.
 func cruise_shown() -> bool:
 	return cruise.active() or (docking.phase == Docking.Phase.FREE and not docking.inside and not docking.cleared)
+
+
+## SCAN SYSTEM is there out in the wild, until it has been done.
+func system_scan_shown() -> bool:
+	return active and can_scan_system.is_valid() and can_scan_system.call() and not combat.fighting() \
+		and docking.phase == Docking.Phase.FREE and not docking.inside and not docking.cleared \
+		and not (cruise.active() and jump_shown())
 
 
 ## The mining controls are there among rocks, with the guns away and nothing else on.
@@ -943,9 +956,12 @@ func _draw_hud() -> void:
 		var slow := flight.velocity.length() <= Docking.DOCK_SPEED
 		if not slow:
 			Pixel.centred(self, Vector2(180, 390), "SLOW TO %d" % roundi(Docking.DOCK_SPEED), 1, Holo.ORANGE)
+	if system_scan_shown() and not tuning_open:
+		_button(Cockpit.SYSTEM_SCAN_HIT, "SCAN SYSTEM", Holo.GREEN)
 	if mine_shown():
 		var m := space.mining
-		if m.can_scan() and not tuning_open:
+		# One SCAN at a time: the system's comes first.
+		if m.can_scan() and not tuning_open and not system_scan_shown():
 			_button(Cockpit.SCAN_HIT, "SCAN", Holo.GREEN)
 		if m.can_cut() and (m.cutting or m.heat > 0.0):
 			_bar(Vector2(144, 470), "HEAT", m.heat, _heat_colour())
@@ -1077,6 +1093,22 @@ func _draw_star_mark() -> void:
 func _heat_colour() -> Color:
 	var m := space.mining
 	return Holo.RED if m.overheated or m.heat > 0.85 else Holo.ORANGE if m.heat > Mining.HOT else Holo.GREEN
+
+
+## Brackets round the worlds still to be scanned up close.
+func _draw_study() -> void:
+	if not to_study.is_valid() or cruise.cruising():
+		return
+	var s := art_scale()
+	for name: String in to_study.call():
+		var seen: Variant = _project(cruise.centre(name))
+		if seen == null or not sight_rect().has_point(seen):
+			continue
+		for x in [-1.0, 1.0]:
+			for y in [-1.0, 1.0]:
+				var corner: Vector2 = seen + Vector2(x, y) * 22 * s
+				draw_line(corner, corner - Vector2(x * 9 * s, 0), Holo.CYAN, 2 * s)
+				draw_line(corner, corner - Vector2(0, y * 9 * s), Holo.CYAN, 2 * s)
 
 
 ## Rich rocks, the spot on the near ones to hold the laser on, and loose pieces.
@@ -1356,6 +1388,7 @@ func _draw_window_marks() -> void:
 	damage.draw_glass(self, combat, firing)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	_draw_mining()
+	_draw_study()
 	_draw_pirates()
 	damage.draw_hits(self, c, space.camera, art_scale())
 	# A pulsar's beam sweeping over floods the cockpit with its light.
