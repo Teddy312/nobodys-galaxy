@@ -451,7 +451,7 @@ func exchange() -> Node3D:
 	return finish()
 
 
-## Service depot: open repair cradles, a subscriber's ship up on one of them.
+## Service depot: open repair cradles.
 func service_depot() -> Node3D:
 	uv_scale = 120.0
 	hull([[-80, 60, 60, 60], [-30, 150, 110, 110], [220, 150, 110, 110], [280, 80, 60, 60]], [1])
@@ -467,13 +467,6 @@ func service_depot() -> Node3D:
 		for t in [-1.0, 1.0]:
 			_beam(Vector3(x + s * 0.0, t * 150, -150), Vector3(x, t * 150, 250), 18, GREY)
 		_beam(Vector3(s * 140, 0, 50), Vector3(s * 270, 0, 50), 40, GREY)
-	# The customer: a half-repaired freighter in the port cradle.
-	hull([[-170, 6, 6, 6], [-130, 40, 30, 32], [120, 44, 34, 36], [190, 22, 18, 18]], [1], 0.0, -420.0)
-	for i in 5:
-		var at := Vector3(-420 + rng.randf_range(-90, 90), rng.randf_range(-90, 90), rng.randf_range(-100, 160))
-		box(at, Vector3(12, 10, 16), LEMON)
-		_beam(at, Vector3(-420, 0, at.z), 3, NAVY)
-		lamp(at + Vector3(0, 8, -8), Color("#fff2a8"), 14)
 	advert(Vector3(0, 250, -20), 380, 100, Vector3.FORWARD, "REPAIRS\n+PLUS PLAN", BLUE)
 	_beam(Vector3(-120, 100, -18), Vector3(-120, 205, -18), 10, GREY)
 	_beam(Vector3(120, 100, -18), Vector3(120, 205, -18), 10, GREY)
