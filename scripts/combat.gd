@@ -88,6 +88,7 @@ class Pirate:
 	var navy := -1           ## a warship on guard: its number in its power's home navy,
 	var power := -1          ## that power,
 	var key := ""            ## its berth in the market's books
+	var march := -1          ## the travelling fleet it belongs to (see Campaign)
 	var orbit := {}          ## and what it goes round: "centre", "round", "place"
 	var look := -1           ## in whose shapes, when it is
 	# The rest are for the war fleets (see Battle).
@@ -403,16 +404,25 @@ func set_fleets(rows: Array) -> void:
 				hull.merge({"centre": row.at, "round": row.round, "place": Vector3(off.dot(side), off.y, off.dot(ahead))})
 			hulls.append(hull)
 		var frigates := 0
+		var capitals := 0
+		var fighters := 0
 		for ship: Dictionary in row.get("ships", []):
 			var off := Vector3.ZERO
 			if ship.size == 1:
-				off = side * (-170.0 if frigates == 0 else 170.0) - ahead * 80.0
+				off = side * (-170.0 if frigates % 2 == 0 else 170.0) * (1 + frigates / 2) - ahead * 80.0
 				frigates += 1
+			elif ship.size == 2:
+				off = -ahead * 260.0 * capitals
+				capitals += 1
+			else:
+				off = side * (-210.0 + 60.0 * (fighters % 8)) + Vector3.UP * (-60.0 + 30.0 * (fighters % 5)) + ahead * (140.0 + 50.0 * (fighters / 8))
+				fighters += 1
 			var p: Pirate = had.get(ship.id)
 			if p == null:
 				p = _gunnery().guard(row.faction, ship.size)
 			p.navy = ship.id
 			p.power = ship.power
+			p.march = ship.get("march", -1)
 			p.key = ship.key
 			p.orbit = {"centre": row.at, "round": row.round, "place": Vector3(off.dot(side), off.y, off.dot(ahead))}
 			guards.append(p)
@@ -437,7 +447,7 @@ func _guard_step(delta: float, flight: Flight) -> void:
 	var gunner: Pirate = null
 	for p in guards:
 		p.soak = minf(p.soak + Battle.SOAK[p.size] * delta, Battle.SOAK[p.size])
-		if p.charged and (gunner == null or p.position.distance_squared_to(flight.position) \
+		if p.charged and p.size > 0 and (gunner == null or p.position.distance_squared_to(flight.position) \
 				< gunner.position.distance_squared_to(flight.position)):
 			gunner = p
 	if gunner != null:
@@ -724,6 +734,25 @@ func spawn_wave(flight: Flight) -> void:
 	target = pirates[0]
 	part = 0
 	say("%d PIRATES!" % count)
+	events.append(["wave", flight.position])
+
+
+## Ships a war fleet has sent after you: [their numbers in its power's navy].
+func spawn_hunters(flight: Flight, culture: int, power: int, march: int, ships: Array) -> void:
+	for i in ships.size():
+		var p := Pirate.new()
+		var spread := Vector3((i - (ships.size() - 1) / 2.0) * 0.2, _rng.randf_range(-0.2, 0.2), 0.0)
+		p.position = flight.position - (flight.basis * (Vector3.FORWARD + spread)).normalized() * _rng.randf_range(380.0, 460.0)
+		p.forward = (flight.position - p.position).normalized()
+		p.cooldown = 2.0 + i * 0.7
+		p.faction = culture
+		p.power = power
+		p.march = march
+		p.navy = ships[i]
+		p.name = "HUNTER %d" % ships[i]
+		pirates.append(p)
+	if (target == null or not target.alive()) and not pirates.is_empty():
+		target = pirates[-1]
 	events.append(["wave", flight.position])
 
 
@@ -1228,7 +1257,8 @@ func _bury() -> void:
 	for p in guards.duplicate():
 		if not p.alive():
 			events.append(["boom", p.position, p])
-			wrecks.append(_gunnery().wreck(p))
+			if p.size > 0:
+				wrecks.append(_gunnery().wreck(p))
 			guards.erase(p)
 			if target == p:
 				target = null
@@ -1256,12 +1286,14 @@ func _bury() -> void:
 	var kept: Array[Pirate] = []
 	var law := false
 	var raid := false
+	var fleet := false
 	for p in pirates:
 		if p.alive():
 			kept.append(p)
 		else:
 			law = law or p.patrol
 			raid = raid or p.raid
+			fleet = fleet or p.march >= 0
 			_sunk(p)
 	var died := kept.size() < pirates.size()
 	pirates = kept
@@ -1271,6 +1303,9 @@ func _bury() -> void:
 		target = pirates[0]
 	if died and pirates.is_empty():
 		if battle:
+			return
+		if fleet:
+			say("HUNTERS DOWN!", 4.0)
 			return
 		if law:
 			say("PATROL DOWN", 4.0)

@@ -25,6 +25,7 @@ var id := 0
 var kind := 0
 var yard := -1       ## the star it was built at
 var month := 0       ## and when
+var post := -1       ## the system it keeps watch in, while it is at home
 
 
 static func total(list: Array) -> float:
@@ -45,17 +46,19 @@ static func count(list: Array) -> Array:
 static func pack(list: Array) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for s: Warship in list:
-		out.append_array(PackedInt32Array([s.id, s.kind, s.yard, s.month]))
+		out.append_array(PackedInt32Array([s.id, s.kind, s.yard, s.month, s.post]))
 	return out
 
 
-static func unpack(data: PackedInt32Array) -> Array[Warship]:
+## `stride` is the numbers kept for each ship: saves from before 0.94 had no post.
+static func unpack(data: PackedInt32Array, stride := 5) -> Array[Warship]:
 	var out: Array[Warship] = []
-	for i in range(0, data.size(), 4):
+	for i in range(0, data.size(), stride):
 		var s := Warship.new()
 		s.id = data[i]
 		s.kind = data[i + 1]
 		s.yard = data[i + 2]
 		s.month = data[i + 3]
+		s.post = data[i + 4] if stride > 4 else -1
 		out.append(s)
 	return out

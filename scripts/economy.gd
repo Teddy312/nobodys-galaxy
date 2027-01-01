@@ -98,6 +98,8 @@ class Job:
 	var bonus := ""              ## a rare find or a trade good paid on top, "" for neither
 	var bonus_count := 0
 	var tier := 0               ## the rank it asks for, in the career it belongs to
+	var along := false          ## WAR: you flew with the fleet on its way, and are paid for it
+	var gather := ""            ## WAR: where its ships are gathering, while they are
 
 	## The extra pay in words, such as "STAR GEM" or "3 ORE".
 	func extra() -> String:
@@ -145,7 +147,7 @@ class Job:
 			"STATION":
 				return "WIN %d STATION FIGHTS VS %s" % [FIGHTS_WANTED, target_name]
 			"WAR":
-				return "FIGHT FOR %s AT %s" % [target_name, place]
+				return "FIGHT FOR %s AT %s%s" % [target_name, place, "" if gather == "" else ". GATHERS AT %s" % gather]
 			"FETCH":
 				return "RECOVER POD AT %s" % target_name
 		return "HAUL %d %s TO %s" % [size, "CRATES" if good < 0 else Economy.GOODS[good][0], place]
@@ -1382,7 +1384,7 @@ func _pack() -> Dictionary:
 static func _row(j: Job) -> Array:
 	return [j.kind, j.from, j.to, j.size, j.pay, j.left, j.system, j.place,
 		j.done, j.rep, j.target, j.target_name, j.serial, j.progress,
-		j.bonus, j.bonus_count, j.good, j.band, j.posted, j.gates, j.tier]
+		j.bonus, j.bonus_count, j.good, j.band, j.posted, j.gates, j.tier, j.along, j.gather]
 
 
 ## Rows from older saves stop after the pay and time, or the system and place.
@@ -1398,6 +1400,9 @@ static func _job(row: Array) -> Job:
 		job.system = row[6]
 		job.place = row[7]
 	job.rep = REPUTATION.get(job.kind, 0)
+	if row.size() > 22:
+		job.along = row[21]
+		job.gather = row[22]
 	if row.size() > 13:
 		job.done = row[8]
 		job.rep = row[9]

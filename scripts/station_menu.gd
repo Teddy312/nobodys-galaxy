@@ -155,7 +155,10 @@ func news_rows() -> Array:
 		for pair: Array in pairs:
 			for line: String in _wrap("%s - %s" % [history.power_name(pair[0]), history.power_name(pair[1])], 50):
 				rows.append({"war": line, "colour": history.colour(pair[0])})
-	var massing := history.fronts(economy.clock)
+	# Those there is word of: arrived, or set out.
+	var massing := history.massing(economy.clock).filter(func(f: Dictionary) -> bool:
+		var fleet := history.campaign.fleet(f.id)
+		return fleet.called)
 	var here_now: int = economy.system if atlas.settled(economy.system) else economy.last_settled
 	massing = massing.filter(func(f: Dictionary) -> bool: return history.hops(here_now, f.star) <= 12)
 	massing.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return history.hops(here_now, a.star) < history.hops(here_now, b.star))
@@ -165,6 +168,8 @@ func news_rows() -> Array:
 			var far := history.hops(here_now, f.star)
 			var line := "%s: %s ON %s, %s" % [atlas.star(f.star).title().to_upper(), side_name.call(f.att), side_name.call(f.def),
 				"HERE" if far == 0 else "%d GATE%s" % [far, "" if far == 1 else "S"]]
+			if not f.landed:
+				line += ", IN %d MIN" % maxi(roundi(f.left / 60.0), 1)
 			rows.append({"war": line, "at": f.star, "colour": history.colour(f.att)})
 	rows.append({"heading": "NEWS"})
 	if history.news.is_empty():
