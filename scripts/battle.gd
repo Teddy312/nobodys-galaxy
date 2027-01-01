@@ -52,6 +52,8 @@ const RESERVE_TAKES := 8.0
 const SPOOL := 5.0                    ## seconds a ship needs before it can jump
 const STRANDED := 25.0                ## a ship that cannot run is abandoned after this
 const LINGER := 14.0                  ## how long the winners stay
+const CLEAR := 1600.0                 ## this far from the fight a ship that runs is clear of it
+const SEEN_OFF := 25.0                ## or after this long on its way
 const FIELD := 50                     ## most ships of one side in a fight at once; the rest wait
 const WAVE := 5                       ## places that open up before more of them jump in,
 const WAVE_EVERY := 4.0               ## and the least time between one lot and the next
@@ -73,6 +75,7 @@ var _mix := [[0, 0, 0], [0, 0, 0]]   ## what each side has in the field when it 
 var _wave_in := [0.0, 0.0]
 var _over := 0.0                      ## seconds since it was decided
 var _gunner: Combat.Pirate            ## the one big ship whose turrets have the pilot
+var exits: Array = [Vector3.ZERO, Vector3.ZERO]  ## towards each side's way home
 var _axis := Vector3.RIGHT
 var staged := false                   ## hold the capital ships back, to arrive with a bang
 var due := [0, 0]                     ## capital ships of each side still to jump in
@@ -158,7 +161,7 @@ func _fielded(side: int) -> Array:
 	return have
 
 
-## As ships are lost, those waiting jump in to take their places.
+## As ships are lost, those waiting come up from behind to take their places.
 func _refill(delta: float) -> void:
 	for i in 2:
 		if decided != 0:
@@ -175,8 +178,7 @@ func _refill(delta: float) -> void:
 		for kind in 3:
 			queue[i][kind] -= wave[kind]
 		_wave_in[i] = WAVE_EVERY
-		_muster(i + 1, k.war_at, wave, true, true)
-		k.events.append(["arrive", k.war_at + _axis * (-1.0 if i == 0 else 1.0) * 800.0])
+		_muster(i + 1, k.war_at, wave, false, true)
 
 
 ## Puts a side's ships in the field: big ones in ranks beyond the fighting, and as
@@ -184,7 +186,8 @@ func _refill(delta: float) -> void:
 func _muster(side: int, at: Vector3, force: Array, jumping_in: bool, replacing := false) -> void:
 	var toward := -1.0 if side == 1 else 1.0
 	var near := _axis.cross(Vector3.UP).normalized()
-	var back := at + _axis * toward * (650.0 if jumping_in else 330.0) - near * 340.0
+	# Those coming up from the rear start well behind their own line and fly in.
+	var back := at + _axis * toward * (1100.0 if replacing else 650.0 if jumping_in else 330.0) - near * 340.0
 	var bigs: Array[Combat.Pirate] = []
 	for kind in [2, 1]:
 		for i in int(force[kind]):
@@ -195,14 +198,14 @@ func _muster(side: int, at: Vector3, force: Array, jumping_in: bool, replacing :
 				+ Vector3(0, [0.0, 130.0, -120.0, -70.0, 90.0][n % 5] + (rank % 2) * 60.0, 0)
 			var p := ship(side, kind)
 			p.position = spot
-			if jumping_in:
+			if jumping_in or replacing:
 				# Not on top of those that came the same way before.
 				p.position += Vector3(_rng.randf_range(-90, 90), _rng.randf_range(-90, 90), _rng.randf_range(-90, 90))
 			p.forward = -_axis * toward
 			bigs.append(p)
 			k.add_war(p)
 			if jumping_in and kind == 2:
-				_entrance(p, replacing)
+				_entrance(p)
 	var fighters := int(force[0])
 	var out := fighters if bigs.is_empty() else ceili(fighters * 0.6)
 	for i in out:
@@ -211,6 +214,8 @@ func _muster(side: int, at: Vector3, force: Array, jumping_in: bool, replacing :
 			+ Vector3(_rng.randf_range(-130, 130), _rng.randf_range(-100, 120), _rng.randf_range(-130, 130))
 		if jumping_in:
 			p.position += _axis * toward * 300.0
+		elif replacing:
+			p.position += _axis * toward * 600.0
 		p.forward = -_axis * toward
 		p.cooldown = 0.5 + _rng.randf() * 2.0
 		if fighters >= 6 and i % GUNSHIP_EVERY == GUNSHIP_EVERY - 1:
@@ -359,13 +364,12 @@ func _tally(p: Combat.Pirate) -> void:
 
 ## A capital ship has just jumped in: everyone knows it, it takes a moment to bring
 ## its guns up, and an outmatched side's small ships start to run.
-func _entrance(p: Combat.Pirate, replacing: bool) -> void:
+func _entrance(p: Combat.Pirate) -> void:
 	p.hold = ENTRY_HOLD
 	k.events.append(["capital", p.position, p])
 	k.say("%s CAPITAL SHIP!" % Law.SHORT[p.faction], 5.0)
 	var other := 3 - p.side
-	# One taking a lost ship's place frightens nobody anew.
-	if replacing or due[other - 1] > 0 or strength(other) >= strength(p.side):
+	if due[other - 1] > 0 or strength(other) >= strength(p.side):
 		return
 	var small: Array[Combat.Pirate] = []
 	for f: Combat.Pirate in k.war_ships():
@@ -796,23 +800,25 @@ func decide(winner: int) -> void:
 		k.say("YOUR SIDE IS PULLING OUT", 4.0)
 
 
-## Turns for home and, once the drive is up, jumps. Without engines it cannot.
+## Turns for its gate and flies for it. It is out of the fight once it is well
+## clear. Without engines it cannot leave.
 func _flee(p: Combat.Pirate, delta: float) -> void:
-	var home := _axis * (-1.0 if p.side == 1 else 1.0)
+	var home: Vector3 = exits[p.side - 1]
+	if home == Vector3.ZERO:
+		home = _axis * (-1.0 if p.side == 1 else 1.0)
 	var engines: bool = p.parts["ENGINES"] > 0.0
 	if engines:
 		_turn_to(p, home, TURN[p.size] * 1.6 * delta)
-	var speed: float = SPEED[p.size] * (1.5 if engines else 0.0)
+	var speed: float = SPEED[p.size] * (1.8 if engines else 0.0)
 	p.velocity = p.velocity.lerp(p.forward * speed, 1.0 - exp(-0.8 * delta))
 	p.position += p.velocity * delta
 	p.spool -= delta
-	if engines and p.spool <= 0.0:
-		_jump(p)
+	if engines and p.spool <= 0.0 and (p.position.distance_to(k.war_at) > CLEAR or p.spool < -SEEN_OFF):
+		_gone(p)
 
 
-func _jump(p: Combat.Pirate) -> void:
+func _gone(p: Combat.Pirate) -> void:
 	p.fled = true
-	k.events.append(["jump", p.position, p])
 	k.remove_war(p)
 
 

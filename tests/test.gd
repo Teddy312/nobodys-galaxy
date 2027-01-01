@@ -3282,6 +3282,7 @@ func _test_debug(main: Node, c: Controls) -> void:
 	var atlas: Atlas = main.atlas
 	await _war_fleets(main)
 	await _war_work(main)
+	await _test_march(main)
 	# That played its own game: start another for what follows.
 	await main.restart()
 	await process_frame
@@ -4093,6 +4094,125 @@ func _war_fleets(main: Node) -> void:
 	check(not main.combat.battle and main.economy.contracts.all(func(j: Economy.Job) -> bool: return main.history.fronts(main.economy.clock).any(
 		func(f: Dictionary) -> bool: return f.id == j.serial)) and not main.economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "WAR"),
 		"resetting the galaxy leaves no old war behind")
+
+
+## War fleets have to travel: nothing happens until they get there, help comes from
+## next door, the beaten fly home, and firing on one brings its ships after you.
+func _test_march(main: Node) -> void:
+	main.restart()
+	await process_frame
+	_home(main)
+	var e: Economy = main.economy
+	var h: History = main.history
+	var home: int = e.system
+	var holder: int = main.atlas.holder(home)
+	h.sim.fleets.clear()
+	h.sim.columns.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+	var def: Faction = h.sim.factions[holder]
+	var there := h.sim.posted(def, home).size()
+	check(there > 0 and def.navy.all(func(s: Warship) -> bool: return s.post >= 0 and h.sim.map.stars[s.post].owner == holder),
+		"every ship at home is posted to a system its power holds (%d here)" % there)
+
+	check(h.stage_war(home, e.clock, 1000.0), "a fleet can be sent on its way")
+	var fleet: GalaxySim.Fleet = h.sim.fleets[-1]
+	main._galaxy_step()
+	check(main.front.is_empty() and main.war_zone.here().is_empty() and not main.docking.system.sites.has("front"),
+		"nothing happens here until it arrives")
+	check(h.massing(e.clock).any(func(f: Dictionary) -> bool: return f.id == fleet.id and not f.landed), "but it is known to be coming")
+	var helping := h.sim.columns.filter(func(c: GalaxySim.Fleet) -> bool: return c.helps == fleet.id)
+	var away: int = 0
+	for c: GalaxySim.Fleet in helping:
+		away += c.hulls.size()
+		check(c.from != home and c.land > e.clock, "help sets out from somewhere else and takes time")
+	check(away > 0, "help is sent (%d ships)" % away)
+
+	# Half way through its flight it is in one of the systems on its way.
+	var seen := {}
+	var start := e.clock
+	while e.clock < fleet.land - 1.0:
+		var at := h.campaign.where(fleet, e.clock)
+		seen[at.system] = true
+		e.clock += 30.0
+	check(seen.has(fleet.from) and seen.has(home), "it flies out of its base and in through this system's gate")
+	e.clock = fleet.land - 60.0
+	main._galaxy_step()
+	main._update_war()
+	var name := "fleet:%d" % fleet.id
+	check(main.docking.system.sites.has(name), "in this system it is a place you can fly to")
+	check(main.combat.guards.any(func(p: Combat.Pirate) -> bool: return p.march == fleet.id), "its ships are real ones")
+
+	# Fire on it: it comes after you, and what you destroy never arrives.
+	var count := fleet.hulls.size()
+	var victim: Combat.Pirate = main.combat.guards.filter(func(p: Combat.Pirate) -> bool: return p.march == fleet.id)[0]
+	victim.hits = Law.WARNING + 1.0
+	main._offence(victim)
+	var hunters := h.campaign.hunters()
+	check(fleet.hunts and hunters != null and hunters.hulls.size() > 0, "fired on, the fleet sends ships after you and remembers")
+	check(fleet.hulls.size() + (0 if hunters == null else hunters.hulls.size()) == count, "and they are ships out of the fleet")
+	count = fleet.hulls.size()
+	victim.parts["HULL"] = 0.0
+	victim.by_you = victim.full_hull
+	main._shot_down(victim)
+	check(fleet.hulls.size() == count - 1, "a ship destroyed on the way is gone from the fleet")
+	main.docked = false
+	main.combat.pirates.clear()
+	main._hunt_wait = 0.0
+	main._hunt_step(0.1)
+	check(main.combat.pirates.any(func(p: Combat.Pirate) -> bool: return p.march == hunters.id), "the hunters turn up")
+	main.combat.pirates.clear()
+	main.dock("kestrel")
+	check(h.campaign.hunters() == null, "docking shakes them off")
+
+	# It lands: now there is a siege, and help that was sent arrives and is posted.
+	e.clock = fleet.land + 1.0
+	main._galaxy_step()
+	main._update_war()
+	check(fleet.landed and not main.front.is_empty() and main.war_zone.besieged(), "when it arrives the system is besieged")
+	var due := e.clock
+	for c: GalaxySim.Fleet in h.sim.columns:
+		due = maxf(due, c.land)
+	var posted := h.sim.posted(def, home).size()
+	e.clock = due + 1.0
+	h.campaign.step(e.clock)
+	check(h.sim.posted(def, home).size() > posted, "help that arrives is there to defend (%d, was %d)" % [h.sim.posted(def, home).size(), posted])
+
+	# Saved and picked up again, everything is still on its way.
+	var state: Dictionary = h.sim.to_state()
+	var posts := def.navy.map(func(s: Warship) -> int: return s.post)
+	h.sim.from_state(state)
+	check(h.sim.factions[holder].navy.map(func(s: Warship) -> int: return s.post) == posts and h.sim.fleets[-1].land == fleet.land,
+		"posts and fleet clocks are saved")
+
+	# Beaten, it has to fly home.
+	var attacker: int = fleet.faction
+	var left: int = h.sim.fleets[-1].hulls.size()
+	h.settle(h.sim.fleets[-1].id, false)
+	check(h.sim.fleets.is_empty() and h.sim.columns.any(func(c: GalaxySim.Fleet) -> bool:
+		return c.kind == GalaxySim.RETURN and c.faction == attacker and c.hulls.size() == left),
+		"the beaten fleet does not vanish: it flies back")
+	h.campaign.step(e.clock)
+	e.clock += 7200.0
+	h.campaign.step(e.clock)
+	check(not h.sim.columns.any(func(c: GalaxySim.Fleet) -> bool: return c.faction == attacker), "and gets there")
+
+	# Nobody watching, a landed fleet is fought by the numbers after a while.
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	check(h.stage_war(home, e.clock, 100.0), "another")
+	h.player_at = -1
+	e.clock += 100.0 + Campaign.SIEGE + 10.0
+	h.campaign.step(e.clock)
+	h.campaign.step(e.clock)
+	check(h.sim.fleets.is_empty(), "settled without you")
+	h.sim.fleets.clear()
+	h.sim.columns.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
 
 
 ## War contracts pay for the work asked; bounties are paid to anyone.

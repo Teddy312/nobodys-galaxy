@@ -40,6 +40,22 @@ class Fleet:
 	var id := 0
 	var aid_att := 0.0       ## what the player has added to the attack, as a share
 	var aid_def := 0.0       ## and to the defence
+	## In the game you play fleets travel, and these keep track (see Campaign).
+	var kind := 0            ## ATTACK, RELIEF or RETURN
+	var out := 0.0           ## game seconds when it set out, 0 until that is decided
+	var land := 0.0          ## and when it gets there
+	var called := false      ## the defenders have been told, and have sent what they can
+	var landed := false      ## it is at its target
+	var hunts := false       ## the pilot has fired on it, and it remembers
+	var helps := 0           ## RELIEF: the attack it is on its way to meet
+
+const ATTACK := 0
+const RELIEF := 1
+const RETURN := 2
+const HUNT := 3              ## ships a fleet has sent after the pilot
+const DUG_IN := 2.2          ## what ships defending from their own stations are worth
+const POST_CAPITAL := 8.0    ## how much of a navy a capital draws, against a quiet system
+const POST_BORDER := 3.0     ## and a system next to somebody else's
 
 class War:
 	var a: int                 ## who started it
@@ -68,6 +84,11 @@ var yards_outside := false
 ## by the fighting and not yet seen to, how much each system's works are worth to
 ## whoever wants it, and the market's turn to plan what gets built.
 var raids: Array[Fleet] = []
+## Only in the game: fleets take real time to get anywhere, and a fight is not over
+## until one of them has got there (see Campaign, which moves them). Ships sent to
+## help and ships on their way home are columns.
+var marches := false
+var columns: Array[Fleet] = []
 var damaged: Array[int] = []
 var value := {}                ## star id -> worth of what stands there
 var plan := Callable()
@@ -818,6 +839,9 @@ func stage_war(at: int, turns := 8) -> Fleet:
 
 
 func _arrivals() -> void:
+	# Fleets that march are fought when they get there, not when the month says.
+	if marches:
+		return
 	var waiting: Array[Fleet] = []
 	for fleet in fleets:
 		if fleet.arrives > month:
@@ -832,7 +856,7 @@ func _battle(fleet: Fleet) -> void:
 	var s := map.stars[fleet.target]
 	# The war may be over, or the system may have changed hands on the way.
 	if not att.alive or s.owner < 0 or not att.wars.has(s.owner):
-		_come_home(fleet)
+		_disband(fleet, s.id, s.owner == att.id)
 		return
 	var def := factions[s.owner]
 	var w: War = att.wars[def.id]
@@ -850,6 +874,11 @@ func _battle(fleet: Fleet) -> void:
 	var hired := att.hired * 0.7 / att.wars.size()
 	var push := (fleet.ships + hired) * att.trait_of("attack") * far * agree_a * (1.0 + fleet.aid_att)
 	var guard := (def.ships + def.hired) * 0.7 / maxi(1, def.wars.size())
+	# Where fleets march, only what is really there can defend.
+	var there: Array[Warship] = []
+	if marches:
+		there = posted(def, s.id)
+		guard = Warship.total(there) * DUG_IN + def.hired * 0.7 / maxi(1, def.wars.size())
 	var hold := guard * def.trait_of("defence") * near * agree_d \
 			+ s.pop * 2.0 + (25.0 if s.id == def.capital else 0.0)
 	if not expands:
@@ -865,8 +894,14 @@ func _battle(fleet: Fleet) -> void:
 	var sunk := _sink(att, fleet.hulls, toll - from_hired)
 	fleet.ships = maxf(fleet.ships - sunk, 0.0)
 	att.away = maxf(att.away - sunk, 0.0)
-	_come_home(fleet)
-	_lose(def, size * (0.14 if won else 0.08))
+	if marches:
+		var toll_there := size * (0.14 if won else 0.08)
+		var hired_down := minf(def.hired, toll_there * 0.6)
+		def.hired -= hired_down
+		_sink_there(def, there, toll_there - hired_down)
+	else:
+		_lose(def, size * (0.14 if won else 0.08))
+	_disband(fleet, s.id, won)
 	if not won:
 		if fleet.aid_att > 0.0 or fleet.aid_def > 0.0:
 			_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.name, _mid(att)], s.id)
@@ -880,6 +915,10 @@ func _seize(att: Faction, def: Faction, s: GalaxyMap.Star) -> void:
 	if yards_outside and rng.randf() < 0.35:
 		damaged.append(s.id)
 		_log(1, "wreck", "A station at %s is wrecked in the fighting." % s.name, s.id)
+	# What is left of the defenders gets out, back to their capital.
+	var beaten: Array[Warship] = []
+	if marches:
+		beaten = posted(def, s.id)
 	s.owner = att.id
 	s.pop = maxf(0.5, s.pop * 0.75)
 	s.loyalty = 0.35
@@ -894,6 +933,8 @@ func _seize(att: Faction, def: Faction, s: GalaxyMap.Star) -> void:
 		_new_capital(def)
 	else:
 		_log(1, "taken", "%s take%s %s from %s." % [_the(att), _s(att), s.name, _mid(def)], s.id)
+	if not beaten.is_empty():
+		_retreat(def, beaten, s.id)
 
 
 ## A battle fought out ship by ship (see Battle): no dice, the winner is known and the
@@ -902,12 +943,16 @@ func settle(fleet: Fleet, attacker_won: bool) -> void:
 	var att := factions[fleet.faction]
 	var s := map.stars[fleet.target]
 	var waiting: Array[Fleet] = []
+	var over: Array[Fleet] = []
 	for other in fleets:
-		if other.target == s.id:
-			_come_home(other)
+		# Where fleets march, one still on its way comes on.
+		if other.target == s.id and (not marches or other == fleet or other.landed):
+			over.append(other)
 		else:
 			waiting.append(other)
 	fleets = waiting
+	for other in over:
+		_disband(other, s.id, attacker_won == (other.faction == att.id))
 	if not att.alive or s.owner < 0 or not att.wars.has(s.owner):
 		return
 	var def := factions[s.owner]
@@ -915,6 +960,127 @@ func settle(fleet: Fleet, attacker_won: bool) -> void:
 		_seize(att, def, s)
 	else:
 		_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.name, _mid(att)], s.id)
+
+
+## A fleet's business at `at` is over. Where fleets march, the winners stay where
+## they are and the beaten have to fly all the way back.
+func _disband(fleet: Fleet, at: int, stays: bool) -> void:
+	if not marches:
+		_come_home(fleet)
+	elif stays and map.stars[at].owner >= 0:
+		for s: Warship in fleet.hulls:
+			s.post = at
+		_come_home(fleet)
+	else:
+		march_home(factions[fleet.faction], fleet.hulls, at, fleet.from)
+		fleet.hulls = []
+		fleet.ships = 0.0
+
+
+## Ships already out on their way back from `from` to `to`.
+func march_home(f: Faction, hulls: Array[Warship], from: int, to: int) -> void:
+	if hulls.is_empty():
+		return
+	if map.stars[to].owner != f.id:
+		to = f.capital
+	var column := Fleet.new()
+	column.kind = RETURN
+	column.faction = f.id
+	column.from = from
+	column.target = to
+	column.left = month
+	column.arrives = month + 1
+	column.hulls = hulls
+	column.ships = Warship.total(hulls)
+	fleet_no += 1
+	column.id = fleet_no
+	columns.append(column)
+
+
+## Ships of the home navy pulling out of a system they have lost.
+func _retreat(f: Faction, hulls: Array[Warship], from: int) -> void:
+	muster(f, hulls)
+	march_home(f, hulls, from, f.capital)
+
+
+## Takes these ships out of the home navy, to go somewhere.
+func muster(f: Faction, hulls: Array[Warship]) -> void:
+	var going := {}
+	for s: Warship in hulls:
+		going[s] = true
+	var kept: Array[Warship] = []
+	for s: Warship in f.navy:
+		if not going.has(s):
+			kept.append(s)
+	f.navy = kept
+	var worth := Warship.total(hulls)
+	f.ships = maxf(f.ships - worth, 0.0)
+	f.away += worth
+
+
+## -- where the home navy keeps watch --------------------------------------------
+
+## Every ship at home is somewhere. Any that is nowhere, or in a system its power no
+## longer holds, is given the post that has fewest for what it is worth: the capital
+## first, then the borders, then the rest.
+func post_ships(f: Faction) -> void:
+	var lost_posts: Array[Warship] = []
+	for s: Warship in f.navy:
+		if s.post < 0 or map.stars[s.post].owner != f.id:
+			lost_posts.append(s)
+	if lost_posts.is_empty():
+		return
+	var weight := {}
+	var count := {}
+	for star in map.stars:
+		if star.owner == f.id:
+			weight[star.id] = POST_CAPITAL if star.id == f.capital else 1.0
+			if star.id != f.capital and star.links.any(func(l: int) -> bool: return map.stars[l].owner >= 0 and map.stars[l].owner != f.id):
+				weight[star.id] = POST_BORDER
+			count[star.id] = 0
+	if weight.is_empty():
+		return
+	for s: Warship in f.navy:
+		if count.has(s.post):
+			count[s.post] += 1
+	# Big ships first, so that they are shared out evenly.
+	lost_posts.sort_custom(func(a: Warship, b: Warship) -> bool:
+		return a.id < b.id if a.kind == b.kind else a.kind > b.kind)
+	for s: Warship in lost_posts:
+		var best := -1
+		var least := INF
+		for id: int in weight:
+			var crowd: float = (count[id] + 1) / weight[id]
+			if crowd < least:
+				least = crowd
+				best = id
+		s.post = best
+		count[best] += 1
+
+
+## The ships of a power's home navy that are in this system.
+func posted(f: Faction, at: int) -> Array[Warship]:
+	post_ships(f)
+	var out: Array[Warship] = []
+	for s: Warship in f.navy:
+		if s.post == at:
+			out.append(s)
+	return out
+
+
+## Losses among the ships in one place, which come out of the home navy.
+func _sink_there(f: Faction, there: Array[Warship], amount: float) -> void:
+	var left := there.duplicate() as Array[Warship]
+	var gone := _sink(f, left, amount)
+	if gone <= 0.0:
+		return
+	var still := {}
+	for s: Warship in left:
+		still[s] = true
+	for s: Warship in there:
+		if not still.has(s):
+			f.navy.erase(s)
+	f.ships = maxf(f.ships - gone, 0.0)
 
 
 func _lose(f: Faction, amount: float) -> void:
@@ -1296,7 +1462,8 @@ func top_share() -> float:
 const FACTION_KEYS := ["id", "name", "culture", "capital", "money", "ships", "hired", "away",
 	"hunger", "alive", "parent", "founded", "peak", "supply", "points", "built", "lost", "trade"]
 const WAR_KEYS := ["a", "b", "since", "taken_by_a", "taken_by_b", "cause", "prize"]
-const FLEET_KEYS := ["faction", "target", "from", "left", "arrives", "ships", "id", "aid_att", "aid_def"]
+const FLEET_KEYS := ["faction", "target", "from", "left", "arrives", "ships", "id", "aid_att", "aid_def",
+	"kind", "out", "land", "called", "landed", "hunts", "helps"]
 
 
 static func _take(thing: Object, keys: Array) -> Array:
@@ -1322,7 +1489,9 @@ func to_state() -> Dictionary:
 				seen[w] = true
 				wars.append(_take(w, WAR_KEYS))
 	return {"colonies": colonies.duplicate(true), "month": month, "fleet_no": fleet_no, "ship_no": ship_no,
-		"scale": Warship.SCALE,
+		"scale": Warship.SCALE, "stride": 5,
+		"columns": columns.map(func(x: Fleet) -> Array: return _take(x, FLEET_KEYS)),
+		"column_hulls": columns.map(func(x: Fleet) -> PackedInt32Array: return Warship.pack(x.hulls)),
 		"navies": factions.map(func(f: Faction) -> PackedInt32Array: return Warship.pack(f.navy)),
 		"hulls": fleets.map(func(x: Fleet) -> PackedInt32Array: return Warship.pack(x.hulls)), "rng": rng.state, "changed": changed_hands, "powers": powers, "wars": wars,
 		"fleets": fleets.map(func(x: Fleet) -> Array: return _take(x, FLEET_KEYS)),
@@ -1340,10 +1509,10 @@ func _man_from(state: Dictionary) -> void:
 	ship_no = state.get("ship_no", 0)
 	if state.has("navies"):
 		for i in factions.size():
-			factions[i].navy = Warship.unpack(state.navies[i])
+			factions[i].navy = Warship.unpack(state.navies[i], state.get("stride", 4))
 			factions[i].ships = Warship.total(factions[i].navy)
 		for i in fleets.size():
-			fleets[i].hulls = Warship.unpack(state.hulls[i])
+			fleets[i].hulls = Warship.unpack(state.hulls[i], state.get("stride", 4))
 		return
 	for f in factions:
 		var had := f.ships + f.hired
@@ -1429,8 +1598,14 @@ func from_state(state: Dictionary) -> void:
 	for i in state.get("raids", []).size():
 		var raid := Fleet.new()
 		_give(raid, FLEET_KEYS, state.raids[i])
-		raid.hulls = Warship.unpack(state.raiders[i])
+		raid.hulls = Warship.unpack(state.raiders[i], state.get("stride", 4))
 		raids.append(raid)
+	columns.clear()
+	for i in state.get("columns", []).size():
+		var column := Fleet.new()
+		_give(column, FLEET_KEYS, state.columns[i])
+		column.hulls = Warship.unpack(state.column_hulls[i], state.get("stride", 4))
+		columns.append(column)
 	_upgrade_navies(state)
 	for i in map.stars.size():
 		var star := map.stars[i]

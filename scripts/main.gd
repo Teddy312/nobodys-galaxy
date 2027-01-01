@@ -28,6 +28,7 @@ var _towing := false
 ## Pirates keep their distance from the two places.
 const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0, "gate": 1500.0}
 const GATE_GUARD := 2             ## guard boats at each gate of a held system
+const ALONG_REACH := 9000.0      ## as near a travelling fleet as counts as flying with it
 const GATE_CATCH := 70.0         ## fly this close to the middle of the ring to go through
 const SCOOP_RATE := 4.0          ## light years of fuel a second
 const CHARGE_TIME := 10.0   ## seconds the jump drive takes to spool up
@@ -55,6 +56,9 @@ var meeting: Trade.Hauler        ## the hauler the player has come to
 var front := {}                  ## the war fleets in this system, as History tells them
 var fighting_for := {}           ## the fight you are in the middle of
 var war_zone: WarZone            ## the war going on all over this system
+var _fleet_sites := {}           ## site name -> true: travelling fleets in this system
+var _seen_fleets := {}           ## fleet number -> true: those already told of here
+var _hunt_wait := 8.0            ## seconds until the hunters show up
 var _main_fight := -1            ## the one of its fights the sites call "front"
 var _war_sites := {}             ## site name -> which fight it is
 var _war_grace := 0.0            ## after losing a ship, time to get clear
@@ -99,7 +103,7 @@ var _screen := TextureRect.new()
 
 
 func _ready() -> void:
-	combat.grand_entry = true
+	combat.grand_entry = false
 	add_child(sound)
 	tuning.apply(flight)
 	_volumes()
@@ -802,6 +806,11 @@ func _dress_system() -> void:
 	hop.stop()
 	_holder = atlas.holder(economy.system)
 	history.witness(economy.system)
+	_fleet_sites = {}
+	_seen_fleets = {}
+	if not history.campaign.follow(economy.system):
+		combat.say("THEY HAVE LOST YOU", 5.0)
+	_hunt_wait = 8.0
 	_update_war()
 	_sync_port(true)
 	_show_fleets()
@@ -944,7 +953,7 @@ func _update_war() -> void:
 	var had: int = front.get("id", -1)
 	_read_war()
 	var live: Array = []
-	for f: Dictionary in history.fronts(economy.clock):
+	for f: Dictionary in history.massing(economy.clock):
 		live.append(f.id)
 	# A fight you are in the middle of is not taken from under you.
 	if combat.battle:
@@ -958,6 +967,8 @@ func _update_war() -> void:
 	_lay_war()
 	_show_fleets()
 	_offer_contracts()
+	_warn()
+	_fly_along()
 
 
 ## Tells the fighting here who is at war with whom, and where there is to attack.
@@ -1036,7 +1047,9 @@ func _offer_contracts() -> void:
 	var offers: Array[Economy.Job] = []
 	var near: Array = []
 	var fronts := history.fronts(economy.clock)
-	for f: Dictionary in fronts:
+	for f: Dictionary in history.massing(economy.clock):
+		if not _known_fleet(f.id):
+			continue
 		if f.aided or (f.att != holder and f.def != holder) or economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "WAR" and j.serial == f.id):
 			continue
 		var far := history.hops(economy.system, f.star)
@@ -1047,7 +1060,9 @@ func _offer_contracts() -> void:
 		var f: Dictionary = row[1]
 		# Keep the one already on the list, so what is on screen does not change.
 		var kept: Array = economy.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "WAR" and j.serial == f.id and j.size == holder and j.from == economy.port)
-		offers.append(kept[0] if not kept.is_empty() else economy.contract(f.id, holder, side_name(holder), f.star, atlas.star(f.star).name.to_upper(), row[0]))
+		var offer: Economy.Job = kept[0] if not kept.is_empty() else economy.contract(f.id, holder, side_name(holder), f.star, atlas.star(f.star).name.to_upper(), row[0])
+		offer.gather = _gathering(f.id, holder)
+		offers.append(offer)
 	if holder >= 0:
 		var foes: Array = history.sim.factions[holder].wars.keys()
 		foes.sort()
@@ -1175,12 +1190,20 @@ func _open_war(a: Dictionary, at: Vector3) -> void:
 		across = Vector3.RIGHT
 	combat.open_battle(at, across, [history.sim.factions[zone.att].culture, history.sim.factions[zone.holder].culture],
 		[a.att.duplicate(), a.def.duplicate()], a.reserves.duplicate(true))
+	# Whoever is beaten makes for the gate that leads home.
+	var attackers := history.campaign.fleet(zone.fleet) if zone.siege else null
+	combat.fight.exits = [_way_out(zone.att, attackers.from if attackers != null else -1, at), _way_out(zone.holder, -1, at)]
 	if (a.kind == "assault" or a.kind == "storm") and docking.system.places.has(a.place):
 		var aim := docking.system.local(a.place)
 		if StarSystem.hangar(a.place):
 			aim += Docking.MOUTH_AT + Vector3(0, 0, 40)
 		combat.fight.besiege(aim)
 	sound.play("warning")
+	# Fire on a fleet on its way and it knows you when you meet again.
+	if attackers != null and attackers.hunts:
+		combat.say("THE FLEET REMEMBERS YOU", 5.0)
+		war_join(2)
+		return
 	# A contract settles which side you are on, and so does having flown here before.
 	for job in economy.jobs:
 		if job.kind == "WAR" and job.serial == zone.fleet:
@@ -1208,9 +1231,6 @@ func _account() -> void:
 			down[row[0] - 1][row[1]] += 1
 		fight.losses.clear()
 		war_zone.lose(fighting_for.action, down[0], down[1])
-	if fight.arrived[0] != [0, 0, 0] and not fighting_for.has("reinforced"):
-		fighting_for["reinforced"] = true
-		history.reinforce(fighting_for.id, fight.arrived[0])
 	if fight.decided == 0 or fighting_for.has("settled"):
 		return
 	fighting_for["settled"] = true
@@ -1597,8 +1617,12 @@ func _sync_port(instant := false) -> void:
 func _show_fleets() -> void:
 	var rows: Array = []
 	var box := docking.shape().bounds
+	var sites := {}
 	_post()
 	for row: Dictionary in history.present(economy.system, atlas):
+		if row.has("fleet"):
+			rows.append(_travelling(row, sites))
+			continue
 		var fleet := {"faction": history.sim.factions[row.power].culture, "force": row.force}
 		if row.next >= 0 and docking.system.places.has("gate:%d" % row.next):
 			var gate := docking.system.local("gate:%d" % row.next)
@@ -1615,6 +1639,7 @@ func _show_fleets() -> void:
 			fleet.force = [0, 0, 0]
 			fleet.ships = _guard_ships(row.power)
 		rows.append(fleet)
+	_lay_fleets(sites)
 	# The besiegers stand off where the station can see them, until they come in.
 	if not front.is_empty() and war_zone.system == economy.system and war_zone.besieged() \
 			and not war_zone.actions().any(func(a: Dictionary) -> bool: return a.kind == "storm"):
@@ -1622,6 +1647,173 @@ func _show_fleets() -> void:
 		rows.append({"at": at, "heading": docking.mouth() - at,
 			"faction": history.sim.factions[front.att].culture, "force": front.att_ships})
 	combat.set_fleets(rows)
+
+
+const SEEN_SHIPS := [9, 3]          ## corvettes and big ships of a travelling fleet that can be fought
+const DRAWN := [30, 8, 4]           ## and how many more are drawn around them
+
+
+## A fleet passing through: a place you can fly to, by the gate it came in at and
+## then by the one it is making for. Returns its ships as a row for Combat.
+func _travelling(row: Dictionary, sites: Dictionary) -> Dictionary:
+	var system := docking.system
+	var back := "gate:%d" % row.prev
+	var ahead := "gate:%d" % row.next
+	# At its target it makes for the station.
+	if not system.places.has(ahead) or (row.target == economy.system and not row.gathering):
+		ahead = "kestrel"
+	if not system.places.has(back):
+		back = "kestrel" if ahead != "kestrel" else ahead
+	var by := back if row.frac < 0.5 and not row.gathering and back != ahead else ahead
+	var other := ahead if by == back else back
+	var name := "fleet:%d" % row.fleet
+	var toward := system.local(other) - system.local(by)
+	if by == ahead:
+		toward = -toward
+	toward = Vector3.FORWARD if toward.length() < 1.0 else toward.normalized()
+	var out := (toward if by == back else -toward) * 1500.0 + Vector3(0, 300, 0)
+	var what: String = ["FLEET", "RELIEF", "SHIPS GOING HOME"][row.kind]
+	sites[name] = [{"by": by, "offset": PackedFloat64Array([out.x, out.y, out.z])}, "%s %s" % [side_name(row.power), what]]
+	if not system.sites.has(name) or system.sites[name].by != by:
+		if system.anchor == name:
+			_shift(system.reframe("sun"))
+		system.sites[name] = sites[name][0]
+		StarSystem.NAMES[name] = sites[name][1]
+	if not _seen_fleets.has(row.fleet):
+		_seen_fleets[row.fleet] = true
+		if not row.gathering and row.frac < 0.25 and row.prev >= 0:
+			combat.say("%s HAS COME THROUGH A GATE" % sites[name][1], 5.0)
+	var fleet := history.campaign.fleet(row.fleet)
+	var ships: Array = []
+	var force: Array = row.force.duplicate()
+	var taken := [0, 0]
+	for ship: Warship in fleet.hulls:
+		var big := int(ship.kind > 0)
+		if taken[big] < SEEN_SHIPS[big]:
+			taken[big] += 1
+			force[ship.kind] -= 1
+			ships.append({"id": ship.id, "power": row.power, "size": ship.kind, "key": "", "march": row.fleet})
+	for kind in 3:
+		force[kind] = mini(force[kind], DRAWN[kind])
+	return {"faction": history.sim.factions[row.power].culture, "force": force, "ships": ships,
+		"at": system.local(name), "heading": toward, "round": 600.0}
+
+
+## Takes away the places of fleets that have moved on.
+func _lay_fleets(sites: Dictionary) -> void:
+	var system := docking.system
+	for name: String in _fleet_sites:
+		if sites.has(name):
+			continue
+		if system.anchor == name:
+			_shift(system.reframe("sun"))
+		system.sites.erase(name)
+		if cruise.target == name:
+			if cruise.active():
+				cruise.drop(flight)
+			cruise.target = "sun"
+		if economy.picked == name:
+			economy.picked = ""
+	_fleet_sites = sites
+
+
+## The direction from `at` to the gate a side leaves by: towards `home`, or towards
+## its capital. Zero if there is none.
+func _way_out(power: int, home: int, at: Vector3) -> Vector3:
+	var to: int = home if home >= 0 else history.sim.factions[power].capital
+	if not atlas.settled(economy.system) or to == economy.system:
+		return Vector3.ZERO
+	var way := atlas.route(economy.system, to)
+	if way.is_empty() or not docking.system.places.has("gate:%d" % way[0]):
+		return Vector3.ZERO
+	return (docking.system.local("gate:%d" % way[0]) - at).normalized()
+
+
+## Whether a fleet is one there is word of: gathering, on its way or arrived.
+func _known_fleet(id: int) -> bool:
+	var fleet := history.campaign.fleet(id)
+	return fleet != null and fleet.out != 0.0 and economy.clock >= fleet.out - Campaign.GATHER
+
+
+## Where a side's ships for this fight are gathering, if they have not yet left.
+func _gathering(id: int, side: int) -> String:
+	for f: GalaxySim.Fleet in history.sim.fleets + history.sim.columns:
+		var ours := (f.id == id and f.faction == side) or (f.kind == GalaxySim.RELIEF and f.helps == id and f.faction == side)
+		if ours and f.from < history.sim.map.stars.size() and (economy.clock < f.out
+				or (f.kind == GalaxySim.RELIEF and history.campaign.where(f, economy.clock).prev < 0)):
+			return atlas.star(f.from).name.to_upper()
+	return ""
+
+
+## Word of a fleet setting out close by reaches you at once.
+func _warn() -> void:
+	for w: Dictionary in history.campaign.warnings:
+		var fleet := history.campaign.fleet(w.fleet)
+		if fleet == null or history.hops(economy.system, w.star) > 3:
+			continue
+		var minutes := maxi(roundi((fleet.land - economy.clock) / 60.0), 1)
+		combat.say("%s FLEET HEADING FOR %s. %d MIN" % [side_name(w.power),
+			"THIS SYSTEM" if w.star == economy.system else atlas.star(w.star).name.to_upper(), minutes], 6.0)
+		if w.star == economy.system:
+			sound.play("warning")
+	history.campaign.warnings.clear()
+
+
+## A war contract pays half as much again to a pilot who flew with the fleet.
+func _fly_along() -> void:
+	for job in economy.jobs:
+		if job.kind != "WAR" or job.along:
+			continue
+		for name: String in _fleet_sites:
+			var f := history.campaign.fleet(int(name.get_slice(":", 1)))
+			if f == null or f.faction != job.size or not (f.id == job.serial or (f.kind == GalaxySim.RELIEF and f.helps == job.serial)):
+				continue
+			if docked or economy.clock < f.out or flight.position.distance_to(docking.system.local(name)) < ALONG_REACH:
+				job.along = true
+				job.pay = roundi(job.pay * 1.5)
+				combat.say("FLYING WITH THE FLEET. PAY %d CR" % job.pay, 5.0)
+				break
+
+
+## Ships a fleet has sent after you turn up wherever you can be reached.
+func _hunt_step(delta: float) -> void:
+	var column := history.campaign.hunters()
+	if column == null or docked or combat.lost > 0.0 or combat.battle or cruise.cruising() or jumping > 0.0:
+		return
+	if combat.pirates.any(func(p: Combat.Pirate) -> bool: return p.march == column.id):
+		_hunt_wait = 20.0
+		return
+	_hunt_wait -= delta
+	if _hunt_wait > 0.0 or combat.fighting():
+		return
+	var power: Faction = history.sim.factions[column.faction]
+	combat.spawn_hunters(flight, power.culture, column.faction, column.id,
+		column.hulls.map(func(s: Warship) -> int: return s.id))
+	combat.say("%s HUNTERS ON YOUR TAIL" % side_name(column.faction), 5.0)
+	sound.play("warning")
+
+
+## You have fired on a fleet on its way.
+func _fire_on_fleet(p: Combat.Pirate) -> void:
+	var fleet := history.campaign.fleet(p.march)
+	if fleet == null or fleet.kind == GalaxySim.HUNT:
+		return
+	if p.charged:
+		return
+	if p.hits < Law.WARNING and p.alive():
+		combat.say("%s: CEASE FIRE!" % p.name)
+		return
+	var shown: Array = []
+	for other in combat.guards:
+		if other.march == p.march:
+			other.charged = true
+			shown.append(other.navy)
+	economy.law.like(p.faction, -10.0)
+	history.campaign.hunt(fleet, economy.system, shown)
+	_hunt_wait = 2.0
+	combat.say("%s FLEET: YOU WILL PAY FOR THAT" % side_name(fleet.faction), 5.0)
+	sound.play("warning")
+	save()
 
 
 ## The frigates and capital ships of a power that are on watch here. One that has
@@ -1998,6 +2190,7 @@ func _galaxy_step(delta := 0.0) -> void:
 			sound.play("warning")
 	if delta > 0.0 and jumping <= 0.0:
 		_war_step(delta)
+		_hunt_step(delta)
 	if docked:
 		_war_wait -= get_physics_process_delta_time()
 		if _war_wait <= 0.0:
@@ -2056,6 +2249,9 @@ func _volumes() -> void:
 
 ## Parked on a pad: the station menu opens, and the hangar carries on outside.
 func dock(at := "kestrel") -> void:
+	if history.campaign.hunters() != null:
+		history.campaign.call_off()
+		combat.say("THE HUNTERS GIVE UP", 4.0)
 	# The outpost is far off: measure from the place we are parking at.
 	_shift(docking.system.reframe(at))
 	if docking.system.on_ground(at):
@@ -2674,6 +2870,9 @@ func _offence(p: Combat.Pirate) -> void:
 		else:
 			economy.law.assault(p.faction)
 		combat.say("ASSAULT. BOUNTY %d CR" % economy.law.fine)
+	elif p.march >= 0:
+		_fire_on_fleet(p)
+		return
 	else:
 		# A guard ship gives fair warning before its guns come round.
 		if p.navy >= 0 and not p.charged and p.hits < Law.WARNING and p.alive():
@@ -2721,6 +2920,13 @@ func _shot_down(p: Combat.Pirate) -> void:
 		combat.say("%s DESTROYED. BOUNTY %d" % [p.name, economy.law.fine])
 		if yours:
 			_bounty(p.faction, 3)
+	elif p.march >= 0:
+		history.campaign.lose(p.march, p.navy)
+		economy.law.like(p.faction, -1.0)
+		combat.say("%s DESTROYED" % p.name)
+		if yours:
+			_bounty(p.power, p.size)
+		save()
 	elif p.navy >= 0:
 		history.lose_warship(p.power, p.navy)
 		economy.market.lose_local(p.key)
@@ -2828,6 +3034,7 @@ func _feel() -> void:
 				controls.damage.lose()
 				controls.flash = 1.5
 				Input.vibrate_handheld(400)
+				history.campaign.call_off()
 				flight.velocity = Vector3.ZERO
 				economy.lose_ship()
 				_towing = true
