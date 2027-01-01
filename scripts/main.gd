@@ -126,6 +126,11 @@ func _ready() -> void:
 	space.cruise = cruise
 	cruise.system = docking.system
 	layer.add_child(controls)
+	var sunlight := SunLight.new()
+	sunlight.controls = controls
+	sunlight.set_anchors_preset(Control.PRESET_FULL_RECT)
+	glare.light = sunlight
+	layer.add_child(sunlight)
 	hangar.combat = combat
 	hangar.docking = docking
 	hangar.launch_pressed.connect(launch)
