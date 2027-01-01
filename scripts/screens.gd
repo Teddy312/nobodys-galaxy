@@ -69,6 +69,8 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 		blips.append([p.position, Holo.GREEN, 3.0 + 2.0 * p.size])
 	for p in combat.neutrals:
 		blips.append([p.position, Holo.ORANGE, 3.0 + 2.0 * p.size])
+	for p in combat.guards:
+		blips.append([p.position, Holo.RED if p.charged else Holo.BLUE, (5.0 if p == combat.target else 3.0) + 2.0 * p.size])
 	for h: Dictionary in combat.hulls:
 		blips.append([h.position, Holo.ORANGE if h.side == 1 else Holo.BLUE, 3.0 + 2.0 * h.size])
 	for w: Dictionary in combat.wrecks:

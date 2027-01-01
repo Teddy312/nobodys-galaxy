@@ -257,7 +257,7 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 				_flash(event[1], Color(1.0, 0.45, 0.1, 0.9), 70.0, 8.0, 0.9)
 				_wave(event[1], 80.0, 0.55)
 
-	var flying: Array[Combat.Pirate] = combat.pirates + combat.allies + combat.neutrals + combat.wing
+	var flying: Array[Combat.Pirate] = combat.pirates + combat.allies + combat.neutrals + combat.wing + combat.guards
 	for p in _ships.keys():
 		if not flying.has(p):
 			_ships[p].queue_free()
