@@ -172,6 +172,8 @@ capital system.
   the drive charges. Turning away, coming under fire or a second tap stops it,
   and costs nothing. You arrive beside the sun. The map shows the reach of one
   jump as a ring, and plots a way through gates and jumps.
+- Looking toward a sun, its whole face blazes, long rays stream off it and its light
+  falls on the cockpit (`scripts/glare.gd`).
 - Orange, yellow and white suns give fuel: hang close and the ship scoops it up.
   Station mechanics sell it. Stuck with nowhere to scoop, call a tug from the map.
 - About 98% of stars can be reached. `tools/jumps/run.gd` measures it over 200 galaxies.
