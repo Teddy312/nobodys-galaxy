@@ -11,6 +11,8 @@ const AIM_TIME := 0.45      ## the same two for a tap out of the window, where t
 const AIM_SLOP := 54.0      ## thumb also steers and is rarely quite still
 const PLACE_REACH := 30.0   ## art pixels round a small or far off thing that still hit it
 const EDGE := 16            ## art pixels of picture mirrored past its edges, for when it moves
+const NEAR := 12.0          ## art pixels round a left hand control that are still its own
+const BAR := 4              ## art pixels: a canopy bar thinner than this hides nothing from a tap
 const LINE_UP := 0.1         ## radians off the star the drive will still start at
 const HOLD := 0.2            ## and how far the nose may wander while it winds up
 
@@ -75,6 +77,7 @@ var _drift_was_locked := false
 var _taps := {}             ## finger -> [where it landed, seconds down], for tapping what is outside
 const PLAIN_COCKPIT := preload("res://art/cockpit.png")
 var _art: Texture2D = PLAIN_COCKPIT
+var _pixels := {}           ## cockpit picture -> its pixels, to tell window from cockpit
 var _own_cockpit := ""
 var preview := ""           ## a cockpit the debug menu is showing instead of yours
 var hull_faction := -1      ## whose cockpit this is, or -1 for the first one
@@ -198,6 +201,7 @@ func tick(delta: float) -> void:
 
 func press(finger: int, at: Vector2) -> void:
 	var art := to_art(at)
+	var near := _near_control(art)
 	if tune_rect().grow(5).has_point(art):
 		sound.play("click")
 		tuning_open = not tuning_open
@@ -217,7 +221,7 @@ func press(finger: int, at: Vector2) -> void:
 				return
 	if jumping > 0.0 and (Cockpit.ARM_HIT.has_point(art) or Cockpit.CRUISE_HIT.has_point(art)):
 		return
-	if jump_shown() and Cockpit.JUMP_HIT.grow(3).has_point(art):
+	if jump_shown() and jump_hit().grow(3).has_point(art):
 		var no := jump_blocked()
 		if no == "" or charging > 0.0:
 			jump.call()
@@ -268,7 +272,7 @@ func press(finger: int, at: Vector2) -> void:
 		_drift_was_locked = drift_locked
 		drift_locked = false
 		flight.drifting = true
-	elif _throttle_finger < 0 and Cockpit.THROTTLE_HIT.has_point(art):
+	elif _throttle_finger < 0 and (near == "throttle" or Cockpit.THROTTLE_HIT.has_point(art)):
 		_throttle_finger = finger
 		_set_throttle(art.y)
 	elif armed and _on_monitor(Cockpit.RIGHT, art):
@@ -276,7 +280,7 @@ func press(finger: int, at: Vector2) -> void:
 		sound.play("target")
 	elif _on_monitor(Cockpit.RIGHT, art) and open_places.is_valid():
 		open_places.call()
-	elif _on_monitor(Cockpit.LEFT, art):
+	elif near == "pages" or _on_monitor(Cockpit.LEFT, art):
 		if armed:
 			_press_power(Cockpit.in_screen(Cockpit.LEFT, art).x)
 		elif _swipe_finger < 0:
@@ -284,9 +288,10 @@ func press(finger: int, at: Vector2) -> void:
 			_swipe_from = at.x
 			_swipe_y = at.y
 			_swipe_time = 0.0
-	elif art.y < 500.0 and (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE):
+	elif (_stick_finger >= 0 or art.x >= Cockpit.STEER_EDGE) and (art.y < 500.0 or through_window(at)):
 		_taps[finger] = [at, 0.0]
-	elif _stick_finger < 0 and art.x < Cockpit.STEER_EDGE:
+	# The joystick comes last: only a thumb that is on nothing else steers.
+	elif near == "" and _stick_finger < 0 and art.x < Cockpit.STEER_EDGE:
 		_taps[finger] = [at, 0.0]
 		_stick_finger = finger
 		_stick_origin = at
@@ -298,6 +303,55 @@ func _on_monitor(screen: Dictionary, art: Vector2) -> bool:
 	return Rect2(0, 0, screen.w, screen.h).grow(3).has_point(Cockpit.in_screen(screen, art))
 
 
+## The left hand control or glass a thumb is on, or just by, or "". Right on one
+## comes before near another.
+func _near_control(art: Vector2) -> String:
+	if Cockpit.THROTTLE_HIT.has_point(art):
+		return "throttle"
+	if _on_monitor(Cockpit.LEFT, art):
+		return "pages"
+	if Cockpit.THROTTLE_HIT.grow(NEAR).has_point(art):
+		return "throttle"
+	var left: Dictionary = Cockpit.LEFT
+	if Rect2(0, 0, left.w, left.h).grow(NEAR).has_point(Cockpit.in_screen(left, art)):
+		return "pages"
+	var radar: Dictionary = Cockpit.RADAR
+	if Rect2(0, 0, radar.w, radar.h).grow(NEAR).has_point(Cockpit.in_screen(radar, art)) \
+			or Cockpit.THROTTLE_READOUT.grow(NEAR).has_point(art):
+		return "glass"
+	return ""
+
+
+## Whether a point of the screen looks out through the window, with none of the
+## cockpit in the way. The picture is clear where the window is.
+func through_window(at: Vector2) -> bool:
+	var spot := Vector2i((_art_transform().affine_inverse() * at).floor())
+	if _clear(spot):
+		return true
+	return [Vector2i(BAR, 0), Vector2i(0, BAR)].any(func(way: Vector2i) -> bool:
+		return _clear(spot - way) and _clear(spot + way))
+
+
+func _clear(spot: Vector2i) -> bool:
+	if not _pixels.has(_art):
+		var image := _art.get_image()
+		if image.is_compressed():
+			image.decompress()
+		_pixels[_art] = image
+	var picture: Image = _pixels[_art]
+	var size_px := picture.get_size()
+	# Above the picture is roof; past its sides and bottom it carries on mirrored.
+	if spot.y < 0:
+		return false
+	if spot.x < 0:
+		spot.x = -1 - spot.x
+	elif spot.x >= size_px.x:
+		spot.x = 2 * size_px.x - 1 - spot.x
+	if spot.y >= size_px.y:
+		spot.y = 2 * size_px.y - 1 - spot.y
+	return picture.get_pixelv(spot.clamp(Vector2i.ZERO, size_px - Vector2i.ONE)).a < 0.5
+
+
 ## The cruise button is there whenever you are out flying and not coming in to dock.
 func cruise_shown() -> bool:
 	return cruise.active() or (docking.phase == Docking.Phase.FREE and not docking.inside and not docking.cleared)
@@ -305,7 +359,13 @@ func cruise_shown() -> bool:
 
 ## The jump button is there when the course goes on by drive.
 func jump_shown() -> bool:
-	return jump_ly > 0.0 and cruise_shown() and not cruise.active() and not docking.can_hail(flight)
+	if jump_ly <= 0.0 or not cruise_shown() or cruise.threading:
+		return false
+	return cruise.active() or not docking.can_hail(flight)
+
+
+func jump_hit() -> Rect2:
+	return Cockpit.CRUISE_JUMP_HIT if cruise.active() else Cockpit.JUMP_HIT
 
 
 ## Deep enough by a black hole that the jump would be thrown further.
@@ -447,12 +507,15 @@ func _draw_sides() -> void:
 ## A quick tap on a ship picks it as the target; on a station, gate, pod, planet,
 ## moon or the sun it becomes the course, as picking it from the list does.
 func _tap(at: Vector2) -> void:
+	if not through_window(at):
+		return
 	var best: Combat.Pirate = null
 	var best_distance := 45.0 * art_scale()
 	for p in combat.everyone():
 		var seen: Variant = _project(p.position)
 		if seen == null:
 			continue
+		var shown: Vector2 = seen
 		var apart := at.distance_to(seen)
 		# A big ship is tapped anywhere along its length.
 		if p.size > 0:
@@ -460,8 +523,9 @@ func _tap(at: Vector2) -> void:
 			var bow: Variant = _project(p.position + half)
 			var stern: Variant = _project(p.position - half)
 			if bow != null and stern != null:
-				apart = at.distance_to(Geometry2D.get_closest_point_to_segment(at, bow, stern))
-		if apart < best_distance:
+				shown = Geometry2D.get_closest_point_to_segment(at, bow, stern)
+				apart = at.distance_to(shown)
+		if apart < best_distance and through_window(shown):
 			best = p
 			best_distance = apart
 	var place := place_under(at, best_distance if best != null else INF)
@@ -480,6 +544,8 @@ func _tap(at: Vector2) -> void:
 ## The place seen under a point of the window, or "". Small things (stations, the gate,
 ## pods) must be nearer the point than `beat`; worlds are found only when nothing else is.
 func place_under(at: Vector2, beat := INF) -> String:
+	if not through_window(at):
+		return ""
 	var system := docking.system
 	var eye := space.eye
 	var found := ""
@@ -497,6 +563,9 @@ func place_under(at: Vector2, beat := INF) -> String:
 			if edge != null:
 				reach = maxf(reach, (seen as Vector2).distance_to(edge))
 		var off := at.distance_to(seen)
+		# A small thing behind the cockpit cannot be seen; a big station shows round it.
+		if reach <= PLACE_REACH * art_scale() and not through_window(seen):
+			continue
 		if off < reach and off < nearest:
 			found = place
 			nearest = off
@@ -510,6 +579,10 @@ func place_under(at: Vector2, beat := INF) -> String:
 		var to := system.local(body) - eye
 		var size := asin(minf(system.radius(body) / to.length(), 1.0))
 		var gap := to.length() - system.radius(body)
+		if size < slack:
+			var seen: Variant = _project(eye + to)
+			if seen == null or not through_window(seen):
+				continue
 		if ray.angle_to(to) <= maxf(size, slack) and gap < closest:
 			found = body
 			closest = gap
@@ -803,7 +876,7 @@ func _draw_hud() -> void:
 		Pixel.centred(self, Vector2(180, top_row() + 110), combat.message, 1, Holo.CREAM)
 		return
 	_draw_cruise()
-	if not combat.fighting() and not cruise.active():
+	if not combat.fighting() and (not cruise.active() or jump_shown()):
 		if jump_ly > 0.0 and course_text != "":
 			Pixel.centred(self, Vector2(180, top_row() + 174), course_text, 1, Holo.CYAN)
 		if economy.wild or jump_ly > 0.0:
@@ -811,15 +884,17 @@ func _draw_hud() -> void:
 			Pixel.centred(self, Vector2(180, top_row() + 186), "FUEL %d/%d" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
 	if jump_shown():
 		if charging > 0.0:
-			Pixel.centred(self, Vector2(180, top_row() + 132), "JUMP DRIVE CHARGING %d" % ceili(charging), 1, Holo.GREEN)
-			draw_rect(Rect2(120, top_row() + 139, 120, 5), Color(Holo.GREEN, 0.18))
-			draw_rect(Rect2(120, top_row() + 139, roundf(120.0 * (1.0 - charging / Main.CHARGE_TIME)), 5), Holo.GREEN)
-			_button(Cockpit.JUMP_HIT, "STOP DRIVE", Holo.ORANGE)
+			# Under the cruise lines, when the drive is running.
+			var low := 22.0 if cruise.active() else 0.0
+			Pixel.centred(self, Vector2(180, top_row() + 132 + low), "JUMP DRIVE CHARGING %d" % ceili(charging), 1, Holo.GREEN)
+			draw_rect(Rect2(120, top_row() + 139 + low, 120, 5), Color(Holo.GREEN, 0.18))
+			draw_rect(Rect2(120, top_row() + 139 + low, roundf(120.0 * (1.0 - charging / Main.CHARGE_TIME)), 5), Holo.GREEN)
+			_button(jump_hit(), "STOP DRIVE", Holo.ORANGE)
 		else:
 			if jump_blocked() == "LINE UP WITH THE STAR":
 				Pixel.centred(self, Vector2(180, top_row() + 162), "LINE UP WITH THE STAR", 1, Holo.CYAN)
 			var text := "SLING %d LY" % ceili(sling_ly) if slinging() else "JUMP %d LY" % ceili(jump_ly)
-			_button(Cockpit.JUMP_HIT, text, Holo.DIM if jump_blocked() != "" else Holo.ORANGE if slinging() else Holo.CYAN)
+			_button(jump_hit(), text, Holo.DIM if jump_blocked() != "" else Holo.ORANGE if slinging() else Holo.CYAN)
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
 		Pixel.centred(self, Vector2(180, top_row() + 158), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
@@ -878,6 +953,8 @@ func _draw_cruise() -> void:
 		Pixel.centred(self, Vector2(180, top_row() + 128), title, 1, Holo.CYAN)
 		if cruise.cruising():
 			var doing := "SLOWING FOR WHAT'S AHEAD" if cruise.doing == "SLOWING" else cruise.doing
+			if cruise.threading:
+				doing = "AUTOPILOT THROUGH THE GATE"
 			Pixel.centred(self, Vector2(180, top_row() + 140), doing, 1, Holo.LIGHT)
 	else:
 		var free := cruise_blocked() == ""
@@ -1012,7 +1089,7 @@ func _draw_pirates() -> void:
 		var seen: Variant = _project(p.position)
 		if seen != null:
 			var tint := Holo.GREEN if combat.joined != 0 else (Holo.ORANGE if p.side == 1 else Holo.CYAN)
-			var dot: float = 2.0 + 2.0 * p.size
+			var dot: float = 2.0 + 2.0 * p.size + (1.0 if p.gunship else 0.0)
 			draw_rect(Rect2(seen - Vector2(dot, dot) * s, Vector2(dot, dot) * 2.0 * s), Color(tint, 0.8), p.size == 0)
 	# Wrecks with something left to strip.
 	for w: Dictionary in combat.wrecks:

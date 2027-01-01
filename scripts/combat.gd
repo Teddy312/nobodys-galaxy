@@ -30,6 +30,20 @@ const ESCAPE_RANGE := 750.0
 const ARRIVE_AFTER := 3.0      ## seconds from first arming to the first pirates
 const NEXT_WAVE_AFTER := 8.0
 const RESPAWN_AFTER := 4.0
+## Size counts. Classes: small (fighters), medium (gunships), large (frigates) and
+## capital. What share of a gun gets through: [the shooter's class][the target's].
+enum Class { SMALL, MEDIUM, LARGE, CAPITAL }
+const ARMOUR := [[1.0, 0.7, 0.1, 0.06], [1.0, 1.0, 0.6, 0.25], [1.0, 1.0, 1.0, 0.6], [1.0, 1.0, 1.0, 1.0]]
+const GUNSHIP_SHIELD := 140.0
+const GUNSHIP_HULL := 300.0
+const GUNSHIP_PART := 60.0
+const GUNSHIP_SPEED := 0.8        ## of a fighter's
+const GUNSHIP_TURN := 0.7
+const GUNSHIP_RADIUS := 17.0
+const GUNSHIP_LENGTH := 44.0
+const GUNSHIP_DAMAGE := 2.5       ## a hit from its guns, against a fighter's
+const GUNSHIP_RECHARGE := 3.0     ## shield a second
+const GUNSHIP_WARNING := 6.0      ## seconds to think it over before one arrives
 const PREY_DAMAGE := 6.0       ## a hauler is big and takes a while to break up
 const RAIDERS := 3
 const PATROL_SHIELD := 80.0
@@ -69,6 +83,12 @@ class Pirate:
 	var wing_id := -1        ## the market's number for a ship of your wing
 	# The rest are for the war fleets (see Battle).
 	var size := 0            ## 0 fighter, 1 frigate, 2 capital ship
+	var gunship := false     ## a medium ship: flies like a fighter, takes far more killing
+	var full_part := 30.0
+	var provoked := false    ## a big ship that has lost parts to the pilot
+	var soak := 0.0          ## small-arms fire a big ship shrugs off, refilled each second
+	var main_wait := 4.0     ## seconds until its main gun is ready
+	var hold := 0.0          ## seconds it holds fire after jumping in
 	var mounts: Array = []   ## a big ship's turrets, engines and hangar
 	var aboard := 0          ## fighters still in its hangar
 	var launch_in := 0.0
@@ -84,7 +104,7 @@ class Pirate:
 		return parts["HULL"] > 0.0
 
 	func health(part: String) -> float:
-		var full := full_hull if part == "HULL" else 30.0
+		var full := full_hull if part == "HULL" else full_part
 		return parts[part] / full
 
 
@@ -99,6 +119,7 @@ class Shot:
 	var heavy := false          ## a big gun
 	var bombard := false        ## meant for a station
 	var wing := false           ## fired by one of your own ships
+	var huge := false           ## a main gun
 	var power := 1.0         ## of the gun it came from
 
 
@@ -148,6 +169,9 @@ var band: Pirates.Band        ## whose they are
 var gun_power := 1.0          ## from upgrades
 var shield_power := 1.0
 var taken := 1.0              ## share of a hit a hull this size feels
+var size_class := Class.SMALL ## of the ship you are flying
+var grand_entry := false      ## capital ships jump in a little after a battle is found
+var _gunship_due := false     ## the ambush on its way has a gunship in it
 ## The two guns, left and right: damage, seconds between shots and reach, against the usual.
 var guns: Array = [{"damage": 1.0, "every": 1.0, "reach": 1.0}, {"damage": 1.0, "every": 1.0, "reach": 1.0}]
 var message := ""
@@ -171,6 +195,22 @@ func say(text: String, seconds := 3.0) -> void:
 	_message_time = seconds
 
 
+static func class_of(p: Pirate) -> int:
+	if p.gunship:
+		return Class.MEDIUM
+	return [Class.SMALL, Class.LARGE, Class.CAPITAL][p.size]
+
+
+static func make_gunship(p: Pirate) -> void:
+	p.gunship = true
+	p.full_shield = GUNSHIP_SHIELD
+	p.shield = GUNSHIP_SHIELD
+	p.full_hull = GUNSHIP_HULL
+	p.full_part = GUNSHIP_PART
+	p.parts = {"HULL": GUNSHIP_HULL, "GUNS": GUNSHIP_PART, "ENGINES": GUNSHIP_PART}
+	p.radius = GUNSHIP_RADIUS
+
+
 ## Arming the first time draws the pirates in.
 func provoke() -> void:
 	if countdown < 0.0 and pirates.is_empty() and lost <= 0.0 and not battle:
@@ -183,8 +223,9 @@ func lie_in_wait(count: int, whose: Pirates.Band = null) -> bool:
 		return false
 	ambush = count
 	band = whose
-	countdown = ARRIVE_AFTER
-	say("CONTACTS! ARM OR RUN", ARRIVE_AFTER)
+	_gunship_due = whose != null and whose.has_gunship()
+	countdown = GUNSHIP_WARNING if _gunship_due else ARRIVE_AFTER
+	say("GUNSHIP AMONG THEM! ARM OR RUN" if _gunship_due else "CONTACTS! ARM OR RUN", countdown)
 	return true
 
 
@@ -333,6 +374,7 @@ func open_battle(at: Vector3, axis: Vector3, cultures: Array, forces: Array = [[
 	battle = true
 	war_at = at
 	fight = Battle.new(self, _rng.randi())
+	fight.staged = grand_entry
 	fight.open(at, axis.normalized(), cultures, forces, reserves)
 
 
@@ -521,6 +563,7 @@ func leave() -> void:
 	civilians.clear()
 	convoy = null
 	ambush = 0
+	_gunship_due = false
 	pirates.clear()
 	shots.clear()
 	missiles.clear()
@@ -558,7 +601,10 @@ func spawn_wave(flight: Flight) -> void:
 		p.cooldown = 2.0 + i * 0.7
 		if ambush > 0 and band != null and i < band.ships.size():
 			_crew(p, band, i)
+			if i == 0 and _gunship_due:
+				make_gunship(p)
 		pirates.append(p)
+	_gunship_due = false
 	target = pirates[0]
 	part = 0
 	say("%d PIRATES!" % count)
@@ -622,14 +668,23 @@ func aim_point(p: Pirate, from: Vector3, which := "") -> Vector3:
 
 
 ## Damage from the pilot or the wing to a point of a ship.
-func hit(p: Pirate, damage: float, at: Vector3, where: String) -> void:
-	p.by_you += damage
+## Missiles are heavy weapons: armour does not turn them.
+func hit(p: Pirate, damage: float, at: Vector3, where: String, missile := false) -> void:
+	var armour: float = 1.0 if missile else ARMOUR[size_class][class_of(p)]
 	if p.size == 0:
-		hurt(p, damage, where)
+		p.by_you += damage * armour
+		hurt(p, damage * armour, where)
 		return
-	var gone := fight.damage(p, damage, at)
+	# For a big ship what counts is the hull you really took off it.
+	var had: float = p.parts["HULL"]
+	var gone := fight.damage(p, damage, at, -1, armour)
+	p.by_you += had - p.parts["HULL"]
 	if gone != "":
 		say("%s DESTROYED" % gone, 2.0)
+		if not p.provoked:
+			p.provoked = true
+			p.main_wait = minf(p.main_wait, 2.0)
+			say("%s HAS SEEN YOU" % p.name, 3.0)
 
 
 ## The way a shot leaves the guns: straight ahead, or bent onto a pirate close to the nose.
@@ -815,6 +870,7 @@ func _fly_wing(p: Pirate, i: int, delta: float, flight: Flight) -> void:
 		s.victim = foe
 		s.position = p.position + p.forward * 8.0
 		s.velocity = (lead(s.position, foe.position, foe.velocity, PIRATE_SHOT_SPEED) - s.position).normalized() * PIRATE_SHOT_SPEED
+		s.damage *= ARMOUR[Class.SMALL][class_of(foe)] if foe.size == 0 else 1.0
 		s.life = 2.0
 		shots.append(s)
 		events.append(["pirate_shot", s.position])
@@ -861,6 +917,8 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 	var to := goal - p.position
 	var distance := to.length()
 	var engines: bool = p.parts["ENGINES"] > 0.0
+	if p.gunship:
+		p.shield = minf(p.shield + GUNSHIP_RECHARGE * delta, p.full_shield)
 	p.breaking -= delta
 	if distance < 70.0 and p.breaking <= 0.0:
 		p.breaking = 2.2
@@ -868,11 +926,11 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 	var wanted := p.away if p.breaking > 0.0 else to.normalized()
 	var angle := p.forward.angle_to(wanted)
 	if angle > 0.001:
-		var turn := PIRATE_TURN * (1.0 if engines else 0.3) * delta
+		var turn := PIRATE_TURN * (GUNSHIP_TURN if p.gunship else 1.0) * (1.0 if engines else 0.3) * delta
 		var axis := p.forward.cross(wanted)
 		axis = axis.normalized() if axis.length() > 0.001 else Vector3.UP
 		p.forward = p.forward.rotated(axis, minf(angle, turn)).normalized()
-	var speed := PIRATE_SPEED * (1.0 if engines else 0.15)
+	var speed := PIRATE_SPEED * (GUNSHIP_SPEED if p.gunship else 1.0) * (1.0 if engines else 0.15)
 	# Ones left far behind hurry back into the fight.
 	if engines and distance > 500.0 and ambush == 0 and not p.patrol and not p.raid:
 		speed *= 2.0
@@ -893,6 +951,9 @@ func _fly(p: Pirate, delta: float, flight: Flight, rocks: Array) -> void:
 		s.mine = false
 		s.position = p.position + p.forward * 8.0
 		s.victim = p.prey if chasing else null
+		if p.gunship:
+			s.damage *= GUNSHIP_DAMAGE
+			s.heavy = true
 		var spot := lead(s.position, goal, p.prey.velocity if chasing else flight.velocity, PIRATE_SHOT_SPEED)
 		spot += Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * distance * 0.018
 		s.velocity = (spot - s.position).normalized() * PIRATE_SHOT_SPEED
@@ -939,9 +1000,10 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 			elif v.size > 0:
 				var at: Variant = Battle.touches(v, from, s.position)
 				if at != null:
+					var had: float = v.parts["HULL"]
+					fight.damage(v, s.damage, at, -1, 1.0, not s.heavy)
 					if s.wing:
-						v.by_you += s.damage
-					fight.damage(v, s.damage, at)
+						v.by_you += had - v.parts["HULL"]
 					events.append(["spark", at, v])
 					spent = true
 			elif _crosses(from, s.position, v.position, v.radius):
@@ -981,7 +1043,7 @@ func _move_missiles(delta: float) -> void:
 		elif live and _crosses(from, m.position, m.target.position, m.target.radius + 2.0):
 			at = m.position
 		if at != null:
-			hit(m.target, MISSILE_DAMAGE * gun_power, at, m.part)
+			hit(m.target, MISSILE_DAMAGE * gun_power, at, m.part, true)
 			_struck(m.target, MISSILE_DAMAGE * gun_power)
 			events.append(["blast", m.position])
 		elif m.life > 0.0:

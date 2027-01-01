@@ -1,9 +1,11 @@
 ## Balance of a war battle: a simple pilot goes for whatever is nearest and fires,
 ## or nobody takes part at all.
-## Run with: godot --headless --path . -s tools/war/run.gd [-- runs]
+## Run with: godot --headless --path . -s tools/war/run.gd [-- runs [clever]]
+## "clever" keeps the pilot away from enemy big ships.
 extends SceneTree
 
 const DT := 1.0 / 30.0
+var clever := false
 ## [attackers, defenders] as [corvettes, frigates, capital ships].
 const SIZES := [[[12, 3, 2], [12, 3, 2]], [[6, 1, 0], [6, 1, 0]], [[45, 14, 9], [45, 14, 9]]]
 
@@ -11,6 +13,7 @@ const SIZES := [[[12, 3, 2], [12, 3, 2]], [[6, 1, 0], [6, 1, 0]], [[45, 14, 9], 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	var runs := int(args[0]) if not args.is_empty() else 150
+	clever = args.size() > 1
 	for size: Array in SIZES:
 		for side in [0, 1, 2]:
 			# The huge battle is slow to run; a few are enough to see that it ends.
@@ -48,7 +51,14 @@ func _fight(runs: int, side: int, size: Array) -> void:
 						wobble = Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
 					var spot := k.aim_point(k.target, f.position)
 					f.throttle = 0.5 if f.position.distance_to(spot) > 200.0 else 0.2
-					_aim(f, Combat.lead(f.position, spot, k.target.velocity, Combat.SHOT_SPEED), wobble)
+					var at := Combat.lead(f.position, spot, k.target.velocity, Combat.SHOT_SPEED)
+					# A sensible pilot keeps out from under the big ships' turrets.
+					if clever:
+						for p: Combat.Pirate in k.pirates:
+							if p.size > 0 and f.position.distance_to(p.position) < Battle.FLAK_REACH + 60.0:
+								at = f.position * 2.0 - p.position
+								f.throttle = 1.0
+					_aim(f, at, wobble)
 					if rng.randf() < 0.008:
 						k.launch(f)
 			f.step(DT)

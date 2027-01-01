@@ -292,9 +292,12 @@ func _free(flight: Flight) -> String:
 		if leaving:
 			traffic.release(pad)
 			pad = -1
-		leaving = false
 		cleared = false
 		return "exited"
+	# You are on your way out until the ship is clear of the door, or turns back in:
+	# any sooner and the field would take the leaving ship for one trying to get in.
+	if leaving and not inside and (not at_door or local.z <= -SHIP_SIZE or flight.velocity.z > 0.0):
+		leaving = false
 	if inside and cleared and StarSystem.hangar(cleared_for) and not leaving and local.z > shape().tunnel + 30.0:
 		_take(flight)
 		return "taken"

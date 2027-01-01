@@ -121,7 +121,7 @@ func _run_all() -> void:
 	var drift: Vector2 = art.call(Cockpit.DRIFT_HIT.get_center())
 	var arm: Vector2 = art.call(Cockpit.ARM_HIT.get_center())
 	var mid: Vector2 = art.call(Cockpit.on_screen(Cockpit.LEFT) * Vector2(46, 44))
-	var start: Vector2 = art.call(Vector2(110, 720))
+	var start: Vector2 = art.call(Vector2(160, 740))
 
 	c.press(0, start)
 	c.drag(0, start + Vector2(400, -400))
@@ -144,6 +144,26 @@ func _run_all() -> void:
 	c.drag(2, art.call(Vector2(40, 778)))
 	check(main.flight.throttle == 0.0, "throttle goes to zero")
 	c.release(2)
+	# The joystick comes after every control and panel, near misses too.
+	var page := c.page
+	for near: Vector2 in [Vector2(10, 700), Vector2(110, 735), Vector2(57, 670)]:
+		c.press(2, art.call(near))
+		check(c._throttle_finger == 2 and c._stick_finger < 0, "just by the throttle is the throttle (%s)" % near)
+		c.release(2)
+	c.press(2, art.call(Vector2(57, 700)))
+	c.press(0, art.call(Vector2(60, 720)))
+	check(c._stick_finger < 0, "a second thumb on the throttle does not steer")
+	c.release(0)
+	c.release(2)
+	c.press(2, art.call(Vector2(8, 630)))
+	check(c._swipe_finger == 2 and c._stick_finger < 0, "just by the left screen is the left screen")
+	c.release_all()
+	for glass: Vector2 in [Cockpit.on_screen(Cockpit.RADAR) * Vector2(44, 44), Cockpit.THROTTLE_READOUT.get_center()]:
+		c.press(2, art.call(glass))
+		check(c._stick_finger < 0, "the radar and readouts do not steer (%s)" % glass)
+		c.release(2)
+	c.page = page
+	main.flight.throttle = 0.0
 	c.press(0, art.call(c.tune_rect().get_center()))
 	c.press(0, art.call(c.plus_rect(0).get_center()))
 	check(is_equal_approx(main.flight.turn_speed, 1.8), "tuning panel changes the ship")
@@ -247,8 +267,10 @@ func _run_all() -> void:
 
 	await _test_feel(main, c)
 	_test_combat()
+	_test_size()
 	_test_battle()
 	_test_station_shape()
+	_test_leaving()
 	_test_ways_in()
 	_test_hub_docking()
 	_test_rings()
@@ -278,6 +300,7 @@ func _run_all() -> void:
 	await _test_orders(main, c)
 	await _test_travel(main)
 	await _test_cruise(main, c)
+	await _test_through(main, c)
 	await _test_debug(main, c)
 	await _test_history(main, c)
 	_test_fixed_stars()
@@ -323,6 +346,58 @@ func _watch(k: Combat, seconds: float) -> void:
 		k.events.clear()
 		if not k.battle:
 			return
+
+
+## Size counts: what a lone small ship can and cannot do to bigger ones.
+func _test_size() -> void:
+	var k := Combat.new(8)
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[1, 0, 0], [0, 1, 1]])
+	k.join(1)
+	var bigs := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size > 0)
+	for big: Combat.Pirate in bigs:
+		for i in 3000:
+			if i % 17 == 0:
+				big.soak = Battle.SOAK[big.size]
+			k.hit(big, 5.0 * 2.25, big.position + Vector3(0, 500, 0), "HULL")
+		check(big.parts["HULL"] == big.full_hull and big.shield == big.full_shield,
+			"one small fighter's guns never wear down a %s, however long they fire" % ["", "frigate", "capital ship"][big.size])
+	var ship: Combat.Pirate = bigs[0]
+	var turret := Battle.working(ship, Battle.TURRET, Vector3.ZERO)
+	for i in 100:
+		k.hit(ship, 5.0, Battle.mount_at(ship, turret), "GUNS")
+	check(turret.hp == 0.0 and ship.provoked and ship.parts["HULL"] == ship.full_hull, "but they can shoot off its turrets, and it notices")
+	var shield := ship.shield
+	k.hit(ship, Combat.MISSILE_DAMAGE, ship.position + Vector3(0, 500, 0), "HULL", true)
+	check(ship.shield < shield, "missiles get through to the shield")
+	k.size_class = Combat.Class.CAPITAL
+	var hull_before: float = ship.parts["HULL"]
+	ship.shield = 0.0
+	k.hit(ship, 100.0, ship.position + Vector3(0, 500, 0), "HULL")
+	check(ship.parts["HULL"] == hull_before - 100.0, "a big ship of your own hits with everything")
+
+	var gunship := Combat.Pirate.new()
+	Combat.make_gunship(gunship)
+	k = Combat.new(9)
+	k.hit(gunship, 100.0, Vector3.ZERO, "HULL")
+	check(is_equal_approx(gunship.shield, Combat.GUNSHIP_SHIELD - 100.0 * Combat.ARMOUR[0][1]), "a gunship's armour turns some of a fighter's fire")
+
+	k = Combat.new(10)
+	k.grand_entry = true
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[12, 1, 2], [4, 1, 0]])
+	check(k.war_ships().all(func(p: Combat.Pirate) -> bool: return p.size < 2) and k.war_ships().any(func(p: Combat.Pirate) -> bool: return p.gunship),
+		"capital ships are not there at first, and some of the fighters are gunships")
+	var f := Flight.new()
+	f.position = Vector3(0, 3000, 0)
+	var seen := false
+	var ran := false
+	for i in int((Battle.ENTRY_AT[0] + 1.0) * 30):
+		k.step(1.0 / 30.0, f, false, [2, 2, 2])
+		seen = seen or k.events.any(func(e: Array) -> bool: return e[0] == "capital")
+		ran = ran or k.war_ships().any(func(p: Combat.Pirate) -> bool: return p.side == 2 and p.size == 0 and p.fleeing)
+		k.events.clear()
+	var capitals := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size == 2)
+	check(seen and capitals.size() == 2 and capitals[0].hold > 0.0, "then they jump in, and take a moment to bring their guns up")
+	check(ran, "and the weaker side's small ships start to run")
 
 
 func _test_battle() -> void:
@@ -590,6 +665,30 @@ func _test_hub_docking() -> void:
 	check(all_parked, "the ship still sets down square on any pad, floor or ceiling")
 	check(tilt_leaving < 0.01, "taking off, it is level with the exit again (%.3f)" % tilt_leaving)
 	check(worst_jump < 0.05, "and rolls on and off the floor smoothly (%.3f rad in a frame)" % worst_jump)
+
+
+## Flying out of the door sets off no warning, at any speed; coming back uncleared does.
+func _test_leaving() -> void:
+	for speed: float in [1.0, 0.25, 0.05]:
+		var d := Docking.new()
+		var f := Flight.new()
+		d.park(f)
+		d.release(f)
+		var heard: Array = []
+		for i in 60 * 200:
+			d.traffic.ships.clear()
+			if d.phase == Docking.Phase.FREE:
+				f.throttle = speed
+				f.step(1.0 / 60.0)
+			var result := d.step(1.0 / 60.0, f)
+			if result in ["shut", "fast", "bumped", "exited"]:
+				heard.append(result)
+			if f.position.z - d.mouth().z < -60.0:
+				break
+		check(heard == ["exited"] and not d.leaving, "leaving at %d%% throttle sets off no warning (%s)" % [roundi(speed * 100.0), heard])
+		f.position = d.mouth() + Vector3(0, 0, -2.0)
+		f.velocity = Vector3(0, 0, 20)
+		check(d.step(1.0 / 60.0, f) == "shut", "and coming back uncleared is still turned away")
 
 
 func _test_station_shape() -> void:
@@ -1302,6 +1401,23 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	e.credits = 20000
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("SHIPYARD")))
 	check(h.page == "SHIPYARD" and page.view == "list", "the station has a shipyard")
+	check(StationMenu.BUTTONS.find("COMPANY") < 0, "the station menu has no COMPANY button")
+	check(row_of.call("crew", null) == Rect2(), "miners and traders are no longer sold apart")
+	# A second station is no hub: it sells ships only if it builds hulls.
+	var hub_port := e.port
+	e.port = "kestrel2"
+	var second: Market.Place = e.market.place(e.system, "kestrel2")
+	if second != null:
+		var works := second.works.duplicate()
+		second.works.clear()
+		check(not h.has_shipyard(), "a plain station has no shipyard")
+		second.works.append(7)
+		check(h.has_shipyard(), "a station with a hull yard has one")
+		second.works = works
+	e.port = "picket"
+	check(not h.has_shipyard(), "an outpost has no shipyard")
+	e.port = hub_port
+	check(h.has_shipyard(), "a hub has one")
 	tap_list.call(row_of.call("hull", 0).get_center())
 	check(page.view == "fit" and page.fit == Shipyard.STANDARD, "a hull opens at the standard fit")
 	tap.call(ShipyardPage.preset_rect(0))
@@ -1370,8 +1486,47 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	await process_frame
 	tap.call(StationMenu.LAUNCH_HIT)
 	check(h.page == "YOUR SHIP", "and BACK returns")
+	_test_captains(main)
 	main.restart()
 	check(main.economy.yard.fleet.is_empty(), "starting over leaves one ship")
+
+
+func _test_captains(main: Node) -> void:
+	var e: Economy = main.economy
+	var market := e.market
+	var yard: Shipyard = e.yard
+	e.credits = 50000
+	var courier := {"id": 90, "hull": 1, "faction": Law.LAWGIVER, "parts": Shipyard.preset(1, 0.0),
+		"system": e.system, "port": e.port, "damage": 100.0, "ammo": Combat.MISSILES, "ferry": 0.0}
+	yard.fleet.append(courier.duplicate(true))
+	var fighter := courier.duplicate(true)
+	fighter.merge({"id": 91, "hull": 0}, true)
+	yard.fleet.append(fighter)
+	check(yard.hire(e, 91).has("no"), "a fighter takes no trading captain")
+	var before := market.own_ships().size()
+	var out := yard.hire(e, 90)
+	check(out.has("ship") and market.own_ships().size() == before + 1 and e.credits == 50000 - Shipyard.CAPTAIN_FEE
+		and not yard.fleet.any(func(s: Dictionary) -> bool: return s.id == 90), "a courier takes a captain and leaves your ships")
+	if not out.has("ship"):
+		return
+	var ship: Market.Ship = out.ship
+	check(ship.hold == Shipyard.hold_of(courier) and ship.order == Market.Order.HOLD and ship.captain != "",
+		"it holds what the hull holds and waits for orders")
+	main.company_list.show_orders(ship.id)
+	check(main.company_list.order_list().size() == 9, "it can be told to mine or trade")
+	market.give(ship, Market.Order.MINE, e.system)
+	check(ship.job == Market.Job.MINER, "told to mine, it is a miner")
+	market.give(ship, Market.Order.AREA, e.system)
+	check(ship.job == Market.Job.FREIGHTER, "told to trade, it is a trader")
+	var kept := Market.new(main.atlas)
+	kept.unpack(market.pack())
+	var again: Market.Ship = kept.ships.get(ship.id)
+	check(again != null and again.hull.get("id", -1) == 90 and again.hold == ship.hold, "its hull is saved with it")
+	market.give(ship, Market.Order.HOLD)
+	var no := yard.lay_off(e, ship)
+	check(no == "" and market.own_ships().size() == before
+		and yard.fleet.any(func(s: Dictionary) -> bool: return s.id == 90), "paid off, it is yours to fly again (%s)" % no)
+	main.company_list.close()
 
 
 func _test_loop(main: Node, c: Controls) -> void:
@@ -1714,6 +1869,28 @@ func _test_taps(main: Node, c: Controls) -> void:
 	c.drag(3, middle + Vector2(200, 0))
 	c.release(3)
 	check(e.picked == "", "a drag only steers")
+	# Only through the window: the same world behind the cockpit cannot be tapped.
+	var console := c.to_canvas(Vector2(180, 700))
+	var pillar := c.to_canvas(Vector2(35, 300))
+	check(c.through_window(middle) and not c.through_window(console) and not c.through_window(pillar),
+		"the window is told from the cockpit")
+	for spot: Vector2 in [console, pillar]:
+		look.call(system.local(world))
+		var way: Vector3 = system.local(world) - f.position
+		f.basis = Basis(Quaternion(c._ray(spot).normalized(), way.normalized())) * f.basis
+		main.space.advance(f, 0.0)
+		var at: Variant = c._project(system.local(world))
+		check(at != null and (at as Vector2).distance_to(spot) < 40.0 and c.place_under(at) == "",
+			"a world behind the cockpit cannot be tapped (%s)" % c.to_art(spot))
+		e.picked = ""
+		c.press(3, at)
+		c.release(3)
+		check(e.picked == "", "and a tap there sets no course")
+	for name: String in DirAccess.get_files_at("res://art/cockpits"):
+		if name.ends_with(".png"):
+			c.try_cockpit("res://art/cockpits/" + name)
+			check(c.through_window(middle) and not c.through_window(console), "and in %s" % name)
+	c.try_cockpit("")
 	f.position = main.docking.picket() + Vector3(0, 0, 5000)
 	look.call(main.docking.picket())
 	e.picked = world
@@ -2132,8 +2309,8 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	main.cruise.engage(main.flight, "picket")
 	main.cruise.autopilot = true
 	_cruise_for(main, 4.0)
-	c.press(0, c.to_canvas(Vector2(110, 720)))
-	c.drag(0, c.to_canvas(Vector2(110, 720)) + Vector2(150, 0))
+	c.press(0, c.to_canvas(Vector2(160, 740)))
+	c.drag(0, c.to_canvas(Vector2(160, 740)) + Vector2(150, 0))
 	main._physics_process(1.0 / 60.0)
 	check(main.cruise.cruising() and not main.cruise.autopilot, "a drag takes the ship back from the autopilot")
 	c.release(0)
@@ -2705,6 +2882,91 @@ func _tap_node(view: SystemMap, name: String) -> void:
 
 
 ## Takes the next leg of the course: through a ring, or by lining up and running the drive.
+## Super cruise through a gate and out the other side, and a jump to a star without leaving it.
+func _test_through(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var home: int = main.economy.system
+	var next: int = atlas.gates(home)[0]
+	var ring := "gate:%d" % next
+	_home(main)
+	main.docking.traffic.ships.clear()
+
+	for steering: bool in [true, false]:
+		var name := "the autopilot" if steering else "flying by hand"
+		await main.restart()
+		_home(main)
+		main.docking.traffic.ships.clear()
+		main.set_course(next)
+		var system: StarSystem = main.docking.system
+		main._shift(system.reframe(ring))
+		var start: Vector3 = system.local(ring) + (system.local("kestrel") - system.local(ring)).normalized() * 400000.0
+		_free_at(main, start, system.local(ring))
+		main._shift(system.reframe(ring))
+		_free_at(main, system.local(ring) + (system.local("kestrel") - system.local(ring)).normalized() * 400000.0, system.local(ring))
+		main.cruise.engage(main.flight, main.economy.usual_course())
+		main.cruise.autopilot = steering
+		check(main.cruise.target == ring, "%s: the drive makes for the gate" % name)
+		var slowest := INF
+		var dropped := false
+		var fast := false
+		for i in 60 * 600:
+			main._physics_process(1.0 / 60.0)
+			main.combat.countdown = -1.0
+			fast = fast or main.cruise.speed > 2000.0
+			if fast and main.jumping <= 0.0:
+				slowest = minf(slowest, main.cruise.speed)
+				dropped = dropped or not main.cruise.active()
+			if main.jumping > 0.0:
+				break
+		check(main.jumping > 0.0 and not dropped, "%s: flown through the ring without dropping out" % name)
+		check(slowest >= Cruise.GATE_SPEED - 1.0, "%s: it only slows to %d" % [name, roundi(slowest)])
+		for i in int(Main.JUMP_TIME * 60) + 2:
+			main._physics_process(1.0 / 60.0)
+		check(main.economy.system == next and main.cruise.cruising() and main.cruise.autopilot == steering, "%s: still in super cruise on the other side" % name)
+		var after := INF
+		for i in 180:
+			main._physics_process(1.0 / 60.0)
+			after = minf(after, main.cruise.speed)
+		check(main.cruise.cruising() and main.jumping <= 0.0, "%s: and it stays on" % name)
+		check(after >= Cruise.GATE_SPEED - 1.0, "%s: without braking for the ring behind (%d)" % [name, roundi(after)])
+
+	# A jump by drive, from super cruise.
+	var from := -1
+	var to := -1
+	for a in atlas.stars:
+		if atlas.settled(a.id) or a.id == home:
+			continue
+		if from < 0:
+			from = a.id
+		elif atlas.distance(from, a.id) < Atlas.JUMP_MAX and atlas.distance(from, a.id) > 1.0 and not atlas.gates(from).has(a.id):
+			to = a.id
+			break
+	check(to >= 0, "two stars a jump apart")
+	await main.restart()
+	main.jump_to = from
+	main._by_gate = false
+	main._come_out()
+	main.economy.fuel = Economy.TANK
+	main.set_course(to)
+	var out := Vector3(0, 3.0e10, 0)
+	_free_at(main, out, out + c.jump_aim * 100.0)
+	main.cruise.engage(main.flight, "planet")
+	for i in 400:
+		main._physics_process(1.0 / 60.0)
+	check(main.cruise.cruising() and c.jump_shown(), "JUMP is there in super cruise")
+	main.flight.basis = Basis.looking_at(c.jump_aim)
+	_tap_art(c, Cockpit.CRUISE_JUMP_HIT)
+	check(main.charging > 0.0 and main.cruise.cruising(), "the drive spools up in super cruise")
+	for i in int(Main.CHARGE_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.jumping > 0.0, "and fires")
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.economy.system == to and not main.cruise.active(), "out of super cruise at the other star")
+
+
 func _jump(main: Node, by_gate: bool) -> void:
 	if not by_gate:
 		var at := Vector3(0, 0, -30000)
@@ -3483,6 +3745,8 @@ func _fly_out(main: Node) -> void:
 
 ## War: find the fighting, pick a side, win, get paid.
 func _war_fleets(main: Node) -> void:
+	# Every ship there from the start, so that a fight can be cleared at once.
+	main.combat.grand_entry = false
 	main.restart()
 	await process_frame
 	_home(main)
