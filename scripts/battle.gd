@@ -171,6 +171,26 @@ func ship(side: int, kind: int) -> Combat.Pirate:
 	return p
 
 
+## A warship on guard: the same ship as in a battle, on nobody's side.
+func guard(culture: int, kind: int) -> Combat.Pirate:
+	_cultures[0] = culture
+	var p := ship(1, kind)
+	p.side = 0
+	return p
+
+
+## A guard ship's turrets on the pilot, and its main gun once they have hurt it.
+func defend(p: Combat.Pirate, delta: float, flight: Flight) -> void:
+	_gunner = p
+	_turrets(p, delta, flight, true)
+	_main_gun(p, delta, flight, true)
+
+
+func wreck(p: Combat.Pirate) -> Dictionary:
+	return {"position": p.position, "velocity": p.velocity * 0.4 + Vector3(0, -1.5, 0), "forward": p.forward,
+		"size": p.size, "faction": p.faction, "loads": 1 if p.size == 1 else 3, "id": k.next_wreck()}
+
+
 static func basis_of(p: Combat.Pirate) -> Basis:
 	var up := Vector3.UP if absf(p.forward.y) < 0.99 else Vector3.RIGHT
 	return Basis.looking_at(p.forward, up)
@@ -763,5 +783,4 @@ func died(p: Combat.Pirate) -> void:
 		losses.append([p.side, 0])
 	p.aboard = 0
 	if p.size > 0:
-		k.wrecks.append({"position": p.position, "velocity": p.velocity * 0.4 + Vector3(0, -1.5, 0), "forward": p.forward,
-			"size": p.size, "faction": p.faction, "loads": 1 if p.size == 1 else 3, "id": k.next_wreck()})
+		k.wrecks.append(wreck(p))

@@ -1609,9 +1609,11 @@ func _show_fleets() -> void:
 			var far := Vector2(box.size.x, box.size.z).length() / 2.0 + GUARD_OUT
 			fleet.merge({"at": docking.mouth() + Vector3(box.get_center().x, box.end.y + GUARD_UP, box.get_center().z),
 				"heading": Vector3.FORWARD, "round": far})
-		# The corvettes of a guard are out there ship by ship (see _bustle_step).
+		# A guard is there ship by ship: its corvettes are flown (see _bustle_step),
+		# and its bigger ships can be fought where they are.
 		if row.next < 0:
-			fleet.force = [0, row.force[1], row.force[2]]
+			fleet.force = [0, 0, 0]
+			fleet.ships = _guard_ships(row.power)
 		rows.append(fleet)
 	# The besiegers stand off where the station can see them, until they come in.
 	if not front.is_empty() and war_zone.system == economy.system and war_zone.besieged() \
@@ -1620,6 +1622,23 @@ func _show_fleets() -> void:
 		rows.append({"at": at, "heading": docking.mouth() - at,
 			"faction": history.sim.factions[front.att].culture, "force": front.att_ships})
 	combat.set_fleets(rows)
+
+
+## The frigates and capital ships of a power that are on watch here. One that has
+## been lost leaves a place empty until the market has it replaced.
+func _guard_ships(power: int) -> Array:
+	var out: Array = []
+	var posted_here := history.garrison(power, economy.system)
+	for kind: int in [Warship.Kind.FRIGATE, Warship.Kind.CAPITAL]:
+		var ships := posted_here.filter(func(s: Warship) -> bool: return s.kind == kind)
+		var free: Array = []
+		for slot in ships.size():
+			var row := economy.market.local_ship(economy.system, "warship %d" % kind, slot, power)
+			if not row.is_empty():
+				free.append(row.key)
+		for i in free.size():
+			out.append({"id": ships[i].id, "power": power, "size": kind, "key": free[i]})
+	return out
 
 
 ## Scanning a world, or picking up a pod, while flying by hand.
@@ -2656,6 +2675,9 @@ func _offence(p: Combat.Pirate) -> void:
 			economy.law.assault(p.faction)
 		combat.say("ASSAULT. BOUNTY %d CR" % economy.law.fine)
 	else:
+		# A guard ship gives fair warning before its guns come round.
+		if p.navy >= 0 and not p.charged and p.hits < Law.WARNING and p.alive():
+			combat.say("%s: CEASE FIRE!" % p.name)
 		# Firing on the patrol ends the talking.
 		combat.hold_fire = false
 		if p.charged or (p.hits < Law.WARNING and p.alive()):
@@ -2699,6 +2721,14 @@ func _shot_down(p: Combat.Pirate) -> void:
 		combat.say("%s DESTROYED. BOUNTY %d" % [p.name, economy.law.fine])
 		if yours:
 			_bounty(p.faction, 3)
+	elif p.navy >= 0:
+		history.lose_warship(p.power, p.navy)
+		economy.market.lose_local(p.key)
+		economy.law.patrol_destroyed()
+		economy.offend(p.faction)
+		combat.say("%s DESTROYED. BOUNTY %d" % [p.name, economy.law.fine])
+		if yours:
+			_bounty(p.power, p.size)
 	elif p.patrol:
 		economy.law.patrol_destroyed()
 		patrol_due = PATROL_AGAIN
