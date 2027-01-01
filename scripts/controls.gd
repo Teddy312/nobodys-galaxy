@@ -528,7 +528,7 @@ func _ray(at: Vector2) -> Vector3:
 func _seen_places() -> Array:
 	var system := docking.system
 	var here: Array = system.sites.keys().filter(func(n: String) -> bool:
-		return n != "front" and n != "belt" and not n.begins_with("ring:"))
+		return not WarZone.war_site(n) and n != "belt" and not n.begins_with("ring:"))
 	if system.marked:
 		here.append("distress")
 	if not system.calls().is_empty():
@@ -914,7 +914,7 @@ func _place_at(place: String) -> Vector3:
 
 ## How close you get before the mark steps aside. A pod is small: keep it marked.
 func _mark_range(place: String) -> float:
-	if place == "front":
+	if WarZone.war_site(place):
 		return 1500.0
 	return 40.0 if docking.system.sites.has(place) else Docking.HAIL_RANGE
 

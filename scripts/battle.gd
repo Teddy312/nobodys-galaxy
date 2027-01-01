@@ -46,6 +46,9 @@ var decided := 0                      ## the winning side, once there is one
 var reserve := [[0, 0, 0], [0, 0, 0]] ## [corvettes, frigates, capital ships] that may yet come
 var arrived := [[0, 0, 0], [0, 0, 0]] ## and those that have
 var losses: Array = []                ## [side, kind] for every ship lost, until taken
+var bombarding := false               ## the attackers are firing on a station,
+var target := Vector3.ZERO            ## this one
+var _bombard_wait := 2.0
 
 var _start := [0.0, 0.0]
 var _calling := [-1.0, -1.0]
@@ -268,6 +271,37 @@ func step(delta: float, flight: Flight) -> void:
 			_turrets(p, delta, flight, enemy)
 			_launch(p, delta)
 	_leave(delta, side_ships)
+	if bombarding and decided == 0:
+		_bombard(delta, side_ships[1])
+
+
+## The attackers are after this station as much as its defenders.
+func besiege(at: Vector3) -> void:
+	bombarding = true
+	target = at
+
+
+## Every so often one of the attackers puts a heavy bolt into the station.
+func _bombard(delta: float, attackers: Array[Combat.Pirate]) -> void:
+	_bombard_wait -= delta
+	if _bombard_wait > 0.0 or attackers.is_empty():
+		return
+	var bigs := attackers.filter(func(p: Combat.Pirate) -> bool: return p.size > 0)
+	_bombard_wait = (0.5 if not bigs.is_empty() else 1.1) * _rng.randf_range(0.7, 1.4)
+	var from: Combat.Pirate = attackers[_rng.randi() % attackers.size()]
+	if not bigs.is_empty() and _rng.randf() < 0.7:
+		from = bigs[_rng.randi() % bigs.size()]
+	var s := Combat.Shot.new()
+	s.mine = false
+	s.bombard = true
+	s.heavy = true
+	s.damage = TURRET_DAMAGE[1]
+	s.position = from.position
+	var at := target + Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * 60.0
+	s.velocity = (at - s.position).normalized() * BOLT_SPEED
+	s.life = s.position.distance_to(at) / BOLT_SPEED + 0.3
+	k.shots.append(s)
+	k.events.append(["pirate_shot", s.position])
 
 
 ## Picks who to go for: near, already hurt, and set upon by friends.

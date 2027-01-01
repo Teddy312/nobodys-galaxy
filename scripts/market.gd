@@ -1339,6 +1339,25 @@ func _raid(ship: Ship) -> bool:
 	return true
 
 
+## A convoy in this system did not get through. True if there was one to lose.
+func raid_here(system: int) -> bool:
+	var loaded := visible(system).filter(func(s: Ship) -> bool:
+		return not s.mine and not s.held and s.state == Trade.State.ROUTE and s.load > 0)
+	if loaded.is_empty():
+		return false
+	var ship: Ship = loaded[_rng.randi() % loaded.size()]
+	take_cargo(ship)
+	lose(ship)
+	return true
+
+
+## A station has been hit hard in an attack: its works stand idle until it is mended.
+func battered(system: int, port: String) -> void:
+	var at := place(system, port)
+	if at != null:
+		at.damage = maxf(at.damage, 0.6)
+
+
 ## Raiders do not burn a cargo they can sell. A power raiding the system sends it home
 ## to its capital; pirates run it to the nearest den, or to whoever will not ask.
 func take_cargo(ship: Ship) -> Ship:
