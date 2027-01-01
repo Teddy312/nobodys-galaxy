@@ -156,6 +156,7 @@ var system := -1                 ## the star system you are in
 var course := -1                 ## the system you have set a course for
 var elsewhere := {}              ## system -> its market as you left it
 var dens := {}                   ## system -> true once someone has told you of its den
+var surveyed := {}               ## "system:world" -> true once you have read it for sites
 var history := {}                ## the galaxy's doings, as History packs them
 const TANK := 50.0               ## light years of fuel the jump drive holds
 const FUEL_PRICE := 2            ## credits for a light year of it
@@ -817,6 +818,39 @@ func salvage(size: int) -> String:
 	return "SALVAGED %d %s" % [count, GOODS[good][0]]
 
 
+## Takes what a site in the wild holds, and says what that was. "" leaves it there for
+## another visit, with no room in the hold for any of it.
+func search(kind: String, number: int) -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = number
+	var room := hold() - used()
+	match kind:
+		"RUIN":
+			var find: String = LOOT[rng.randi() % LOOT.size()][0]
+			loot.append(find)
+			return "%s IN THE RUINS" % find
+		"ORE":
+			var good := good_index("CRYSTALS" if rng.randf() < 0.3 else "ORE")
+			var count := mini(rng.randi_range(5, 8), room)
+			if count <= 0:
+				return ""
+			cargo[good] += count
+			return "MINED %d %s" % [count, GOODS[good][0]]
+		"HIDEOUT":
+			var money := rng.randi_range(8, 30) * 10
+			var good := good_index(["WEAPONS", "ELECTRONICS", "STIMS"][rng.randi() % 3])
+			var count := mini(rng.randi_range(2, 4), maxi(room, 0))
+			credits += money
+			cargo[good] += count
+			return "TOOK %d CR%s" % [money, "" if count == 0 else " AND %d %s" % [count, GOODS[good][0]]]
+	var found := salvage(1 + rng.randi() % 2)
+	if rng.randf() < 0.5:
+		var find: String = LOOT[rng.randi() % LOOT.size()][0]
+		loot.append(find)
+		found = "%s%s" % [find, "" if found == "" else ". " + found]
+	return found
+
+
 ## Contracts whose fleets have gone, or been fought over, are off.
 func drop_contracts(live: Array) -> void:
 	for job in jobs.duplicate():
@@ -1160,6 +1194,7 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "bookmarks", bookmarks)
 	cfg.set_value("galaxy", "scanned", scanned)
 	cfg.set_value("galaxy", "stripped", stripped)
+	cfg.set_value("galaxy", "surveyed", surveyed)
 	cfg.set_value("galaxy", "visited", visited)
 	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "follow", follow)
@@ -1198,6 +1233,7 @@ func load_save(path := SAVE_PATH) -> bool:
 	bookmarks = cfg.get_value("galaxy", "bookmarks", [])
 	scanned = cfg.get_value("galaxy", "scanned", {})
 	stripped = cfg.get_value("galaxy", "stripped", {})
+	surveyed = cfg.get_value("galaxy", "surveyed", {})
 	visited = cfg.get_value("galaxy", "visited", {})
 	# A save from before this was kept: you have at least been where you are.
 	if system >= 0:
@@ -1233,6 +1269,7 @@ func _move_house() -> void:
 	bookmarks = []
 	scanned = {}
 	stripped = {}
+	surveyed = {}
 	visited = {}
 	system = -1
 	star_seed = 0

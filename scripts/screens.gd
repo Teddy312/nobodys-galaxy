@@ -93,8 +93,9 @@ static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy,
 	var c := Vector2(size.x / 2.0, 46)
 	on.draw_arc(c, 15, 0, TAU, 24, Holo.ORANGE, 2)
 	on.draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Holo.ORANGE)
-	var distance := flight.position.distance_to(cruise.centre(to))
-	distance -= cruise.system.radius(to)
+	# For a place on the ground the drive makes for the sky over it: say how far the place is.
+	var at := cruise.system.local(to) if cruise.system.on_ground(to) else cruise.centre(to)
+	var distance := flight.position.distance_to(at) - cruise.system.radius(to)
 	label(on, size.y - 9, "", Controls.far(distance), size, Holo.ORANGE, Holo.CREAM)
 	if cruise.cruising():
 		Pixel.centred(on, Vector2(size.x / 2.0, 67), "ETA %dS" % ceili(cruise.eta(flight.position)), 1, Holo.CYAN)

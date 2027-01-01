@@ -39,6 +39,9 @@ const ANSWER_TIME := 10.0        ## how long they wait for you to pay
 const SCAN_TIME := 6.0           ## seconds of holding your nose on a world
 const SCAN_REACH := 1.25         ## how much further than cruise stops you a scan still works
 const SCAN_AIM := 0.8            ## radians the nose may wander off it
+const SEARCH_REACH := 150.0      ## metres from a site to search it
+const SEARCH_SPEED := 45.0       ## and no faster than this
+const SEARCH_TIME := 5.0
 const POD_REACH := 130.0
 const MEET := 2000.0             ## this close, a hauler in trouble becomes real
 const LEFT_BEHIND := 3500.0
@@ -66,6 +69,9 @@ var _surfaces := {}           ## world -> its land, for the system you are in
 var jumping := 0.0               ## seconds left in the gate tunnel
 var charging := 0.0              ## seconds left before the jump drive fires
 var _scan := 0.0                 ## how much of a black hole's readings are in
+var hop := Hop.new()             ## a long way across a world, under way
+var _survey := 0.0               ## how much of a world has been read for sites
+var _search := 0.0               ## and how much of a site has been searched
 var jump_to := -1
 const DEAD_STAR_ROOM := 3.0e8   ## a jump ends at least this far from a sun's middle
 var _by_gate := true             ## how the jump under way is made
@@ -169,6 +175,9 @@ func _ready() -> void:
 	place_list.closed.connect(func() -> void:
 		controls.map_open = false)
 	controls.pick_place = pick_place
+	controls.hopping = func() -> bool: return hop.active
+	controls.hop_to = hop_target
+	controls.hop_button = hop_button
 	controls.open_places = func() -> void: place_list.open(cruise.target if cruise.active() else economy.usual_course())
 	layer.add_child(place_list)
 	star_map.gps = func() -> int: return economy.gps_system()
@@ -401,7 +410,150 @@ func surface_of(body: String) -> Surface:
 	surface.setup(world, space.sky.soil(), painted)
 	surface.sun_way = system.turn(body).inverse() * system.offset_between("sun", body).normalized()
 	_surfaces[body] = surface
+	_lay_sites(body, surface)
 	return surface
+
+
+## What lies in the wild on a world, built into its ground.
+func _lay_sites(body: String, land: Surface) -> void:
+	if docking.system.hole:
+		return
+	var home: bool = economy.system == atlas.home() and body in ["planet", "moon"]
+	for site: Dictionary in Wild.on(economy.star_seed, economy.system, body, land, home):
+		var number := hash("%d %s" % [economy.system, site.name])
+		var high := maxf(land.height(site.dir), 2.0)
+		var built := Wild.build(site.kind, absi(number))
+		land.towns.append({"name": site.name, "wild": site.kind, "dir": site.dir, "height": high, "radius": Wild.RADIUS,
+			"frame": Ground.frame_at(site.dir), "node": built.node, "boxes": built.boxes})
+		StarSystem.NAMES[site.name] = Wild.NAMES[site.kind]
+
+
+## Puts what you know of on a world, and have not yet taken, where it can be made for.
+func _mark_sites(body: String) -> void:
+	if not economy.surveyed.has("%d:%s" % [economy.system, body]) or not docking.system.places.has(body):
+		return
+	var land := surface_of(body)
+	for town: Dictionary in land.towns:
+		if town.has("wild") and not economy.stripped.has("%d:%s" % [economy.system, town.name]):
+			docking.system.sites[town.name] = {"by": body, "ground": town.dir, "distance": land.radius + float(town.height)}
+			StarSystem.NAMES[town.name] = Wild.NAMES[town.wild]
+
+
+## Holding the nose on a world from close by reads it for anything worth going down for.
+func _survey_step(delta: float) -> void:
+	var system := docking.system
+	var body := ""
+	if not cruise.cruising() and combat.lost <= 0.0 and docking.phase == Docking.Phase.FREE and not system.hole \
+			and system.calls().all(func(n: String) -> bool:
+				return system.on_ground(n) or flight.position.distance_to(system.local(n)) > Landfall.BERTH):
+		for name: String in system.bodies():
+			if not Surface.solid(system.places[name]) or economy.surveyed.has("%d:%s" % [economy.system, name]):
+				continue
+			var to := system.local(name) - flight.position
+			if to.length() < system.radius(name) * 1.3 and flight.forward().angle_to(to) < SCAN_AIM \
+					and not economy.jobs.any(func(j: Economy.Job) -> bool:
+						return j.kind == "SCAN" and not j.done and j.system == economy.system and j.target == name):
+				body = name
+	if body == "":
+		_survey = 0.0
+		return
+	_survey += delta / SCAN_TIME
+	combat.say("READING %s %d%%" % [StarSystem.NAMES[body], floori(minf(_survey, 1.0) * 100.0)], 0.5)
+	if _survey < 1.0:
+		return
+	_survey = 0.0
+	economy.surveyed["%d:%s" % [economy.system, body]] = true
+	_mark_sites(body)
+	var found: Array = system.sites.keys().filter(func(n: String) -> bool: return n.begins_with("wild:%s:" % body))
+	if found.is_empty():
+		combat.say("NOTHING TO FIND ON %s" % StarSystem.NAMES[body], 4.0)
+	else:
+		# Point the way to the nearest, unless you are already going somewhere.
+		found.sort_custom(func(a: String, b: String) -> bool:
+			return flight.position.distance_to(system.local(a)) < flight.position.distance_to(system.local(b)))
+		if economy.picked == "":
+			economy.picked = found[0]
+			economy.goal_system = economy.system
+			economy.goal_place = found[0]
+		combat.say("ON %s: %s" % [StarSystem.NAMES[body],
+			", ".join(found.map(func(n: String) -> String: return StarSystem.NAMES[n]))], 5.0)
+	sound.play("cleared")
+	save()
+
+
+## Low and slow over a site, what it holds comes aboard.
+func _search_step(delta: float) -> void:
+	var land := space.landfall
+	if not land.active() or hop.active or combat.lost > 0.0 or docking.phase != Docking.Phase.FREE \
+			or flight.velocity.length() > SEARCH_SPEED:
+		_search = 0.0
+		return
+	var up := land.up_fixed()
+	for town: Dictionary in land.surface.towns:
+		var key := "%d:%s" % [economy.system, town.name]
+		if not town.has("wild") or economy.stripped.has(key) or up.distance_to(town.dir) * land.surface.radius > SEARCH_REACH \
+				or land.altitude() - float(town.height) > SEARCH_REACH:
+			continue
+		_search += delta / SEARCH_TIME
+		combat.say("SEARCHING THE %s %d%%" % [Wild.NAMES[town.wild], floori(minf(_search, 1.0) * 100.0)], 0.5)
+		if _search >= 1.0:
+			_search = 0.0
+			_take_site(town)
+		return
+	_search = 0.0
+
+
+func _take_site(town: Dictionary) -> void:
+	var name: String = town.name
+	var found := economy.search(town.wild, hash("%d goods %s" % [economy.system, name]))
+	if found == "":
+		combat.say("YOUR HOLD IS FULL", 3.0)
+		return
+	economy.stripped["%d:%s" % [economy.system, name]] = true
+	docking.system.sites.erase(name)
+	if cruise.target == name:
+		cruise.target = space.landfall.body
+	if economy.picked == name:
+		economy.picked = ""
+		_forget_goal()
+	combat.say(found, 5.0)
+	sound.play("cleared")
+	save()
+
+
+## The place on this world worth a hop: where you are headed, if it lies far round it.
+func hop_target() -> String:
+	var land := space.landfall
+	if not land.active() or cruise.active() or docking.phase != Docking.Phase.FREE:
+		return ""
+	var system := docking.system
+	var to := economy.usual_course()
+	if not system.on_ground(to) or system.world_of(to) != land.body:
+		return ""
+	return to if land.up_fixed().angle_to(system.ground_way(to)) * land.surface.radius > Hop.WORTH_IT else ""
+
+
+## Starts the hop, or calls off the one under way.
+func hop_button() -> void:
+	if hop.active:
+		hop.stop()
+		flight.velocity = Vector3.ZERO
+		flight.throttle = 0.0
+		combat.say("HOP CALLED OFF")
+		sound.play("click")
+		return
+	var to := hop_target()
+	if to == "":
+		return
+	if combat.fighting() or combat.countdown >= 0.0:
+		combat.say("PIRATES TOO CLOSE")
+		sound.play("deny")
+		return
+	controls.release_all()
+	controls.set_armed(false)
+	hop.start(space.landfall, to, docking.system.ground_way(to), docking.system.ground_high(to))
+	combat.say("CLIMBING FOR %s" % StarSystem.NAMES[to])
+	sound.play("launch")
 
 
 ## Dry ground near where the atlas put it.
@@ -482,6 +634,7 @@ func _dress_system() -> void:
 	economy.picked = goal if there else ""
 	docking.traffic.belong(owner, economy.system)
 	combat.forget()
+	hop.stop()
 	_holder = atlas.holder(economy.system)
 	history.witness(economy.system)
 	_update_war()
@@ -849,6 +1002,8 @@ func _place_pods() -> void:
 	for job in economy.jobs:
 		if job.kind == "FETCH" and not job.done and job.system == economy.system:
 			docking.system.set_site(job.pod(), job.target, job.serial, "CARGO POD")
+	for body: String in docking.system.places.keys():
+		_mark_sites(body)
 
 
 ## A job taken straight after loading a game used to be saved with no system, so it
@@ -1490,7 +1645,13 @@ func _physics_process(delta: float) -> void:
 	else:
 		_shift(docking.system.keep(flight.position, cruise.target if cruise.active() else ""))
 	var drive := ""
-	if not controls.tuning_open or not cruise.cruising():
+	if hop.active and not land.active():
+		hop.stop()
+	if hop.active:
+		if hop.step(delta, land, docking.system, flight):
+			combat.say("DOWN BY %s" % StarSystem.NAMES[hop.place])
+			sound.play("cleared")
+	elif not controls.tuning_open or not cruise.cruising():
 		drive = cruise.step(delta, flight)
 	if drive == "engaged":
 		sound.play("launch")
@@ -1501,9 +1662,10 @@ func _physics_process(delta: float) -> void:
 		if not docking.system.on_ground(cruise.target):
 			_reached(cruise.target)
 		_dropped("ARRIVING AT %s" % StarSystem.NAMES[cruise.target])
-	elif not cruise.cruising():
+	elif not cruise.cruising() and not hop.active:
 		flight.step(delta)
-	_fly_low(land)
+	if not hop.active:
+		_fly_low(land)
 	var bump := docking.step(delta, flight)
 	match bump:
 		"taken":
@@ -1547,6 +1709,8 @@ func _physics_process(delta: float) -> void:
 			controls.set_armed(false)
 			combat.leave()
 		combat.fade_message(delta)
+		_survey_step(delta)
+		_search_step(delta)
 		_jobs_step(delta)
 		_charge(delta)
 	elif not controls.tuning_open:
@@ -1563,6 +1727,8 @@ func _physics_process(delta: float) -> void:
 		_gate()
 		_scoop(delta)
 		_black_hole(delta)
+		_survey_step(delta)
+		_search_step(delta)
 		_jobs_step(delta)
 		_charge(delta)
 	_finished_jobs()

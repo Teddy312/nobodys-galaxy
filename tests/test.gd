@@ -287,6 +287,7 @@ func _run_all() -> void:
 	_test_sway(main, c)
 	_test_landfall(main, c)
 	_test_towns(main, c)
+	_test_wild(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -3708,4 +3709,85 @@ func _test_towns(main: Node, c: Controls) -> void:
 	var spot: Vector3 = (town.frame as Basis) * (box[0] as Vector3) + (town.dir as Vector3) * (land.surface.radius + town.height)
 	over = PackedFloat64Array([spot.x, spot.y, spot.z])
 	check(land.surface.floor_under(over) > town.height + (box[1] as Vector3).y, "a building holds a ship off its roof")
+	_home(main)
+
+
+## Sites in the wild: read a world to find them, hop to one and search it.
+func _test_wild(main: Node, c: Controls) -> void:
+	_home(main)
+	var system: StarSystem = main.docking.system
+	var docking: Docking = main.docking
+	var land: Landfall = main.space.landfall
+	var economy: Economy = main.economy
+	economy.surveyed = {}
+	economy.stripped = {}
+	economy.jobs.clear()
+	economy.picked = ""
+	economy.cargo.fill(0)
+	economy.loot.clear()
+	main._dress_system()
+	check(not system.sites.keys().any(func(n: String) -> bool: return n.begins_with("wild:")), "no site is known before a world is read")
+	var radius := system.radius("planet")
+	_free_at(main, Vector3.ZERO, Vector3.FORWARD)
+	var out := system.offset_between("sun", "planet").normalized()
+	main._shift(system.reframe("planet", out * radius * 1.2))
+	main.flight.position = Vector3.ZERO
+	main.flight.basis = Basis.looking_at(-out)
+	for i in 60 * 7:
+		main._physics_process(1.0 / 60.0)
+	var found: Array = system.sites.keys().filter(func(n: String) -> bool: return n.begins_with("wild:planet:"))
+	check(economy.surveyed.size() == 1 and found.size() >= 2, "holding the nose on a world finds what is down there (%d)" % found.size())
+	check(economy.picked in found and system.on_ground(economy.picked) and system.world_of(economy.picked) == "planet",
+		"and the course is set for the nearest")
+	var name: String = economy.picked
+	var before := system.absolute(name)
+	var day: float = main.today.call()
+	main.today = func() -> float: return day + 3600.0
+	main._physics_process(1.0 / 60.0)
+	check(system.absolute(name) != before, "a site goes round with its world")
+	main.today = func() -> float: return DAY
+	# Down near the ground, far round from it.
+	var way := system.turn("planet") * system.ground_way(name)
+	var off := way.rotated(way.cross(Vector3.UP).normalized(), 0.6)
+	main._shift(system.reframe("planet", off * radius * 1.02))
+	main.flight.position = Vector3.ZERO
+	for i in 3:
+		main._physics_process(1.0 / 60.0)
+	check(land.active() and main.hop_target() == name, "far round the world, a hop is offered")
+	c._press_cruise()
+	check(main.hop.active, "the cruise button starts it")
+	var held := true
+	var lowest := INF
+	var ticks := 0
+	while main.hop.active and ticks < 60 * 30:
+		main._physics_process(1.0 / 60.0)
+		held = held and land.active()
+		lowest = minf(lowest, land.above_ground())
+		ticks += 1
+	var high := system.ground_high(name)
+	var apart := land.up_fixed().angle_to(system.ground_way(name)) * land.surface.radius
+	check(not main.hop.active and held and lowest > 0.0, "it climbs over and comes down again in %d s" % (ticks / 60))
+	check(apart < 2000.0 and absf(land.altitude() - (high - land.surface.radius) - Hop.ABOVE) < 200.0, "just short of the site (%dM)" % roundi(apart))
+	check(main.flight.forward().angle_to(system.local(name) - main.flight.position) < 0.2, "facing it")
+	# Low and slow over it.
+	var spot := system.local(name) + land.up() * 60.0
+	main._shift(system.reframe("planet", system.turn("planet") * Vector3(land.fixed[0], land.fixed[1], land.fixed[2]) + spot))
+	main.flight.position = Vector3.ZERO
+	main.flight.velocity = Vector3.ZERO
+	main.flight.throttle = 0.0
+	var had := economy.credits + economy.used() + economy.loot.size() * 1000
+	for i in 60 * 7:
+		main.combat.leave()
+		main._physics_process(1.0 / 60.0)
+	check(not system.sites.has(name) and economy.stripped.size() == 1, "staying over a site searches it")
+	check(economy.credits + economy.used() + economy.loot.size() * 1000 > had, "and brings something aboard")
+	main._dress_system()
+	check(not system.sites.has(name) and system.sites.keys().any(func(n: String) -> bool: return n.begins_with("wild:planet:")),
+		"what is taken stays taken, and the rest stay known")
+	economy.cargo.fill(economy.hold())
+	check(economy.search("ORE", 1) == "", "with a full hold the ore stays where it is")
+	economy.cargo.fill(0)
+	economy.surveyed = {}
+	economy.stripped = {}
+	economy.picked = ""
 	_home(main)

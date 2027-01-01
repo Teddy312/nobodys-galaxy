@@ -40,7 +40,7 @@ var doing := ""              ## "ACCELERATING", "HOLDING", "BRAKING" or "SLOWING
 func centre(place: String) -> Vector3:
 	# A city or a camp is made for from straight above it, as high as the drive goes.
 	if system.on_ground(place):
-		var world: String = system.places[place].parent
+		var world := system.world_of(place)
 		var middle := system.local(world)
 		return middle + (system.local(place) - middle).normalized() * system.radius(world) * 1.05
 	# A station's lock covers the whole of it, from the door to the far end.

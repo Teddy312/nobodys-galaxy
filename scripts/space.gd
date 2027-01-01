@@ -536,7 +536,7 @@ func _show_pods(delta: float) -> void:
 			_pods[name].queue_free()
 			_pods.erase(name)
 	for name: String in sites:
-		if name == "front" or name == "belt" or name.begins_with("ring:"):
+		if name == "front" or name == "belt" or name.begins_with("ring:") or sites[name].has("ground"):
 			continue
 		if not _pods.has(name):
 			var pod := Node3D.new()
