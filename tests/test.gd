@@ -2655,8 +2655,11 @@ func _test_trade(main: Node, c: Controls) -> void:
 	main.economy.market._set_off(h, main.economy.system, "kestrel", main.economy.system, "picket")
 	h.duration = 0.5
 	main.economy.market._wake(h, main.economy.market.clock + 0.5)
-	for i in 60:
+	# Ships falling due take turns over the next ticks, so give this one its turn.
+	for i in 600:
 		main._physics_process(1.0 / 60.0)
+		if h.state != Trade.State.ROUTE:
+			break
 	check(main.economy.law.fine == Law.ASSAULT_FINE, "a hauler you only shot reports you when it gets in")
 
 	# Too late.
