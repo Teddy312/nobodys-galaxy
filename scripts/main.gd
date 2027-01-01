@@ -523,7 +523,7 @@ func _explore_step(delta: float) -> void:
 		var count := Explore.worlds(system.places).size()
 		var best := Explore.best(system.places)
 		economy.charts[economy.system] = {"best": best, "done": []}
-		var paid := _data("%s SYSTEM" % atlas.star(economy.system).name.to_upper(), count * Explore.PER_WORLD)
+		var paid := _data("%s SYSTEM" % atlas.star(economy.system).title().to_upper(), count * Explore.PER_WORLD)
 		if count == 0:
 			combat.say("NO WORLDS HERE. DATA: %d CR" % paid, 5.0)
 		else:
@@ -1047,7 +1047,7 @@ func _offer_contracts() -> void:
 		var f: Dictionary = row[1]
 		# Keep the one already on the list, so what is on screen does not change.
 		var kept: Array = economy.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "WAR" and j.serial == f.id and j.size == holder and j.from == economy.port)
-		offers.append(kept[0] if not kept.is_empty() else economy.contract(f.id, holder, side_name(holder), f.star, atlas.star(f.star).name.to_upper(), row[0]))
+		offers.append(kept[0] if not kept.is_empty() else economy.contract(f.id, holder, side_name(holder), f.star, atlas.star(f.star).title().to_upper(), row[0]))
 	if holder >= 0:
 		var foes: Array = history.sim.factions[holder].wars.keys()
 		foes.sort()
@@ -1067,7 +1067,7 @@ func _offer_contracts() -> void:
 				var kept: Array = economy.contracts.filter(func(j: Economy.Job) -> bool:
 					return j.kind == kind and j.good == foe and j.band == holder and j.from == economy.port and j.system == star)
 				offers.append(kept[0] if not kept.is_empty() else economy.war_work(kind, holder, foe, side_name(foe), star,
-					atlas.star(star).name.to_upper(), "front" if best <= 12 else economy.port, best if best <= 12 else 0))
+					atlas.star(star).title().to_upper(), "front" if best <= 12 else economy.port, best if best <= 12 else 0))
 	economy.contracts = offers
 
 
@@ -1711,7 +1711,7 @@ func _show_course() -> void:
 	economy.next_gate = "gate:%d" % path[0] if economy.by_gate else ""
 	if path.is_empty():
 		return
-	var name: String = atlas.star(path[0]).name.to_upper()
+	var name: String = atlas.star(path[0]).title().to_upper()
 	var legs := atlas.jumps_about(economy.system, economy.course) if atlas.long_way(economy.system, economy.course) else path.size()
 	if economy.by_gate:
 		controls.course_text = "GATE TO %s  (%d)" % [name, legs]
@@ -1832,7 +1832,7 @@ func _jump(by_gate: bool, to: int, slung := false, swallowed := false) -> void:
 		_end_meeting()
 	patrol_due = -1.0
 	_ambush_due = false
-	combat.say("SWALLOWED BY THE HOLE" if swallowed else "%s TO %s" % ["GATE TRANSIT" if by_gate else "SLINGSHOT" if slung else "JUMPING", atlas.star(jump_to).name.to_upper()], JUMP_TIME)
+	combat.say("SWALLOWED BY THE HOLE" if swallowed else "%s TO %s" % ["GATE TRANSIT" if by_gate else "SLINGSHOT" if slung else "JUMPING", atlas.star(jump_to).title().to_upper()], JUMP_TIME)
 	sound.play("launch")
 	Input.vibrate_handheld(200)
 
@@ -1877,7 +1877,7 @@ func _arrived() -> void:
 		fleets = ". FIGHTING HERE"
 	if docking.system.hole and docking.system.sites.keys().any(func(n: String) -> bool: return n.begins_with("wreck")):
 		fleets += ". WRECKS ON NAV"
-	combat.say("ARRIVED: %s%s" % [atlas.star(economy.system).name.to_upper(), fleets], 5.0)
+	combat.say("ARRIVED: %s%s" % [atlas.star(economy.system).title().to_upper(), fleets], 5.0)
 	sound.play("cleared")
 	controls.damage.shake(4.0)
 	save()
@@ -2176,7 +2176,7 @@ func _physics_process(delta: float) -> void:
 	star_map.stranded = economy.wild and not economy.scoopable and economy.fuel < Atlas.JUMP_MAX
 	controls.fuel = economy.fuel
 	# A jump by drive has no place here to point at: the map names the star instead.
-	controls.gps_far = atlas.star(economy.course).name.to_upper() if economy.gps_here() == "" else ""
+	controls.gps_far = atlas.star(economy.course).title().to_upper() if economy.gps_here() == "" else ""
 	if jumping > 0.0:
 		jumping -= delta
 		controls.jumping = jumping

@@ -293,7 +293,7 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 			for ship: Market.Ship in economy.market.own_ships():
 				var doing := "WAITING"
 				if ship.state != Trade.State.PORT:
-					doing = "TO %s" % economy.market.atlas.star(ship.dest).name.to_upper()
+					doing = "TO %s" % economy.market.atlas.star(ship.dest).title().to_upper()
 				rows.append([ship.name.left(14), Holo.CREAM])
 				rows.append([" " + doing.left(13), Holo.BLUE])
 			_lines(on, rows.slice(0, 8))

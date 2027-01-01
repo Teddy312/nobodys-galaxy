@@ -23,6 +23,12 @@ class Star:
 	var consumed := false
 	## Class of its sun, as in Atlas.SUNS, where it is fixed; -1 to have it drawn.
 	var sun := -1
+	## What settlers have called it since the game began, or "".
+	var given := ""
+
+	## What people call it now.
+	func title() -> String:
+		return name if given == "" else given
 
 
 var stars: Array[Star] = []

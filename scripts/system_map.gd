@@ -506,7 +506,9 @@ func _draw() -> void:
 	var view := view_rect()
 	draw_rect(Rect2(0, minf(top, 0.0), 360, view.position.y - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 1.0))
 	draw_rect(Rect2(0, view.end.y, 360, 780 - view.end.y), Color(0.015, 0.025, 0.07, 1.0))
-	Pixel.centred(self, Vector2(180, _top() + 18), atlas.star(viewing).name.to_upper(), 2, Holo.LIGHT)
+	Pixel.centred(self, Vector2(180, _top() + 18), atlas.star(viewing).title().to_upper(), 2, Holo.LIGHT)
+	if atlas.star(viewing).given != "":
+		Pixel.centred(self, Vector2(180, _top() + 34), atlas.star(viewing).name.to_upper(), 1, StarMap.DARK)
 	_draw_info(picked)
 	_button(back_rect(), "STAR MAP")
 	_button(close_rect(), "CLOSE")
@@ -518,7 +520,7 @@ func _draw_info(picked: String) -> void:
 	var at := r.position + Vector2(8, 8)
 	if picked == "" and viewing == economy.system and economy.gps_here() == "":
 		Pixel.text(self, at, "GPS:", 1, Holo.ORANGE)
-		Pixel.text(self, at + Vector2(0, 14), "%s SYSTEM" % atlas.star(economy.course).name.to_upper(), 2, Holo.CREAM)
+		Pixel.text(self, at + Vector2(0, 14), "%s SYSTEM" % atlas.star(economy.course).title().to_upper(), 2, Holo.CREAM)
 		Pixel.text(self, at + Vector2(0, 38), "JUMP FROM THE COCKPIT.", 1, Holo.ORANGE)
 		return
 	if picked == "":

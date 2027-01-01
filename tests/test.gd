@@ -1150,6 +1150,23 @@ func _test_settlers() -> void:
 		and atlas.gates(atlas.gates(star)[0]).has(star), "once built it is theirs, with gates both ways")
 	check(site.sites.is_empty() and market.place(star, "picket") != null and atlas.ports(star).size() == 2,
 		"with a station and a rock, and no site left")
+	var given := sim.map.stars[star].title()
+	check(given != sim.map.stars[star].name and sim.map.stars[star].given == given,
+		"its settlers have named it (%s is now %s)" % [sim.map.stars[star].name, given])
+	var chart := StarMap.new()
+	chart.atlas = atlas
+	chart.history = history
+	chart.here = atlas.home()
+	for asked: String in [given.to_upper(), sim.map.stars[star].name.to_upper()]:
+		chart.search(asked)
+		check(chart.found.filter(func(row: Array) -> bool: return row[0] == star and row[2] == given.to_upper()).size() == 1,
+			"and a search for %s finds it, once" % asked)
+	chart.free()
+	var taken: Array = []
+	for i in 200:
+		taken.append(SettlerNames.pick(5, 7, Faction.Culture.CHOIR, taken))
+	check(taken.size() == 200 and range(200).all(func(i: int) -> bool: return taken.find(taken[i]) == i),
+		"no two systems are given the same name")
 	var own := market.ships.values().filter(func(s: Market.Ship) -> bool: return s.home == star).size()
 	own += market.builds.filter(func(b: Market.Build) -> bool: return b.home == star).size()
 	check(own > 0, "and ships ordered for it (%d)" % own)
@@ -1164,6 +1181,11 @@ func _test_settlers() -> void:
 	reopened.unpack(shelves)
 	check(again.settled(star) and again.gates(star) == atlas.gates(star)
 		and reopened.place(star, "kestrel").works == market.place(star, "kestrel").works, "and it is still there after a save")
+	check(again.star(star).title() == given, "under the same name")
+	packed.erase("names")
+	var old := Atlas.new(5)
+	History.new(old).unpack(packed, 20.0, 0.0)
+	check(old.star(star).given != "", "and one settled before systems were named gets one")
 
 
 func _test_company() -> void:

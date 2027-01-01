@@ -381,18 +381,31 @@ func search(text: String) -> void:
 	found = []
 	if text == "":
 		return
-	var hits: Array = _names().filter(func(e: Array) -> bool: return (e[0] as String).contains(text))
+	# Settlers' names come and go with the game, so are not in the index.
+	var known: Array = _names() + atlas.colonies.keys().map(func(id: int) -> Array:
+		return [atlas.star(id).title().to_upper(), id, ""])
+	var hits: Array = known.filter(func(e: Array) -> bool: return (e[0] as String).contains(text))
 	var order := func(e: Array) -> float:
 		return _where(e[1], e[2]) + (0.0 if (e[0] as String).begins_with(text) else 1.0e7)
 	var ranked: Array = hits.map(func(e: Array) -> Array: return [order.call(e), e])
 	ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-	for row: Array in ranked.slice(0, ROWS):
+	var listed := {}
+	for row: Array in ranked:
 		var e: Array = row[1]
-		found.append([e[1] if e[2] == "" else atlas.nearest(Landmarks.at(e[2])), e[2], e[0]])
+		if found.size() >= ROWS:
+			break
+		# A settled system can match by either of its names: once is enough.
+		if e[2] == "":
+			if listed.has(e[1]):
+				continue
+			listed[e[1]] = true
+			found.append([e[1], "", atlas.star(e[1]).title().to_upper() if e[1] < atlas.stars.size() else e[0]])
+		else:
+			found.append([atlas.nearest(Landmarks.at(e[2])), e[2], e[0]])
 	# A catalogue number says where its star is.
 	var number := atlas.galaxy.find(text)
 	if number >= 0:
-		found.push_front([number, "", atlas.star(number).name.to_upper()])
+		found.push_front([number, "", atlas.star(number).title().to_upper()])
 
 
 func _press_key(key: String) -> void:
@@ -409,7 +422,7 @@ func bookmarks() -> Array:
 	var out: Array = [[atlas.home(), "", "HOME"], [atlas.nearest(Vector3.ZERO), "", "SOL"],
 		[atlas.nearest(MilkyWay.CENTRE), "THE CENTRE", "THE CENTRE"]]
 	for row: Array in economy.bookmarks:
-		out.append([row[0], row[1], row[1] if row[1] != "" else atlas.star(row[0]).name.to_upper()])
+		out.append([row[0], row[1], row[1] if row[1] != "" else atlas.star(row[0]).title().to_upper()])
 	return out
 
 
@@ -891,15 +904,21 @@ func _draw_stars(w: float) -> void:
 	for id: int in names:
 		var star: GalaxyMap.Star = atlas.star(id)
 		var rank := _rank(id)
-		var text := star.name.to_upper()
-		var wide := Pixel.width(text, 1)
+		var text := star.title().to_upper()
+		# A system its settlers renamed has the star's real name under theirs.
+		var under := star.name.to_upper() if star.given != "" else ""
+		var wide := maxf(Pixel.width(text, 1), Pixel.width(under, 1))
 		var at: Vector2 = places[id] + Vector2(0, -14 if rank < 3 else -9)
-		var box := Rect2(at - Vector2(wide / 2.0 + 1, 5), Vector2(wide + 2, 10))
+		if under != "":
+			at.y -= 9
+		var box := Rect2(at - Vector2(wide / 2.0 + 1, 5), Vector2(wide + 2, 10 if under == "" else 19))
 		if taken.any(func(r: Rect2) -> bool: return r.intersects(box)):
 			continue
 		taken.append(box)
 		var colour: Color = Holo.CREAM if id == selected else (history.colour(holder(id)) if atlas.settled(id) else DARK)
 		Pixel.centred(_on, at, text, 1, colour)
+		if under != "":
+			Pixel.centred(_on, at + Vector2(0, 9), under, 1, DARK)
 
 
 func _draw_landmarks(w: float) -> void:
@@ -994,6 +1013,8 @@ func _place_line(id: int, landmark: String) -> Array:
 func _draw_row(r: Rect2, title: String, id: int, landmark: String, room: float) -> void:
 	Pixel.plate(self, r, Holo.INK, Holo.BLUE, Holo.DIM)
 	var line := _place_line(id, landmark)
+	if landmark == "" and id >= 0 and id < atlas.stars.size() and atlas.star(id).given != "":
+		line = ["%s  %s" % [atlas.star(id).name.to_upper(), line[0]], line[1]]
 	Pixel.text(self, r.position + Vector2(10, 9), title, 2 if Pixel.width(title, 2) < r.size.x - room else 1, Holo.CREAM)
 	Pixel.text(self, r.position + Vector2(10, 30), line[0], 1, line[1])
 	var far := "%d LY" % roundi(_where(id, landmark))
@@ -1034,9 +1055,14 @@ func _draw_info() -> void:
 	Pixel.plate(self, r, Color(Holo.INK, 0.95), Holo.BLUE, Holo.DIM)
 	if selected < 0:
 		return
-	var title: String = mark if mark != "" else atlas.star(selected).name.to_upper()
+	var title: String = mark if mark != "" else atlas.star(selected).title().to_upper()
 	var scale := 2 if Pixel.width(title, 2) <= 176 else 1
 	Pixel.text(self, r.position + Vector2(8, 8), title, scale, Holo.CREAM)
+	# Under a settlers' name, the star's own; the lines below make room.
+	var down := 0.0
+	if mark == "" and atlas.star(selected).given != "":
+		down = 7.0 if scale == 2 else 0.0
+		Pixel.text(self, r.position + Vector2(8, 11 + 7 * scale), atlas.star(selected).name.to_upper(), 1, DARK)
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
 	if travelled(selected) and not BlackHoles.is_hole(selected):
 		owner = "%s. %s." % [StarKinds.KINDS[atlas.kind(selected).kind].name, "FUEL" if atlas.scoopable(selected) else "NO FUEL"]
@@ -1059,9 +1085,9 @@ func _draw_info() -> void:
 		var foes := history.foes(power)
 		if not foes.is_empty():
 			var war := "AT WAR"
-			Pixel.text(self, Vector2(r.end.x - 8 - Pixel.width(war, 1), r.position.y + 42), war, 1, Holo.RED)
-	Pixel.text(self, r.position + Vector2(8, 28), owner, 1, colour)
-	Pixel.text(self, r.position + Vector2(8, 42), _way(), 1, Holo.ORANGE)
+			Pixel.text(self, Vector2(r.end.x - 8 - Pixel.width(war, 1), r.position.y + 42 + down), war, 1, Holo.RED)
+	Pixel.text(self, r.position + Vector2(8, 28 + down), owner, 1, colour)
+	Pixel.text(self, r.position + Vector2(8, 42 + down), _way(), 1, Holo.ORANGE)
 	if economy != null:
 		_bookmark(keep_rect().position + Vector2(6, 3), Holo.CREAM, kept() >= 0)
 	if picking != "":

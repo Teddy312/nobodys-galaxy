@@ -158,7 +158,7 @@ func where(ship: Dictionary) -> String:
 		return "PARKED HERE"
 	if ship.system == e.system:
 		return "AT %s" % Economy.place_name(ship.port)
-	return "IN THE %s SYSTEM" % menu.atlas.star(ship.system).name.to_upper()
+	return "IN THE %s SYSTEM" % menu.atlas.star(ship.system).title().to_upper()
 
 
 func _gates(ship: Dictionary) -> int:

@@ -506,7 +506,7 @@ func _construct(sys: Sys, at: Place, seconds: float) -> void:
 
 
 func _finish(sys: Sys, at: Place, what: Dictionary) -> void:
-	var here: String = "" if atlas == null else atlas.star(sys.id).name.to_upper()
+	var here: String = "" if atlas == null else atlas.star(sys.id).title().to_upper()
 	match what.kind:
 		"station":
 			if at.owned:
@@ -547,7 +547,7 @@ func _look_after(sys: Sys, at: Place, minutes: float) -> void:
 		at.raid_at = clock + _rng.randf_range(Industry.RAID_EVERY[0], Industry.RAID_EVERY[1])
 		at.raid_told = false
 		return
-	var here: String = "" if atlas == null else atlas.star(sys.id).name.to_upper()
+	var here: String = "" if atlas == null else atlas.star(sys.id).title().to_upper()
 	if not at.raid_told and clock >= at.raid_at - Industry.RAID_WARNING:
 		at.raid_told = true
 		at.raid_at = maxf(at.raid_at, clock + Industry.RAID_WARNING)
@@ -942,7 +942,7 @@ func build_short(b: Build) -> int:
 
 ## How one of the player's orders stands, in words.
 func building(b: Build) -> String:
-	var where: String = atlas.star(b.yard).name.to_upper()
+	var where: String = atlas.star(b.yard).title().to_upper()
 	if b.done >= 0.0:
 		var left := ceili(maxf(b.done - clock, 0.0))
 		return "BUILDING AT %s, %d:%02d" % [where, left / 60, left % 60]
@@ -1097,7 +1097,7 @@ func _provide(f: Faction) -> void:
 	f.money -= Industry.WORKS_PRICE
 	add_site(at, best.id, site("works", Industry.MODULE_NEEDS, Industry.FACTION_SITE_TIME, {"works": number}))
 	history.sim._log(2, "works", "%s start%s building a %s at %s." % [history.sim._the(f), history.sim._s(f),
-		(Industry.WORKS[number].name as String).to_lower(), atlas.star(at).name], at)
+		(Industry.WORKS[number].name as String).to_lower(), atlas.star(at).title()], at)
 
 
 ## Every port it has is full: a power puts up a new station by one of its systems.
@@ -1109,7 +1109,7 @@ func _new_station(f: Faction) -> Array:
 		return []
 	for id: int in _order:
 		if atlas.holder(id) == f.id and not founded.has(id):
-			var port := {"id": "picket%d" % (20 + count), "name": "%s DEPOT" % atlas.star(id).name.to_upper(),
+			var port := {"id": "picket%d" % (20 + count), "name": "%s DEPOT" % atlas.star(id).title().to_upper(),
 				"hub": false, "den": false}
 			founded[id] = [port]
 			atlas.founded = founded
@@ -1879,7 +1879,7 @@ func whereabouts(ship: Ship) -> int:
 
 ## What one of the player's ships is at, in words.
 func doing(ship: Ship) -> String:
-	var here: String = atlas.star(whereabouts(ship)).name.to_upper()
+	var here: String = atlas.star(whereabouts(ship)).title().to_upper()
 	match ship.order:
 		Order.FOLLOW:
 			return "IN YOUR WING" if ship.state == Trade.State.PORT and ship.sys == player_at else "COMING TO YOU, AT %s" % here
@@ -1894,7 +1894,7 @@ func doing(ship: Ship) -> String:
 			return "LOADING AT %s" % here
 		return "%s %s %s" % ["NO BUYERS" if ship.job == Job.MINER else "NOTHING TO HAUL", "AT" if ship.order == Order.ROUTE else "NEAR", here]
 	var load := ("%d %s" % [ship.load, Economy.GOODS[ship.good][0]]) if ship.load > 0 else "EMPTY"
-	return "%s FOR %s" % [load, atlas.star(ship.dest).name.to_upper()]
+	return "%s FOR %s" % [load, atlas.star(ship.dest).title().to_upper()]
 
 
 ## Forgets the ships of everywhere else. For tools that only look at one neighbourhood.
