@@ -258,6 +258,8 @@ func _adrift() -> String:
 		return "ASTEROID BELT, BY "
 	if to.begins_with("ring:"):
 		return "THE RINGS OF "
+	if to.begins_with("wild:"):
+		return "A SITE ON "
 	return "WAR FLEETS AT " if to == "front" else "CARGO POD OVER "
 
 

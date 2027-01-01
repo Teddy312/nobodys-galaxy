@@ -394,10 +394,10 @@ func teleport_to(place: String) -> void:
 ## A short flight out from a city or camp, low down, facing it.
 func _to_town(place: String) -> void:
 	var system := game.docking.system
-	var body: String = system.places[place].parent
-	var dir: Vector3 = system.places[place].ground
+	var body := system.world_of(place)
+	var dir := system.ground_way(place)
 	var out := Ground.frame_at(dir)
-	var from: Vector3 = (dir * system.places[place].distance + out.z * 2200.0 + dir * 500.0)
+	var from: Vector3 = (dir * system.ground_high(place) + out.z * 2200.0 + dir * 500.0)
 	game._shift(system.reframe(body, system.turn(body) * from))
 	game.flight.position = Vector3.ZERO
 	var down: Vector3 = (-out.z * 2200.0 - dir * 450.0).normalized()

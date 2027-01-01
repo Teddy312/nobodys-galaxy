@@ -138,7 +138,22 @@ static func outpost(name: String) -> bool:
 
 ## Whether a place stands on a world's ground: a city or a camp.
 func on_ground(name: String) -> bool:
-	return places.get(name, {}).has("ground")
+	return places.get(name, {}).has("ground") or sites.get(name, {}).has("ground")
+
+
+## The world a city, camp or site stands on.
+func world_of(name: String) -> String:
+	return sites[name].by if sites.has(name) else places[name].parent
+
+
+## The way to it from that world's middle, in the world's own ground.
+func ground_way(name: String) -> Vector3:
+	return sites[name].ground if sites.has(name) else places[name].ground
+
+
+## How far from that middle it stands.
+func ground_high(name: String) -> float:
+	return sites[name].distance if sites.has(name) else places[name].distance
 
 
 func _set_orbit(p: Dictionary, parent: Dictionary) -> void:
@@ -316,7 +331,11 @@ func absolute(name: String) -> PackedFloat64Array:
 		return PackedFloat64Array([base[0] + mark[0], base[1] + mark[1], base[2] + mark[2]])
 	if sites.has(name):
 		var under := absolute(sites[name].by)
-		var up: PackedFloat64Array = sites[name].offset
+		var up: PackedFloat64Array = sites[name].get("offset", PackedFloat64Array())
+		if sites[name].has("ground"):
+			# It goes round with the ground it lies on.
+			var out: Vector3 = turn(sites[name].by) * (sites[name].ground as Vector3) * float(sites[name].distance)
+			up = PackedFloat64Array([out.x, out.y, out.z])
 		return PackedFloat64Array([under[0] + up[0], under[1] + up[1], under[2] + up[2]])
 	var seen: Variant = _known.get(name)
 	if seen != null:

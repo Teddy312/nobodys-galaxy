@@ -45,6 +45,9 @@ var gps_far := ""           ## the star the GPS wants a jump to
 var open_map: Callable
 var open_places: Callable
 var pick_place: Callable    ## a place tapped through the window becomes the course
+var hopping: Callable       ## whether a hop across a world is under way
+var hop_to: Callable        ## the place one would take you to, or ""
+var hop_button: Callable    ## starts it or calls it off
 var jumping := 0.0          ## seconds left in a gate tunnel
 var course_text := ""
 var jump_ly := 0.0          ## how long the next jump is, or zero when there is none
@@ -333,6 +336,11 @@ func _clear_of_gates() -> bool:
 		return flight.position.distance_to(docking.system.local(g)) >= Main.PATROLLED.gate)
 
 
+## Whether the cruise button means a hop across this world just now.
+func hop_open() -> bool:
+	return hopping.is_valid() and (hopping.call() or hop_to.call() != "")
+
+
 ## Why the drive will not engage here, or "".
 func cruise_blocked() -> String:
 	if combat.fighting() or combat.countdown >= 0.0:
@@ -347,6 +355,9 @@ func cruise_blocked() -> String:
 
 
 func _press_cruise() -> void:
+	if hop_open():
+		hop_button.call()
+		return
 	if cruise.active():
 		var was := cruise.cruising()
 		cruise.drop(flight)
@@ -848,6 +859,13 @@ func _draw_hud() -> void:
 func _draw_cruise() -> void:
 	if tuning_open or not cruise_shown():
 		return
+	if hopping.is_valid() and hopping.call():
+		_button(Cockpit.CRUISE_HIT, "CANCEL", Holo.ORANGE)
+		return
+	if hop_open():
+		_button(Cockpit.CRUISE_HIT, "HOP", Holo.GREEN)
+		Pixel.centred(self, Vector2(180, top_row() + 128), "HOP TO %s" % StarSystem.NAMES[hop_to.call()], 1, Holo.GREEN)
+		return
 	if cruise.active():
 		_button(Cockpit.CRUISE_HIT, "DROP OUT" if cruise.cruising() else "CANCEL", Holo.ORANGE)
 		_button(Cockpit.DOCK_HIT, "AUTOPILOT ON" if cruise.autopilot else "AUTOPILOT", Holo.GREEN if cruise.autopilot else Holo.CYAN)
@@ -922,6 +940,12 @@ func _draw_star_mark() -> void:
 ## A diamond on the place you are heading for, since it is too far to see.
 func _draw_course_mark(place: String, color := Holo.ORANGE) -> void:
 	var at := _place_at(place)
+	# A site on the ground round the curve of a world is not in sight.
+	if docking.system.sites.get(place, {}).has("ground") and _hidden(at - space.eye, space.eye):
+		var over: Vector3 = (at - docking.system.local(docking.system.sites[place].by)).normalized()
+		if (space.eye - at).normalized().dot(over) < -0.02:
+			_pointer(at, color)
+			return
 	var distance := flight.position.distance_to(at)
 	distance -= docking.system.radius(place)
 	var seen: Variant = _project(at)
@@ -1136,6 +1160,12 @@ func _draw_window_marks() -> void:
 		var heading: String = cruise.target if cruise.active() else _usual_course()
 		if combat.convoy == null:
 			_draw_course_mark(heading)
+		# The other sites you know of on the world below, to tap at.
+		var land := docking.land
+		if land != null and land.active():
+			for name: String in docking.system.sites:
+				if name != heading and docking.system.sites[name].has("ground") and docking.system.sites[name].by == land.body:
+					_draw_course_mark(name, Holo.CYAN)
 		if docking.system.marked and heading != "distress":
 			_draw_course_mark("distress", Holo.RED)
 	if jump_shown() and not docking.leaving and not docking.cleared and not combat.fighting():
