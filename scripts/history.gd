@@ -520,8 +520,10 @@ func stage_war(at: int, clock: float, inbound := 0.0) -> bool:
 	_clock = clock
 	var def: int = sim.map.stars[at].owner
 	pending.append({"t": clock - LONG_AGO, "at": at, "date": now(clock), "war": [mini(fleet.faction, def), maxi(fleet.faction, def)], "on": true})
-	pending.append({"t": clock - LONG_AGO, "at": at, "date": now(clock), "weight": 2,
-		"text": "A WAR FLEET OF %s IS SAID TO BE HEADING FOR %s." % [sim._mid(sim.factions[fleet.faction]), sim.map.stars[at].name]})
+	# One still on its way is reported as it sets out (see warn_of).
+	if inbound <= 0.0:
+		pending.append({"t": clock - LONG_AGO, "at": at, "date": now(clock), "weight": 2,
+			"text": "A WAR FLEET OF %s IS SAID TO BE HEADING FOR %s." % [sim._mid(sim.factions[fleet.faction]), sim.map.stars[at].name]})
 	sim.events.clear()
 	_happen(clock)
 	return true
