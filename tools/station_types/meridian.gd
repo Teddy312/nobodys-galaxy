@@ -11,6 +11,8 @@ func freighter() -> String: return "dividend"
 
 func hauler() -> String: return "bulkline"
 
+func capital_ship() -> String: return "prospectus"
+
 func ship(name: String, cut := AABB()) -> Node3D:
 	var b = get_script().new()
 	b.rng.seed = 11

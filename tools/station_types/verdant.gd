@@ -7,6 +7,8 @@ func freighter() -> String: return "gourd"
 
 func hauler() -> String: return "orchard"
 
+func capital_ship() -> String: return "seedfall"
+
 func ship(name: String, cut := AABB()) -> Node3D:
 	var b = get_script().new()
 	b.rng.seed = 11

@@ -124,65 +124,86 @@ static func _factory(s) -> void:
 	s.flourish(Vector3(0, 135, -250), 80.0)
 
 
-## A large ship half built inside an open frame.
+## A capital ship half built on the great slip, and a large one on a side slip.
 static func _shipyard(s, extra: Array) -> void:
+	var main := _slip(s, extra, s.capital_ship(), Vector3.ZERO, 70.0)
 	var probe: Node3D = s.ship(s.big_ship())
-	var size := _bounds(probe)
+	var small := _bounds(probe).size
 	probe.free()
-	var mid := size.get_center()
-	var split: float = mid.z + size.size.z * 0.04
-	var half: Node3D = s.ship(s.big_ship(), AABB(Vector3(-2000, -2000, split), Vector3(4000, 4000, 4000)))
-	extra.append([half, _at(-mid)])
-	var w := size.size.x / 2.0 + 45.0
-	var h := size.size.y / 2.0 + 25.0
-	var l := size.size.z / 2.0 + 30.0
-	# The slip: a wall of posts on the far side, open above and towards you.
-	s.strut(Vector3(w, h, -l), Vector3(w, h, l), 26.0)
-	s.strut(Vector3(w, -h, -l), Vector3(w, -h, l), 26.0)
-	s.strut(Vector3(-w, -h, -l), Vector3(-w, -h, l), 26.0)
+	# The side slip hangs off the near wall, towards the stern.
+	var side := Vector3(-main.x - small.x / 2.0 - 190.0, -main.y + small.y / 2.0 + 40.0, main.z - small.z / 2.0 - 260.0)
+	var other := _slip(s, extra, s.big_ship(), side, 32.0)
+	for k: float in [-0.6, 0.6]:
+		s.strut(Vector3(-main.x, -main.y, side.z + k * other.z), Vector3(side.x + other.x, -main.y, side.z + k * other.z), 45.0)
+	# Dock house under the bow, with the way in, and plate stock behind the side slip.
+	var under := -main.y - 210.0
+	s.core(-main.z, -main.z + 520.0, 120.0, under)
+	s.gate(-main.z - 150.0, 90.0, 42.0, under)
+	s.strut(Vector3(0, under + 80, -main.z + 260), Vector3(0, -main.y, -main.z + 260), 80.0)
+	var yard := Vector3(side.x, -main.y, -main.z * 0.35)
+	s.deck(yard, Vector3(380, 36, 640))
 	for i in 5:
-		var z := lerpf(-l, l, i / 4.0)
-		s.strut(Vector3(w, -h, z), Vector3(w, h, z), 22.0)
-		s.light(Vector3(w + 20, h + 20, z), 20.0)
-		s.strut(Vector3(-w, -h, z), Vector3(w, -h, z), 22.0)
-		s.strut(Vector3(-w, -h, z), Vector3(-w, -h * 0.45, z), 14.0)
-		s.light(Vector3(-w, -h * 0.4, z), 14.0)
+		for j in 3:
+			s.crate(yard + Vector3(-120 + j * 120.0, 66, -240 + i * 120.0), Vector3(96, 92, 92), i + j)
+	s.strut(Vector3(-main.x, -main.y, yard.z), Vector3(yard.x + 190, -main.y, yard.z), 45.0)
+	s.flourish(Vector3(0, main.y + 30, -main.z), 190.0)
+
+
+## One slip: posts on the far side, a ship plated forward and bare ribs aft.
+## Gives back the frame's half size.
+static func _slip(s, extra: Array, name: String, at: Vector3, beam: float) -> Vector3:
+	var probe: Node3D = s.ship(name)
+	var box := _bounds(probe)
+	var size := box.size
+	var mid := box.get_center()
+	probe.free()
+	var split: float = mid.z + size.z * 0.06
+	var half: Node3D = s.ship(name, AABB(Vector3(-4000, -4000, split), Vector3(8000, 8000, 8000)))
+	# Lamps and drive glows of the part not built yet go too.
+	for c in half.get_children():
+		if c is MeshInstance3D and c.mesh is QuadMesh and c.position.z > split:
+			c.free()
+	extra.append([half, _at(at - mid)])
+	var w := size.x / 2.0 + beam * 1.6
+	var h := size.y / 2.0 + beam
+	var l := size.z / 2.0 + beam
+	s.strut(at + Vector3(w, h, -l), at + Vector3(w, h, l), beam)
+	s.strut(at + Vector3(w, -h, -l), at + Vector3(w, -h, l), beam)
+	s.strut(at + Vector3(-w, -h, -l), at + Vector3(-w, -h, l), beam)
+	for i in 6:
+		var z := lerpf(-l, l, i / 5.0)
+		s.strut(at + Vector3(w, -h, z), at + Vector3(w, h, z), beam * 0.85)
+		s.light(at + Vector3(w + beam, h + beam, z), beam * 0.9)
+		s.strut(at + Vector3(-w, -h, z), at + Vector3(w, -h, z), beam * 0.85)
+		s.strut(at + Vector3(-w, -h, z), at + Vector3(-w, -h * 0.55, z), beam * 0.55)
+		s.light(at + Vector3(-w, -h * 0.5, z), beam * 0.6)
 	# An arch at each end ties the walls together.
 	for z: float in [-l, l]:
-		s.strut(Vector3(-w, -h * 0.45, z), Vector3(-w, h, z), 14.0)
-		s.strut(Vector3(-w, h, z), Vector3(w, h, z), 22.0)
+		s.strut(at + Vector3(-w, -h * 0.55, z), at + Vector3(-w, h, z), beam * 0.55)
+		s.strut(at + Vector3(-w, h, z), at + Vector3(w, h, z), beam * 0.85)
 	# Bare ribs and keel where the plating has not reached yet.
-	var rx := size.size.x * 0.2
-	var ry := size.size.y * 0.16
+	var rx := size.x * 0.22
+	var ry := size.y * 0.18
 	var z0: float = split - mid.z
-	var z1 := size.size.z / 2.0 - 20.0
-	for i in 8:
-		var z := lerpf(z0 + 8, z1, i / 7.0)
+	var z1 := size.z / 2.0 - beam
+	for i in 9:
+		var z := lerpf(z0 + beam * 0.4, z1, i / 8.0)
 		for k in 10:
 			var a := TAU * k / 10.0
 			var b := TAU * (k + 1) / 10.0
-			s.rib(Vector3(cos(a) * rx, sin(a) * ry, z), Vector3(cos(b) * rx, sin(b) * ry, z), 7.0)
+			s.rib(at + Vector3(cos(a) * rx, sin(a) * ry, z), at + Vector3(cos(b) * rx, sin(b) * ry, z), beam * 0.28)
 	for p: Vector2 in [Vector2(0, -1), Vector2(-1, 0), Vector2(1, 0), Vector2(0, 1)]:
-		s.rib(Vector3(p.x * rx, p.y * ry, z0), Vector3(p.x * rx, p.y * ry, z1), 9.0)
+		s.rib(at + Vector3(p.x * rx, p.y * ry, z0), at + Vector3(p.x * rx, p.y * ry, z1), beam * 0.36)
 	# Cranes reaching in, welders at work.
-	for c: Array in [[1.0, 0.25], [1.0, 0.55], [1.0, 0.8]]:
-		var z := lerpf(z0, z1, c[1])
-		var shoulder := Vector3(c[0] * w, h, z)
-		var elbow := Vector3(c[0] * w * 0.55, h * 0.75, z)
-		var hand := Vector3(c[0] * rx * 0.75, ry + 14, z)
-		s.strut(shoulder, elbow, 24.0)
-		s.strut(elbow, hand, 19.0)
-		s.spark(hand, 30.0)
-	# Dock house under the slip, with the way in, and plate stock beside it.
-	s.core(-l, -l + 260.0, 60.0, -h - 90.0)
-	s.gate(-l - 80.0, 55.0, 25.0, -h - 90.0)
-	s.strut(Vector3(0, -h - 60, -l + 130), Vector3(0, -h, -l + 130), 40.0)
-	s.deck(Vector3(-w - 110, -h, 60), Vector3(180, 18, 300))
-	for i in 5:
-		for j in 2:
-			s.crate(Vector3(-w - 150 + j * 80.0, -h + 34, -50 + i * 55.0), Vector3(64, 44, 44), i + j)
-	s.strut(Vector3(-w - 40, -h, 60), Vector3(-w, -h, 60), 20.0)
-	s.flourish(Vector3(0, h + 14, -l), 70.0)
+	for f: float in [0.2, 0.52, 0.82]:
+		var z := lerpf(z0, z1, f)
+		var shoulder := at + Vector3(w, h, z)
+		var elbow := at + Vector3(w * 0.55, h * 0.75, z)
+		var hand := at + Vector3(rx * 0.75, ry + beam * 0.6, z)
+		s.strut(shoulder, elbow, beam * 0.9)
+		s.strut(elbow, hand, beam * 0.75)
+		s.spark(hand, beam * 1.3)
+	return Vector3(w, h, l)
 
 
 ## A comb of berths for small and medium ships.

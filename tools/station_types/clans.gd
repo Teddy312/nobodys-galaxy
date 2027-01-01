@@ -7,6 +7,8 @@ func freighter() -> String: return "packrat"
 
 func hauler() -> String: return "caravan"
 
+func capital_ship() -> String: return "wanderer"
+
 func ship(name: String, cut := AABB()) -> Node3D:
 	var b = get_script().new()
 	b.rng.seed = 11
@@ -62,7 +64,7 @@ func strut(a: Vector3, b: Vector3, w: float) -> void:
 	if w < 12:
 		_beam(a, b, w, STEEL)
 	else:
-		truss(a, b, w * 1.15, HAZARD if w in [22.0, 26.0] else STEEL)
+		truss(a, b, w * 1.15, HAZARD if w in [70.0, 59.5, 32.0, 27.2] else STEEL)
 
 func rib(a: Vector3, b: Vector3, w: float) -> void:
 	_beam(a, b, w, RUST)
