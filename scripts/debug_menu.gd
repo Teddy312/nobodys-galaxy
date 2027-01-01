@@ -3,6 +3,7 @@
 class_name DebugMenu
 extends Control
 
+const INBOUND := 300.0     ## seconds out the debug menu sends a war fleet from
 const ENABLED := true
 
 const MONEY := [1000, 10000, 100000]
@@ -108,6 +109,10 @@ static func news_rect() -> Rect2:
 
 static func war_rect() -> Rect2:
 	return Rect2(234, 612, 102, 24)
+
+
+static func inbound_rect() -> Rect2:
+	return Rect2(24, 668, 312, 24)
 
 
 static func far_rect() -> Rect2:
@@ -256,6 +261,13 @@ func press(art: Vector2) -> void:
 			game._update_war()
 			game.save()
 			note = "WAR FLEETS ARE HERE. SEE PLACES"
+		else:
+			note = "NOBODY HOLDS THIS SYSTEM"
+	elif hit.call(inbound_rect()):
+		if game.history.stage_war(e.system, e.clock, INBOUND):
+			game._update_war()
+			game.save()
+			note = "A WAR FLEET IS ON ITS WAY"
 		else:
 			note = "NOBODY HOLDS THIS SYSTEM"
 	elif hit.call(far_rect()):
@@ -486,6 +498,7 @@ func _draw() -> void:
 	_button(month_rect(), "MONTH %s" % long, month_length != History.MONTH)
 	_button(news_rect(), "PASS A YEAR")
 	_button(war_rect(), "WAR HERE")
+	_button(inbound_rect(), "WAR FLEET INBOUND, %d MIN" % int(INBOUND / 60.0))
 	_button(far_rect(), "TELEPORT FAR: %s" % FAR_OUT[far_next][0])
 	var tried: String = game.controls.preview.get_file().get_basename().replace("_", " ").to_upper()
 	_button(cockpit_rect(), "LOOK AT COCKPIT: %s" % (tried if tried != "" else "YOURS"), tried != "")

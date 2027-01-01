@@ -36,6 +36,7 @@ var held := PackedInt32Array()    ## who really holds each star just now
 var known := PackedInt32Array()   ## who you believe holds each star
 var taken := {}               ## star -> {"from": power, "date": date}, as you heard it
 var wars := {}                ## "a:b" -> true, the wars you have heard of
+var campaign: Campaign        ## the fleets on the move
 var player_at := -1           ## a system does not open up round the pilot: it waits until they leave
 var opened := Callable()      ## the market's turn to open a newly settled system for business
 var _clock := 0.0             ## the time as last told
@@ -54,6 +55,7 @@ func _init(its_atlas: Atlas) -> void:
 	_rng.randomize()
 	_take_stock()
 	atlas.held = held
+	campaign = Campaign.new(self)
 
 
 ## Who holds what at this moment, with nothing still to come.
@@ -97,7 +99,8 @@ func advance(clock: float) -> bool:
 	while clock >= next_small:
 		_dispatch(next_small)
 		next_small += every * _rng.randf_range(0.5, 1.5)
-	return _happen(clock)
+	var fought := campaign.step(clock)
+	return _happen(clock) or fought
 
 
 func _happen(clock: float) -> bool:
@@ -146,6 +149,7 @@ func away(seconds: float, clock: float) -> void:
 		item.t -= gone
 	next -= gone
 	next_small -= gone
+	campaign.shift(-gone)
 	advance(clock)
 
 
@@ -170,6 +174,9 @@ func skip(months: int, clock: float) -> void:
 	for i in turns:
 		_turn(clock - LONG_AGO + i - turns * turn_length())
 	yards = manned
+	# Whatever was on its way has long since got there.
+	campaign.shift(-LONG_AGO)
+	campaign.step(clock)
 	_happen(clock)
 	next = clock + turn_length()
 	next_small = clock
@@ -291,23 +298,43 @@ func _wars_now() -> Dictionary:
 	return out
 
 
-## The war fleets still on their way to a system, one for each system: {id, star,
-## att, def, left}, with `left` the seconds until the main fleets meet. Until then a
-## pilot can still make a difference.
+## The war fleets that have got to a system, one for each system: {id, star, att,
+## def, left, att_ships, def_ships}, with `left` the seconds the fight may still take.
 func fronts(clock: float) -> Array:
+	return _attacks(clock).filter(func(f: Dictionary) -> bool: return f.landed)
+
+
+## Every war fleet out to take a system, landed or on its way: as fronts(), with
+## "landed" and, for one not there yet, `left` the seconds until it is.
+func massing(clock: float) -> Array:
+	return _attacks(clock)
+
+
+func _attacks(clock: float) -> Array:
 	var out: Array = []
 	var seen := {}
-	for fleet in sim.fleets:
+	var fleets := sim.fleets.duplicate()
+	# The one that is there before any on its way.
+	fleets.sort_custom(func(a: GalaxySim.Fleet, b: GalaxySim.Fleet) -> bool:
+		return a.id < b.id if a.landed == b.landed else a.landed)
+	for fleet: GalaxySim.Fleet in fleets:
 		var s: GalaxyMap.Star = sim.map.stars[fleet.target]
 		var att: Faction = sim.factions[fleet.faction]
 		if seen.has(s.id) or s.owner < 0 or not att.wars.has(s.owner):
 			continue
 		seen[s.id] = true
-		out.append({"id": fleet.id, "star": s.id, "att": att.id, "def": s.owner,
-			"aided": fleet.aid_att > 0.0 or fleet.aid_def > 0.0,
-			"left": maxf(next - clock, 0.0) + maxi(fleet.arrives - sim.month - 1, 0) * turn_length(),
-			"att_ships": Warship.count(fleet.hulls), "def_ships": _guard(sim.factions[s.owner])})
+		var left := fleet.land + Campaign.SIEGE - clock if fleet.landed else fleet.land - clock
+		out.append({"id": fleet.id, "star": s.id, "att": att.id, "def": s.owner, "landed": fleet.landed,
+			"aided": fleet.aid_att > 0.0 or fleet.aid_def > 0.0, "left": maxf(left, 0.0),
+			"att_ships": Warship.count(fleet.hulls), "def_ships": Warship.count(sim.posted(sim.factions[s.owner], s.id))})
 	return out
+
+
+## A fleet has set out: the word of it starts from where it left.
+func warn_of(fleet: GalaxySim.Fleet) -> void:
+	var t := fleet.out
+	pending.append({"t": t, "at": fleet.from, "date": now(t), "weight": 2,
+		"text": "A WAR FLEET OF %s HAS SET OUT FOR %s." % [sim._mid(sim.factions[fleet.faction]), sim.map.stars[fleet.target].name]})
 
 
 func _fleet(id: int) -> GalaxySim.Fleet:
@@ -317,23 +344,28 @@ func _fleet(id: int) -> GalaxySim.Fleet:
 	return null
 
 
-## The share of its home navy a power can put between an attacker and a system.
-func _guard(f: Faction) -> Array:
-	return Warship.count(f.navy).map(func(n: int) -> int: return ceili(n * 0.7 / maxi(1, f.wars.size())))
-
-
 ## What the capital keeps by it, and the most any other system is posted.
 const GUARD := [4, 2, 1]             ## corvettes, frigates, capital ships
-const POSTED := [4, 1, 0]
+const POSTED := [6, 2, 1]
 
 
-## The warships in a system that are not in a fight there: a fleet passing through on
-## its way, the guard at a capital, or the patrol of any other system its owner holds.
-## {"power", "next", "force"}; next is the system the passing fleet is making for, or
-## -1 for a guard or a patrol.
+## The warships in a system that are not in a fight there: fleets on their way
+## somewhere, and what the holder has posted here. {"power", "next", "force"}; next is
+## the system the passing fleet is making for, or -1 for a guard or a patrol. A fleet
+## that travels has "fleet", its number, "kind", "prev", "frac" and "gathering" too.
 func present(system: int, atlas: Atlas) -> Array:
 	var out: Array = []
-	for fleet in sim.fleets + sim.raids:
+	for fleet: GalaxySim.Fleet in sim.fleets + sim.columns:
+		if fleet.hulls.is_empty() or fleet.out == 0.0 or fleet.kind == GalaxySim.HUNT or _clock < fleet.out - Campaign.GATHER:
+			continue
+		var at := campaign.where(fleet, _clock)
+		# One that has arrived to attack is part of the fighting.
+		if at.system != system or at.landed:
+			continue
+		var next: int = at.next if at.next >= 0 else (at.prev if at.prev >= 0 else fleet.target)
+		out.append({"power": fleet.faction, "next": next, "force": Warship.count(fleet.hulls), "fleet": fleet.id,
+			"kind": fleet.kind, "prev": at.prev, "frac": at.frac, "gathering": at.gathering, "target": fleet.target})
+	for fleet: GalaxySim.Fleet in sim.raids:
 		var way: Array = [fleet.from] + atlas.route(fleet.from, fleet.target)
 		if way.size() < 2:
 			continue
@@ -353,28 +385,16 @@ func present(system: int, atlas: Atlas) -> Array:
 	return out
 
 
-## The ships of a power's home navy that have a system to look after. Each ship is
-## posted to one system only: the capital has the first few, and the rest are shared
-## out round what else the power holds, no more to a system than can be seen.
+## The ships of a power's home navy that are on watch in a system, no more than can
+## be seen: the capital shows more than any other.
 func garrison(power: int, system: int) -> Array:
 	var f: Faction = sim.factions[power]
-	var others: Array = []
-	for s: GalaxyMap.Star in sim.map.stars:
-		if s.owner == power and s.id != f.capital:
-			others.append(s.id)
+	var most: Array = GUARD if system == f.capital else POSTED
 	var out: Array = []
 	var taken := [0, 0, 0]
-	for ship: Warship in f.navy:
-		var k := ship.kind
-		var n: int = taken[k]
-		taken[k] += 1
-		if n < GUARD[k]:
-			if system == f.capital:
-				out.append(ship)
-			continue
-		var at := others.find(system)
-		var left: int = n - GUARD[k]
-		if at >= 0 and left % others.size() == at and left / others.size() < POSTED[k]:
+	for ship: Warship in sim.posted(f, system):
+		if taken[ship.kind] < most[ship.kind]:
+			taken[ship.kind] += 1
 			out.append(ship)
 	return out
 
@@ -410,55 +430,17 @@ func navy(power: int) -> Array:
 
 
 ## Ships destroyed in a battle were real ships: the attacker's come out of the fleet,
-## the defender's out of its home navy. Each is [corvettes, frigates, capital ships].
+## the defender's out of those posted where it was. Each is [corvettes, frigates,
+## capital ships].
 func casualties(id: int, defender: int, att_down: Array, def_down: Array) -> void:
 	var fleet := _fleet(id)
-	var def := sim.factions[defender]
-	for kind in 3:
-		if fleet != null:
-			var att := sim.factions[fleet.faction]
+	if fleet != null:
+		var att := sim.factions[fleet.faction]
+		for kind in 3:
 			var sunk := sim.strike(att, fleet.hulls, att_down[kind], kind)
 			fleet.ships = maxf(fleet.ships - sunk, 0.0)
 			att.away = maxf(att.away - sunk, 0.0)
-		def.ships = maxf(def.ships - sim.strike(def, def.navy, def_down[kind], kind), 0.0)
-
-
-## What each side of a front could still send: the attacker from what it kept at
-## home, the defender from what was not on guard there. [attacker's, defender's].
-func reserves(id: int, defender: int) -> Array:
-	var fleet := _fleet(id)
-	if fleet == null:
-		return [[0, 0, 0], [0, 0, 0]]
-	var att := sim.factions[fleet.faction]
-	var def := sim.factions[defender]
-	var spare_att: Array = Warship.count(att.navy).map(func(n: int) -> int: return n * 2 / (5 * maxi(1, att.wars.size())))
-	var guard := _guard(def)
-	var all := Warship.count(def.navy)
-	var spare_def: Array = [0, 0, 0]
-	for kind in 3:
-		spare_def[kind] = maxi(all[kind] - guard[kind], 0) / 2
-	return [spare_att, spare_def]
-
-
-## The attacker's reserve has set out: those ships are part of the fleet now.
-func reinforce(id: int, force: Array) -> void:
-	var fleet := _fleet(id)
-	if fleet == null:
-		return
-	var att := sim.factions[fleet.faction]
-	for kind in 3:
-		var wanted: int = force[kind]
-		for i in range(att.navy.size() - 1, -1, -1):
-			if wanted <= 0:
-				break
-			var s: Warship = att.navy[i]
-			if s.kind == kind:
-				att.navy.remove_at(i)
-				fleet.hulls.append(s)
-				fleet.ships += Warship.STRENGTH[kind]
-				att.away += Warship.STRENGTH[kind]
-				att.ships = maxf(att.ships - Warship.STRENGTH[kind], 0.0)
-				wanted -= 1
+	losses(defender, def_down, fleet.target if fleet != null else -1)
 
 
 ## The fight the pilot came upon is over, and that settles it.
@@ -470,6 +452,20 @@ func settle(id: int, attacker_won: bool) -> void:
 	var before: int = sim.map.stars[star].owner
 	var seen := sim.events.size()
 	sim.settle(fleet, attacker_won)
+	_told(star, before, seen)
+
+
+## A fight nobody was there to see: the sim's own numbers decide it.
+func resolve(fleet: GalaxySim.Fleet) -> void:
+	var star: int = fleet.target
+	var before: int = sim.map.stars[star].owner
+	var seen := sim.events.size()
+	sim.fleets.erase(fleet)
+	sim._battle(fleet)
+	_told(star, before, seen)
+
+
+func _told(star: int, before: int, seen: int) -> void:
 	# It happens now, and the news sets out from here.
 	for e: Dictionary in sim.events.slice(seen):
 		if e.at >= 0:
@@ -479,22 +475,24 @@ func settle(id: int, attacker_won: bool) -> void:
 		pending.append({"t": _clock, "at": star, "date": now(_clock), "star": star, "owner": sim.map.stars[star].owner})
 
 
-## Warships of a power lost away from any war fleet: out of its navy.
-func losses(power: int, down: Array) -> void:
+## Warships of a power lost away from any war fleet: out of its navy, those in the
+## system where it happened before any others.
+func losses(power: int, down: Array, system := -1) -> void:
 	var f := sim.factions[power]
 	for kind in 3:
-		f.ships = maxf(f.ships - sim.strike(f, f.navy, down[kind], kind), 0.0)
+		var wanted: int = down[kind]
+		if system >= 0:
+			for ship: Warship in sim.posted(f, system):
+				if wanted > 0 and ship.kind == kind:
+					f.navy.erase(ship)
+					f.ships = maxf(f.ships - Warship.STRENGTH[kind], 0.0)
+					f.lost += 1
+					wanted -= 1
+		f.ships = maxf(f.ships - sim.strike(f, f.navy, wanted, kind), 0.0)
 
 
-
-## The pilot is in the middle of it: the main fleets wait at least a turn more.
-func engage(id: int) -> void:
-	var fleet := _fleet(id)
-	if fleet != null:
-		fleet.arrives = maxi(fleet.arrives, sim.month + 2)
-
-
-## The pilot won the skirmish for one side. The main battle follows with the next turn.
+## The pilot won the skirmish for one side, which counts for it when the numbers
+## come to decide.
 func aid(id: int, power: int) -> void:
 	var fleet := _fleet(id)
 	if fleet == null:
@@ -503,14 +501,23 @@ func aid(id: int, power: int) -> void:
 		fleet.aid_att += AID
 	else:
 		fleet.aid_def += AID
-	fleet.arrives = sim.month + 1
 
 
-## For the debug menu: a war over this system, and the word of it already here.
-func stage_war(at: int, clock: float) -> bool:
+## For the debug menu: a war over this system, and the word of it already here. The
+## fleet is there at once, or with `inbound` that many seconds away.
+func stage_war(at: int, clock: float, inbound := 0.0) -> bool:
 	var fleet := sim.stage_war(at)
 	if fleet == null:
 		return false
+	if inbound > 0.0:
+		# From next door, so that it is soon here.
+		var near := atlas.gates(at)
+		if not near.is_empty():
+			fleet.from = near[0]
+		campaign.inbound(fleet, clock, inbound)
+	else:
+		campaign.land_now(fleet, clock)
+	_clock = clock
 	var def: int = sim.map.stars[at].owner
 	pending.append({"t": clock - LONG_AGO, "at": at, "date": now(clock), "war": [mini(fleet.faction, def), maxi(fleet.faction, def)], "on": true})
 	pending.append({"t": clock - LONG_AGO, "at": at, "date": now(clock), "weight": 2,
@@ -628,11 +635,14 @@ func lately(system: int) -> Dictionary:
 
 func pack(clock: float, unix: float) -> Dictionary:
 	return {"colonised": atlas.colonies.keys(), "sim": sim.to_state(), "next": next - clock, "small": next_small - clock, "length": month_length,
-		"pending": pending, "news": news, "held": held, "known": known, "taken": taken, "wars": wars, "at": unix}
+		"clock": clock, "pending": pending, "news": news, "held": held, "known": known, "taken": taken, "wars": wars, "at": unix}
 
 
 func unpack(data: Dictionary, clock: float, unix: float) -> void:
 	sim.from_state(data.sim)
+	_clock = clock
+	# Fleet clocks go by the game's.
+	campaign.shift(clock - float(data.get("clock", clock)))
 	# In the order they were settled, so that the gates come out the same.
 	for star: int in data.get("colonised", []):
 		atlas.settle(star)

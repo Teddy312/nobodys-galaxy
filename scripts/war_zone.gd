@@ -113,8 +113,17 @@ func update(at: int, front: Dictionary, holder: int, foe: int, stations: Array, 
 		engaged = -1
 		# You arrive in the middle of it, not before it.
 		var first: Array = ["clash", "raid"] if siege else ["clash"]
+		# Strong enough, the defenders meet a fleet at the gate it came in by; else
+		# they wait for it at the station.
+		var met := ""
+		var fleet := history._fleet(zone.fleet) if siege else null
+		if fleet != null:
+			var way := history.atlas.route(fleet.from, at)
+			var from: int = way[-2] if way.size() > 1 else fleet.from
+			if gates.has("gate:%d" % from) and Warship.total(history.sim.posted(history.sim.factions[holder], at)) >= fleet.ships * 0.5:
+				met = "gate:%d" % from
 		for kind: String in first:
-			events.append_array(_start(kind, stations, gates))
+			events.append_array(_start(kind, stations, gates, met if kind == "clash" else ""))
 		# Some way through already, so that they do not all end together.
 		for i in zone.actions.size():
 			zone.actions[i].age = LIFE[zone.actions[i].kind] * (0.25 * i)
@@ -131,9 +140,6 @@ func step(delta: float) -> Array:
 	if zone.is_empty():
 		return events
 	zone.age += delta
-	if zone.siege:
-		# The fleet does not go into its main battle on the galaxy's clock while you are here.
-		history.engage(zone.fleet)
 	for a: Dictionary in actions().duplicate():
 		if a.id == engaged:
 			continue
@@ -169,28 +175,35 @@ func _pick_kind() -> String:
 	return "raid" if _rng.randf() < 0.45 else "clash"
 
 
-## [corvettes, frigates, capital ships] that each side has to draw on here.
+## [corvettes, frigates, capital ships] that each side has to draw on here: what has
+## really come, and what is really posted. Without a fleet, the raiders come over from
+## the systems next door.
 func _stock() -> Array:
 	var zone := here()
 	var fleet := history._fleet(zone.fleet) if zone.siege else null
-	var att: Array = Warship.count(fleet.hulls if fleet != null else history.sim.factions[zone.att].navy)
-	return [att, Warship.count(history.sim.factions[zone.holder].navy)]
+	var att: Array = [0, 0, 0]
+	if fleet != null:
+		att = Warship.count(fleet.hulls)
+	else:
+		var foe: Faction = history.sim.factions[zone.att]
+		var near: Array = []
+		for other: int in history.atlas.gates(system):
+			if other < history.sim.map.stars.size():
+				near.append_array(history.sim.posted(foe, other))
+		att = Warship.count(near)
+	return [att, Warship.count(history.sim.posted(history.sim.factions[zone.holder], system))]
 
 
-func _start(kind: String, stations: Array, gates: Array) -> Array:
+func _start(kind: String, stations: Array, gates: Array, at_gate := "") -> Array:
 	var zone := here()
 	var stock := _stock()
 	var att: Array
 	var def: Array
 	var reserves: Array = [[0, 0, 0], [0, 0, 0]]
 	if kind == "storm":
-		# The attackers call up all they can spare for it.
-		history.reinforce(zone.fleet, Warship.count(history.sim.factions[zone.att].navy).map(
-			func(n: int) -> int: return n * 3 / 4))
-		var front := _front()
-		att = front.get("att_ships", stock[0])
-		def = front.get("def_ships", stock[1])
-		reserves = history.reserves(zone.fleet, zone.holder)
+		# Everything that is here goes in: nothing more is coming that has not set out.
+		att = stock[0]
+		def = stock[1]
 		# Everything else stops: this is the fight that counts.
 		zone.actions = zone.actions.filter(func(a: Dictionary) -> bool: return a.id == engaged)
 	else:
@@ -204,10 +217,6 @@ func _start(kind: String, stations: Array, gates: Array) -> Array:
 		elif kind == "clash" and _rng.randf() < 0.25:
 			att[1] = 1
 			def[1] = 1
-		# A besieging fleet short of fighters is sent more from home.
-		if zone.siege and stock[0][0] < att[0]:
-			history.reinforce(zone.fleet, [att[0] - stock[0][0], 0, 0])
-			stock = _stock()
 		# With hardly a fighter left, a frigate has to go instead.
 		if stock[0][0] < 3 and stock[0][1] > 0:
 			att[1] = maxi(att[1], 1)
@@ -226,7 +235,7 @@ func _start(kind: String, stations: Array, gates: Array) -> Array:
 				return _end(2)
 			zone.balance = FALLS
 		return []
-	var place := ""
+	var place := at_gate
 	var taken: Array = zone.actions.map(func(a: Dictionary) -> String: return a.place)
 	if kind == "assault" or kind == "storm":
 		var open: Array = stations.filter(func(s: String) -> bool: return kind == "storm" or not taken.has(s))
@@ -288,7 +297,7 @@ func lose(id: int, att_down: Array, def_down: Array) -> void:
 		history.casualties(zone.fleet, zone.holder, att_down, def_down)
 	else:
 		history.losses(zone.att, att_down)
-		history.losses(zone.holder, def_down)
+		history.losses(zone.holder, def_down, system)
 
 
 ## An action is over: side 1 (the attackers) or 2 (the defenders) won it.
