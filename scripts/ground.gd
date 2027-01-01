@@ -59,7 +59,7 @@ void fragment() {
 	}
 	float day = smoothstep(-0.12, 0.55, dot(facet, sun_body));
 	// Slopes turned away from the sun read darker even at noon.
-	face = face * (0.07 + 0.95 * day * (0.45 + 0.62 * clamp(dot(facet, sun_body), 0.0, 1.0))) + o.glow;
+	face = face * (0.13 + 0.89 * day * (0.45 + 0.62 * clamp(dot(facet, sun_body), 0.0, 1.0))) + o.glow;
 	float far = 1.0 - exp(-length(VERTEX) / haze_far);
 	face = mix(face, haze * smoothstep(-0.1, 0.35, light), clamp(far * thick, 0.0, 0.92));
 	ALBEDO = floor(face * 18.0 + 0.5) / 18.0;
@@ -108,10 +108,40 @@ func _init() -> void:
 	_rock = _spike(5, 1.0, 0.45, 1.0)
 
 
+## Takes the towns out again, which belong to the world's own record.
+func _drop_towns() -> void:
+	if surface == null:
+		return
+	for town: Dictionary in surface.towns:
+		if (town.node as Node).get_parent() == self:
+			remove_child(town.node)
+
+
+func forget() -> void:
+	_finish_task()
+	_drop_towns()
+	surface = null
+	ready_to_show = false
+	_clear()
+
+
+## Stands the towns on the patch as it now lies.
+func _stand_towns() -> void:
+	for town: Dictionary in surface.towns:
+		var node: Node3D = town.node
+		if node.get_parent() == null:
+			add_child(node)
+		var up: Vector3 = town.dir
+		var far: float = surface.radius + town.height
+		node.transform = Transform3D(frame.inverse() * (town.frame as Basis),
+			within(PackedFloat64Array([up.x * far, up.y * far, up.z * far])))
+
+
 ## A new world underfoot. `look` carries the sky shader's pictures and the world's
 ## own colours.
 func begin(land: Surface, look: Dictionary) -> void:
 	_finish_task()
+	_drop_towns()
 	surface = land
 	for key: String in look:
 		material.set_shader_parameter(key, look[key])
@@ -217,6 +247,7 @@ func _swap() -> void:
 				node.queue_free()
 		_tiles = {}
 		_cloud_over()
+		_stand_towns()
 	for d: Array in _done.meshes:
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, d[1])
@@ -404,7 +435,7 @@ func _tile(key: Vector2i) -> Array:
 		var x := (key.x + rng.randf()) * TILE
 		var z := (key.y + rng.randf()) * TILE
 		var n := (frame.x * (x / R) + frame.y + frame.z * (z / R)).normalized()
-		if surface.shore(n) <= 0.004:
+		if surface.shore(n) <= 0.004 or surface.built_up(n):
 			continue
 		var at := _point(frame, x, z)
 		if i < 90 and surface.wooded(n):

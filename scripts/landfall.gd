@@ -51,6 +51,8 @@ func above_ground() -> float:
 ## The solid world close enough to go round with, or "".
 static func find(system: StarSystem, at: Vector3) -> String:
 	for name: String in system.calls() + system.sites.keys() + (["distress"] if system.marked else []):
+		if system.on_ground(name):
+			continue
 		if at.distance_to(system.local(name)) < BERTH:
 			return ""
 	for name: String in system.bodies():
@@ -75,7 +77,7 @@ func enter(system: StarSystem, name: String, at: Vector3, land: Surface) -> Vect
 		mine[2] - theirs[2] + system.offset[2] + at.z)
 	var own := turn.inverse() * rel
 	fixed = PackedFloat64Array([own.x, own.y, own.z])
-	ground = surface.height(up_fixed())
+	ground = surface.floor_under(fixed)
 	_anchor(system)
 	return -at
 
@@ -125,7 +127,7 @@ func after(system: StarSystem, flight: Flight) -> void:
 		var bend := Basis(round.normalized(), was.angle_to(now))
 		flight.basis = (bend * flight.basis).orthonormalized()
 		flight.velocity = bend * flight.velocity
-	ground = surface.height(up_fixed())
+	ground = surface.floor_under(fixed)
 	var low := ground + CLEAR - altitude()
 	if low > 0.0:
 		var own := up_fixed()

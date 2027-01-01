@@ -131,7 +131,43 @@ func ports(id: int) -> Array:
 		out.append({"id": "picket%d" % n, "name": free.pop_back(), "hub": false, "den": false})
 	if rocks > 1 and id != home() and rng.randf() < 0.25:
 		out[-1].den = true
-	return out + founded.get(id, []) + extra.get(id, [])
+	return out + _ground_ports(id, free) + founded.get(id, []) + extra.get(id, [])
+
+
+var _on_ground := {}   ## system -> its cities and camps
+
+
+## Places on the ground: now and then a city on a world fit to live on, and more often
+## a mining camp on a moon or a harsh planet. Both are ports like any other, with
+## "on" naming the world and "dir" the way to it from that world's middle.
+func _ground_ports(id: int, free: Array) -> Array:
+	if _on_ground.has(id):
+		return _on_ground[id]
+	var out: Array = []
+	if not BlackHoles.is_hole(id):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash("%d ground %d" % [_seed(id), id])
+		var liveable: Array = []
+		var harsh: Array = []
+		for p: Dictionary in _worlds(id):
+			if not Surface.solid(p):
+				continue
+			if p.get("look", -1) in [Worlds.EARTHLIKE, Worlds.OCEAN, 101]:
+				liveable.append(p)
+			else:
+				harsh.append(p)
+		var spare := free.duplicate()
+		for sort: Array in [["picket_city", liveable, 0.6, true], ["picket_camp", harsh, 0.7, false]]:
+			var roll := rng.randf()
+			var pick := rng.randi()
+			var dir := Vector3(rng.randfn(), rng.randfn() * 0.6, rng.randfn()).normalized()
+			var worlds: Array = sort[1]
+			if worlds.is_empty() or spare.is_empty() or (roll > sort[2] and id != home()):
+				continue
+			out.append({"id": sort[0], "name": spare.pop_front(), "hub": false, "den": false,
+				"on": worlds[pick % worlds.size()].name, "city": sort[3], "dir": dir})
+	_on_ground[id] = out
+	return out
 
 
 ## Puts the stations beyond the first two round worlds and moons of their own.
@@ -144,6 +180,12 @@ func _more_stations(out: Array, id: int) -> void:
 	var used := {by.kestrel.parent: true, by.picket.parent: true}
 	for port: Dictionary in ports(id):
 		if by.has(port.id):
+			continue
+		if port.has("on"):
+			# Its height is the land's, which whoever draws it works out.
+			if by.has(port.on):
+				out.append(StarSystem.place(port.id, "station", port.on, by[port.on].radius, 0.0, 0.0, port.name, 0.0,
+					{"ground": port.dir, "city": port.city}))
 			continue
 		var small := StarSystem.outpost(port.id)
 		var wanted: Array = ["moon"] if small else ["planet", "giant"]
@@ -513,7 +555,8 @@ func mild(id: int) -> float:
 
 ## The system at its real size: what circles the sun, and where the stations and the
 ## gates are. Sol is laid out as it really is.
-func layout(id: int) -> Array:
+## A system's sun, planets and moons, before anyone builds there.
+func _worlds(id: int, rng := RandomNumberGenerator.new()) -> Array:
 	if BlackHoles.is_hole(id):
 		return _hole_layout(id)
 	var look := look(id)
@@ -521,7 +564,6 @@ func layout(id: int) -> Array:
 	# A colony's worlds look as they did before anyone came.
 	var old := settled(id) and not colonies.has(id)
 	var au := StarSystem.AU
-	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d worlds %d" % [_seed(id), id])
 	var name: String = star(id).name.to_upper()
 	var class_at := 0
@@ -586,6 +628,18 @@ func layout(id: int) -> Array:
 			(look.outpost as String).trim_suffix(" ROCK"), 0.3))
 	if not what.partner.is_empty():
 		_add_partner(out, id, what.partner, mild)
+	Worlds.dress(out, hash("%d looks %d" % [_seed(id), id]), look["class"], mild, old,
+		id == home(), star(id).name == "Sol" and id != home())
+	return out
+
+
+## Where everything is in a system: its worlds, then the places people built.
+func layout(id: int) -> Array:
+	var rng := RandomNumberGenerator.new()
+	var out := _worlds(id, rng)
+	if BlackHoles.is_hole(id):
+		return out
+	var mild: float = mild(id)
 	if settled(id) or extra.has(id):
 		_more_stations(out, id)
 	# One gate for each system this one is linked to, out on the side it lies.
@@ -593,8 +647,6 @@ func layout(id: int) -> Array:
 		var way := at(other) - at(id)
 		out.append(StarSystem.place("gate:%d" % other, "gate", "sun", mild * rng.randf_range(1.15, 1.7),
 			atan2(way.z, way.x), 0.0, "%s GATE" % star(other).name.to_upper(), asin(way.y / way.length()) * 0.3))
-	Worlds.dress(out, hash("%d looks %d" % [_seed(id), id]), look["class"], mild, old,
-		id == home(), star(id).name == "Sol" and id != home())
 	return out
 
 

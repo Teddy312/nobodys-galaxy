@@ -39,6 +39,8 @@ uniform vec3 battle_dir = vec3(0.0, 0.0, 1.0);  // a fight too far off to see
 uniform float battle = 0.0;
 uniform vec3 dots[40];     // worlds too far off to show a face
 uniform int dot_count = 0;
+uniform vec4 planet_lights[3];   // towns: the way to each in the world's ground, and how big
+uniform vec4 moon_lights[3];
 uniform mat3 sky_turn = mat3(1.0);     // from the view's directions into the system's
 uniform float air_thick = 0.0;         // under a world's sky
 uniform vec3 air_up = vec3(0.0, 1.0, 0.0);
@@ -67,7 +69,7 @@ vec3 squared(vec3 local, float hit) {
 
 // The sphere is one unit across at `far` units away. Returns the colour over what is
 // behind. `turn` takes the world's directions into its own ground.
-vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float hue, sampler2D map, float rings) {
+vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float hue, sampler2D map, float rings, vec4 lights[3]) {
 	vec3 c = dir * far;
 	float b = dot(ray, c);
 	if (far > 2000.0) {
@@ -111,6 +113,13 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float
 		}
 		face = mix(face, o.air * (0.12 + day), clamp(pow(miss, 6.0) * o.thick * 0.55, 0.0, 0.85));
 		color = floor(face * 9.0 + 0.5) / 9.0;
+		// A city's lights are a dot, and a camp's a smaller one: only where they are.
+		vec3 spot = normalize(turn * n);
+		for (int i = 0; i < 3; i++) {
+			if (lights[i].w > 0.0 && distance(spot, lights[i].xyz) < max(hit * PIXEL * lights[i].w, 0.0004)) {
+				color = mix(color, vec3(1.0, 0.8, 0.42), 1.0 - 0.35 * day);
+			}
+		}
 	} else if ((b > 0.0 ? miss : far) < 1.11) {
 		// Low over a world the glow goes on round behind the horizon, without an edge.
 		if (b <= 0.0) { miss = far; }
@@ -338,11 +347,11 @@ void sky() {
 			color += vec3(0.85, 0.8, 0.95) * smoothstep(0.999990, 0.999996, dot(ray, dots[i]));
 		}
 		if (!moon_in_front) {
-			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0);
+			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0, moon_lights);
 		}
-		color = body(ray, color, planet_dir, planet_far, planet_kind, planet_turn, planet_hue, planet_map, ringed);
+		color = body(ray, color, planet_dir, planet_far, planet_kind, planet_turn, planet_hue, planet_map, ringed, planet_lights);
 		if (moon_in_front) {
-			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0);
+			color = body(ray, color, moon_dir, moon_far, moon_kind, moon_turn, moon_hue, moon_map, 0.0, moon_lights);
 		}
 		if (battle > 0.0) {
 			color += far_battle(ray);
@@ -493,6 +502,13 @@ func look_from(at: Vector3, system: StarSystem, under := "") -> void:
 		material.set_shader_parameter(slot + "_hue", world.get("hue", 0.0))
 		if world.has("map"):
 			material.set_shader_parameter(slot + "_map", load("res://art/worlds/%s.png" % world.map))
+		var lights := PackedVector4Array()
+		for port: String in system.places:
+			if system.on_ground(port) and system.places[port].parent == name and lights.size() < 3:
+				var way: Vector3 = system.places[port].ground
+				lights.append(Vector4(way.x, way.y, way.z, 3.2 if system.places[port].city else 1.5))
+		lights.resize(3)
+		material.set_shader_parameter(slot + "_lights", lights)
 		if slot == "planet":
 			material.set_shader_parameter("ringed", 1.0 if world.has("ring") else 0.0)
 			if world.has("ring"):

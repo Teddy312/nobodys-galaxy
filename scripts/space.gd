@@ -69,6 +69,7 @@ func _ready() -> void:
 	env.sky = sky.build(Basis.from_euler(_sun.rotation).z)
 	if docking == null:
 		docking = Docking.new()
+	docking.land = landfall
 	add_child(_picket)
 	ground.visible = false
 	add_child(ground)
@@ -119,6 +120,13 @@ func glow(energy: float) -> void:
 ## ground, which is drawn in a frame of its own.
 func to_scene(at: Vector3) -> Vector3:
 	return camera.position + into * (at - eye)
+
+
+## The land is about to be worked out anew.
+func forget_ground() -> void:
+	ground.forget()
+	ground.visible = false
+	_underfoot = ""
 
 
 ## Whether the world's own ground is what you see.

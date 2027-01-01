@@ -99,7 +99,7 @@ const PASSING := 68.0       ## neither: traders keep a little
 
 
 ## The works at home, where a new pilot learns to trade: port -> numbers into WORKS.
-const HOME := {"kestrel": [0, 10, 8, 6, 5], "picket": [1, 3, 2, 4, 11]}
+const HOME := {"kestrel": [0, 10, 8, 6, 5], "picket": [1, 3, 2, 4, 11], "picket_city": [6], "picket_camp": [1]}
 
 
 static func use_of(kind: String) -> Dictionary:
@@ -114,7 +114,7 @@ static func works(ports: Array, food: float, ore: float, home: bool, rng: Random
 	var rocks: Array = []
 	for p: Dictionary in ports:
 		out[p.id] = []
-		if StarSystem.outpost(p.id):
+		if StarSystem.outpost(p.id) and not p.get("city", false):
 			rocks.append(p.id)
 		else:
 			stations.append(p.id)

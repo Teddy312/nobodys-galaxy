@@ -25,6 +25,7 @@ const HOLD_HIGH := 0.55
 ## there. Gates and planets have their own; see lock_of().
 const LOCK := {"kestrel": 1100.0, "picket": 500.0, "distress": 500.0}
 const GATE_LOCK := 700.0
+const TOWN_LOCK := 4000.0
 const POD_LOCK := 400.0
 
 var system := StarSystem.new()
@@ -37,6 +38,11 @@ var doing := ""              ## "ACCELERATING", "HOLDING", "BRAKING" or "SLOWING
 
 
 func centre(place: String) -> Vector3:
+	# A city or a camp is made for from straight above it, as high as the drive goes.
+	if system.on_ground(place):
+		var world: String = system.places[place].parent
+		var middle := system.local(world)
+		return middle + (system.local(place) - middle).normalized() * system.radius(world) * 1.05
 	# A station's lock covers the whole of it, from the door to the far end.
 	if StarSystem.hangar(place):
 		return system.local(place) + Docking.MOUTH_AT + Vector3(0, 0, _design(place).bounds.get_center().z)
@@ -44,6 +50,8 @@ func centre(place: String) -> Vector3:
 
 
 func lock_of(place: String) -> float:
+	if system.on_ground(place):
+		return TOWN_LOCK
 	if StarSystem.hangar(place):
 		# Always the same room in front of the door, however deep the station.
 		var box := _design(place).bounds
@@ -76,6 +84,8 @@ func places() -> Array:
 ## Where the autopilot lets go: in front of Kestrel's door, on Kestrel's side of the
 ## outpost, or straight above the ground of a planet or moon.
 func approach(place: String, at: Vector3) -> Vector3:
+	if system.on_ground(place):
+		return centre(place)
 	if StarSystem.hangar(place):
 		return centre(place) + Vector3(0, 0, -lock_of(place))
 	if StarSystem.outpost(place):
@@ -91,7 +101,7 @@ func clear_of(place: String, at: Vector3) -> float:
 ## The place holding the drive down here, or "". A planet lets go of a nose pointed away.
 func locked_by(at: Vector3, forward: Vector3) -> String:
 	for place in places():
-		if clear_of(place, at) < -0.5:
+		if clear_of(place, at) < -0.5 and not system.on_ground(place):
 			if system.is_body(place) and not too_low(place, at) and forward.dot((at - centre(place)).normalized()) > 0.3:
 				continue
 			return place
@@ -114,7 +124,7 @@ func pick(flight: Flight, course: String) -> String:
 	# Squarely: with a sky full of stations, a near miss means your course.
 	var best_angle := 0.06
 	for place: String in places():
-		if system.is_body(place) or clear_of(place, flight.position) <= 0.0:
+		if system.is_body(place) or system.on_ground(place) and place != course or clear_of(place, flight.position) <= 0.0:
 			continue
 		var angle := flight.forward().angle_to(centre(place) - flight.position)
 		if angle < best_angle:
@@ -217,6 +227,9 @@ func step(delta: float, flight: Flight) -> String:
 
 	# However fast, a place is never flown through: stop where its lock begins.
 	for place in places():
+		# Only the one you are making for stops you, of the towns: you pass over the rest.
+		if system.on_ground(place) and place != target:
+			continue
 		var near := Geometry3D.get_closest_point_to_segment(centre(place), before, flight.position)
 		if clear_of(place, near) < 0.0 and clear_of(place, flight.position) < clear_of(place, before):
 			var out: Vector3 = (near - centre(place)).normalized()
@@ -238,7 +251,7 @@ func _throttle(delta: float, flight: Flight, off_course: float) -> void:
 	if autopilot:
 		wanted = minf(_stopping(flight.position.distance_to(approach(target, flight.position))), TOP)
 		# Gently near a station, and slowly enough to swing round when pointing the wrong way.
-		for station: String in system.calls():
+		for station: String in system.calls().filter(func(n: String) -> bool: return not system.on_ground(n) or n == target):
 			wanted = minf(wanted, _stopping(clear_of(station, flight.position)))
 		if off_course > 0.05:
 			wanted = minf(wanted, 400.0 / maxf(off_course - 0.05, 0.001))
@@ -272,6 +285,8 @@ func _ahead(flight: Flight) -> float:
 	var limit := INF
 	var forward := flight.forward()
 	for place in places():
+		if system.on_ground(place) and place != target:
+			continue
 		var to := centre(place) - flight.position
 		var along := to.dot(forward)
 		if along <= 0.0:
@@ -336,7 +351,7 @@ func _in_the_way(at: Vector3, goal: Vector3, place: String, passed: Dictionary) 
 	var first := INF
 	for other in places():
 		var body: bool = system.is_body(other)
-		if body and other == place or passed.has(other):
+		if body and other == place or passed.has(other) or system.on_ground(other):
 			continue
 		var c := centre(other)
 		var lock: float = lock_of(other)

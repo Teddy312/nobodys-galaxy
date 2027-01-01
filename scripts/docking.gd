@@ -17,6 +17,9 @@ const AXIS_GAP := 40.0                  ## how far off a hub's axis its pads let
 const RING_TURN := 60.0               ## seconds for a hub's rings to go once round
 const DOCK_SPEED := 35.0
 const HAIL_RANGE := 450.0               ## how close to ask for docking
+const PAD_HAIL := 2500.0                ## and for a pad in a city or a camp
+const PAD_CATCH := 250.0
+const PAD_LOSE := 5000.0
 const LOSE_RANGE := 800.0               ## clearance runs out this far away
 const TAKEOVER := 120.0                 ## this far in, the station parks you
 const APPROACH_TIME := 6.0
@@ -34,6 +37,7 @@ var port := "kestrel"           ## where we are docked or docking
 var cleared_for := "kestrel"    ## who gave the clearance
 var host := "kestrel"           ## the hangar station that is near enough to matter
 var rock := "picket"            ## and the outpost
+var land: Landfall              ## the world underfoot, for cities and camps
 var cleared := false
 var leaving := false            ## launched and not yet out of the door
 var inside := false             ## past the entrance
@@ -114,7 +118,7 @@ func focus(flight: Flight) -> void:
 			if d < near:
 				near = d
 				host = name
-		elif StarSystem.outpost(name):
+		elif StarSystem.outpost(name) and not system.on_ground(name):
 			var d := flight.position.distance_to(system.local(name))
 			if d < close:
 				close = d
@@ -125,6 +129,12 @@ func focus(flight: Flight) -> void:
 ## Which place is close enough to ask, or "".
 func in_reach(flight: Flight) -> String:
 	focus(flight)
+	if land != null and land.active():
+		for name: String in system.calls():
+			if system.on_ground(name) and system.places[name].parent == land.body \
+					and flight.position.distance_to(system.local(name)) < PAD_HAIL:
+				return name
+		return ""
 	if flight.position.distance_to(mouth()) < HAIL_RANGE:
 		return host
 	return rock if flight.position.distance_to(picket()) < HAIL_RANGE else ""
@@ -146,6 +156,16 @@ func hail(flight: Flight) -> bool:
 ## Puts the player straight onto a pad, as when a new game starts.
 func park(flight: Flight, at := "kestrel") -> void:
 	port = at
+	if system.on_ground(at):
+		traffic.release(pad)
+		pad = -1
+		phase = Phase.PARKED
+		cleared = false
+		leaving = false
+		inside = true
+		_still(flight)
+		_stand_on(flight, Vector3.ZERO, pad_facing(system.places[at].ground))
+		return
 	system.reframe(at)
 	if StarSystem.outpost(at):
 		rock = at
@@ -176,6 +196,9 @@ func release(flight: Flight) -> void:
 		return
 	phase = Phase.LIFTING
 	_time = 0.0
+	if system.on_ground(port):
+		_from = pad_facing(system.places[port].ground)
+		return
 	if StarSystem.outpost(port):
 		_from = flight.basis
 		_path = PackedVector3Array([flight.position, picket_park() + Vector3(0, PICKET_LIFT, 0)])
@@ -197,6 +220,8 @@ func step(delta: float, flight: Flight) -> String:
 	spin = wrapf(spin + delta * 0.035, 0.0, TAU)
 	traffic.turn = turn()
 	ring = wrapf(ring + delta * TAU / RING_TURN, 0.0, TAU)
+	if phase != Phase.FREE and system.on_ground(port):
+		return _on_world(delta, flight)
 	match phase:
 		Phase.INBOUND:
 			return _inbound(delta, flight)
@@ -234,8 +259,12 @@ func _free(flight: Flight) -> String:
 	var local := flight.position - mouth()
 	focus(flight)
 	var asked := picket() if StarSystem.outpost(cleared_for) else mouth()
-	if cleared and flight.position.distance_to(asked) > LOSE_RANGE:
+	if system.on_ground(cleared_for):
+		asked = system.local(cleared_for)
+	if cleared and flight.position.distance_to(asked) > (PAD_LOSE if system.on_ground(cleared_for) else LOSE_RANGE):
 		cleared = false
+	if cleared and system.on_ground(cleared_for):
+		return _over_pad(flight)
 	var deck := _picket(flight)
 	if deck != "":
 		return deck
@@ -270,6 +299,94 @@ func _free(flight: Flight) -> String:
 		_take(flight)
 		return "taken"
 	return result
+
+
+## Cleared for a pad on the ground: come near and slow, and it sets you down.
+func _over_pad(flight: Flight) -> String:
+	if land == null or not land.active() or system.places[cleared_for].parent != land.body:
+		return ""
+	var off := _from_pad(cleared_for)
+	if off.length() > PAD_CATCH:
+		return ""
+	if flight.velocity.length() > DOCK_SPEED:
+		return "slow down"
+	port = cleared_for
+	traffic.release(pad)
+	pad = -1
+	inside = true
+	phase = Phase.INBOUND
+	_time = 0.0
+	_from = land.turn.inverse() * flight.basis
+	var up: Vector3 = system.places[port].ground
+	var over := up * PICKET_LIFT
+	_path = PackedVector3Array([off, off.lerp(over, 0.5) + up * 40.0, over])
+	_still(flight)
+	return "taken"
+
+
+## Parked in a town you look down its avenue.
+static func pad_facing(up: Vector3) -> Basis:
+	return Ground.frame_at(up) * Basis(Vector3.UP, PI)
+
+
+## Where the pilot's eye is when parked there, from the world's middle, in its ground.
+func _pad_spot(name: String) -> PackedFloat64Array:
+	var p: Dictionary = system.places[name]
+	var up: Vector3 = p.ground
+	var far: float = p.distance + PARK_HEIGHT
+	return PackedFloat64Array([up.x * far, up.y * far, up.z * far])
+
+
+## The ship from that spot.
+func _from_pad(name: String) -> Vector3:
+	var pad_at := _pad_spot(name)
+	return Vector3(land.fixed[0] - pad_at[0], land.fixed[1] - pad_at[1], land.fixed[2] - pad_at[2])
+
+
+## Puts the ship `off` from the pad, facing `facing`, both in the world's ground.
+func _stand_on(flight: Flight, off: Vector3, facing: Basis) -> void:
+	var pad_at := _pad_spot(port)
+	land.turn = system.turn(land.body)
+	for i in 3:
+		land.fixed[i] = pad_at[i] + off[i]
+	land._anchor(system)
+	flight.position = Vector3.ZERO
+	flight.basis = (land.turn * facing).orthonormalized()
+
+
+## Setting down, standing and lifting off on the ground, all of which turns with the world.
+func _on_world(delta: float, flight: Flight) -> String:
+	var up: Vector3 = system.places[port].ground
+	var parked := pad_facing(up)
+	match phase:
+		Phase.PARKED:
+			_stand_on(flight, Vector3.ZERO, parked)
+			return ""
+		Phase.LIFTING:
+			_time += delta
+			var t := clampf(_time / LIFT_TIME, 0.0, 1.0)
+			_stand_on(flight, up * PICKET_LIFT * smoothstep(0.0, 1.0, t), parked)
+			if t < 1.0:
+				return ""
+			phase = Phase.FREE
+			inside = false
+			_still(flight)
+			flight.throttle = 0.25
+			flight.velocity = flight.forward() * flight.throttle * flight.top_speed
+			return "released"
+	_time += delta
+	if _time < APPROACH_TIME:
+		var t := smoothstep(0.0, 1.0, _time / APPROACH_TIME)
+		var now := _along(t)
+		_stand_on(flight, now, _blend(_from, parked, smoothstep(0.0, 0.8, _time / APPROACH_TIME)))
+		return ""
+	var s := smoothstep(0.0, 1.0, (_time - APPROACH_TIME) / SETTLE_TIME)
+	_stand_on(flight, _path[-1] * (1.0 - s), parked)
+	if _time < APPROACH_TIME + SETTLE_TIME:
+		return ""
+	phase = Phase.PARKED
+	cleared = false
+	return "docked"
 
 
 ## The outpost has no hangar: come close and slow, and its beam sets you on the deck.

@@ -721,7 +721,8 @@ func _draw_monitors() -> void:
 	var right := Vector2(Cockpit.RIGHT.w, Cockpit.RIGHT.h)
 	if armed or (combat.target != null and combat.target.civil != null and not docking.cleared):
 		Screens.target(self, right, flight, combat)
-	elif docking.cleared or docking.phase != Docking.Phase.FREE:
+	elif (docking.cleared or docking.phase != Docking.Phase.FREE) \
+			and not docking.system.on_ground(docking.port if docking.phase != Docking.Phase.FREE else docking.cleared_for):
 		Screens.docking(self, right, flight, docking)
 	else:
 		Screens.nav(self, right, flight, economy, cruise)
