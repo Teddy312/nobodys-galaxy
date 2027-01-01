@@ -221,7 +221,7 @@ func press(finger: int, at: Vector2) -> void:
 				return
 	if jumping > 0.0 and (Cockpit.ARM_HIT.has_point(art) or Cockpit.CRUISE_HIT.has_point(art)):
 		return
-	if jump_shown() and Cockpit.JUMP_HIT.grow(3).has_point(art):
+	if jump_shown() and jump_hit().grow(3).has_point(art):
 		var no := jump_blocked()
 		if no == "" or charging > 0.0:
 			jump.call()
@@ -359,7 +359,13 @@ func cruise_shown() -> bool:
 
 ## The jump button is there when the course goes on by drive.
 func jump_shown() -> bool:
-	return jump_ly > 0.0 and cruise_shown() and not cruise.active() and not docking.can_hail(flight)
+	if jump_ly <= 0.0 or not cruise_shown() or cruise.threading:
+		return false
+	return cruise.active() or not docking.can_hail(flight)
+
+
+func jump_hit() -> Rect2:
+	return Cockpit.CRUISE_JUMP_HIT if cruise.active() else Cockpit.JUMP_HIT
 
 
 ## Deep enough by a black hole that the jump would be thrown further.
@@ -870,7 +876,7 @@ func _draw_hud() -> void:
 		Pixel.centred(self, Vector2(180, top_row() + 110), combat.message, 1, Holo.CREAM)
 		return
 	_draw_cruise()
-	if not combat.fighting() and not cruise.active():
+	if not combat.fighting() and (not cruise.active() or jump_shown()):
 		if jump_ly > 0.0 and course_text != "":
 			Pixel.centred(self, Vector2(180, top_row() + 174), course_text, 1, Holo.CYAN)
 		if economy.wild or jump_ly > 0.0:
@@ -878,15 +884,17 @@ func _draw_hud() -> void:
 			Pixel.centred(self, Vector2(180, top_row() + 186), "FUEL %d/%d" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
 	if jump_shown():
 		if charging > 0.0:
-			Pixel.centred(self, Vector2(180, top_row() + 132), "JUMP DRIVE CHARGING %d" % ceili(charging), 1, Holo.GREEN)
-			draw_rect(Rect2(120, top_row() + 139, 120, 5), Color(Holo.GREEN, 0.18))
-			draw_rect(Rect2(120, top_row() + 139, roundf(120.0 * (1.0 - charging / Main.CHARGE_TIME)), 5), Holo.GREEN)
-			_button(Cockpit.JUMP_HIT, "STOP DRIVE", Holo.ORANGE)
+			# Under the cruise lines, when the drive is running.
+			var low := 22.0 if cruise.active() else 0.0
+			Pixel.centred(self, Vector2(180, top_row() + 132 + low), "JUMP DRIVE CHARGING %d" % ceili(charging), 1, Holo.GREEN)
+			draw_rect(Rect2(120, top_row() + 139 + low, 120, 5), Color(Holo.GREEN, 0.18))
+			draw_rect(Rect2(120, top_row() + 139 + low, roundf(120.0 * (1.0 - charging / Main.CHARGE_TIME)), 5), Holo.GREEN)
+			_button(jump_hit(), "STOP DRIVE", Holo.ORANGE)
 		else:
 			if jump_blocked() == "LINE UP WITH THE STAR":
 				Pixel.centred(self, Vector2(180, top_row() + 162), "LINE UP WITH THE STAR", 1, Holo.CYAN)
 			var text := "SLING %d LY" % ceili(sling_ly) if slinging() else "JUMP %d LY" % ceili(jump_ly)
-			_button(Cockpit.JUMP_HIT, text, Holo.DIM if jump_blocked() != "" else Holo.ORANGE if slinging() else Holo.CYAN)
+			_button(jump_hit(), text, Holo.DIM if jump_blocked() != "" else Holo.ORANGE if slinging() else Holo.CYAN)
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
 		Pixel.centred(self, Vector2(180, top_row() + 158), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
@@ -945,6 +953,8 @@ func _draw_cruise() -> void:
 		Pixel.centred(self, Vector2(180, top_row() + 128), title, 1, Holo.CYAN)
 		if cruise.cruising():
 			var doing := "SLOWING FOR WHAT'S AHEAD" if cruise.doing == "SLOWING" else cruise.doing
+			if cruise.threading:
+				doing = "AUTOPILOT THROUGH THE GATE"
 			Pixel.centred(self, Vector2(180, top_row() + 140), doing, 1, Holo.LIGHT)
 	else:
 		var free := cruise_blocked() == ""
