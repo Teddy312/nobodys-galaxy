@@ -228,7 +228,8 @@ func _fit(sys: Sys, place: Place, p: Dictionary, works: Array, home: bool, rng: 
 	# A city eats like a station, though you set down on it like an outpost.
 	var use := Industry.use_of("kestrel" if p.get("city", false) else Economy.kind(p.id))
 	for good in Industry.COUNT:
-		place.use[good] = use.get(good, 0.0) * (2.0 if p.hub else 1.0)
+		# A station with one job is not there to eat anything.
+		place.use[good] = 0.0 if Industry.special(p.id) else use.get(good, 0.0) * (2.0 if p.hub else 1.0)
 		var level := Industry.PASSING
 		if place.use[good] >= 0.15:
 			level = Industry.USED_HERE
@@ -242,6 +243,8 @@ func _fit(sys: Sys, place: Place, p: Dictionary, works: Array, home: bool, rng: 
 		# No two places are quite the same, except the two a new pilot learns on.
 		if not home:
 			level *= rng.randf_range(0.85, 1.15) * (1.3 if p.hub else 1.0)
+		if p.id == "kestrel_trade":
+			level = Industry.TRADE_STOCK
 		sys.want[good] += roundf(level) - place.want[good]
 		place.want[good] = roundf(level)
 		# A port that is already there keeps what it has on its shelves.
@@ -1036,7 +1039,7 @@ func _provide(f: Faction) -> void:
 		if atlas.holder(id) != f.id:
 			continue
 		for p: Place in systems[id].places:
-			if p.damage > 0.0 or p.owned or not p.sites.is_empty() or p.works.size() >= Industry.WORKS_AT_A_PORT or p.works.has(_works_for(worst)):
+			if p.damage > 0.0 or p.owned or Industry.special(p.id) or not p.sites.is_empty() or p.works.size() >= Industry.WORKS_AT_A_PORT or p.works.has(_works_for(worst)):
 				continue
 			# Mines go in the rocks, everything else in a station.
 			if _mined(worst) != StarSystem.outpost(p.id):
@@ -2085,10 +2088,14 @@ func unpack(data: Dictionary) -> void:
 		if sys == null:
 			continue
 		var row: PackedFloat32Array = shelves[id]
-		if row.size() != sys.places.size() * Industry.COUNT:
+		var kept := sys.places
+		# A save from before the stations with one job has no shelves for them.
+		if row.size() != kept.size() * Industry.COUNT:
+			kept = sys.places.filter(func(p: Place) -> bool: return not Industry.special(p.id))
+		if row.size() != kept.size() * Industry.COUNT:
 			continue
 		var i := 0
-		for p in sys.places:
+		for p: Place in kept:
 			for good in Industry.COUNT:
 				p.stock[good] = row[i]
 				i += 1

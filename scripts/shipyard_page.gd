@@ -93,7 +93,10 @@ func rows() -> Array:
 	if not waiting.is_empty():
 		out.append({"slips": waiting.size()})
 	var group := ""
+	var sold := menu.ship_sizes()
 	for i: int in Shipyard.LISTED:
+		if not sold.has(Shipyard.HULLS[i].size):
+			continue
 		var under: String = "MINING" if i == Shipyard.MINER else Shipyard.SIZE_NAMES[Shipyard.HULLS[i].size]
 		if under != group:
 			group = under

@@ -213,6 +213,13 @@ freighter is a ship with an owner, a job and a load: what a lost ship carried ne
 arrives, and its owner takes a while to get another. `scripts/industry.gd` says what is made where,
 `scripts/market.gd` runs it, and `tools/economy/run.gd` checks many galaxies.
 
+Stations with smelters or fuel plants look like refineries, and those with other
+works like factories. Some systems also have a wharf (sells small and medium
+ships), a shipyard (large and capital ships), an equipment dock (cheaper
+upgrades), a trading station (keeps every good) or a defence station (pirate
+bands stay out). Hubs sell every size. The models are in
+`scripts/models/stations/`.
+
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
 

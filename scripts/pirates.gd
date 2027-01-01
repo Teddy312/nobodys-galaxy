@@ -87,7 +87,8 @@ func _move(band: Band) -> void:
 	if sys == null:
 		return
 	var near: Array = _market._within(band.den).filter(func(row: Array) -> bool: return row[1] <= ROAM).map(func(row: Array) -> int: return row[0])
-	var next: Array = sys.links.filter(func(id: int) -> bool: return near.has(id) and _market.systems.has(id))
+	# A defence station holds its system: bands go round it.
+	var next: Array = sys.links.filter(func(id: int) -> bool: return near.has(id) and _market.systems.has(id) and (id == band.den or _market.place(id, "kestrel_guard") == null))
 	if not next.is_empty():
 		band.at = next[_rng.randi() % next.size()]
 

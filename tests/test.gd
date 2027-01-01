@@ -727,7 +727,9 @@ func _test_ways_in() -> void:
 	var blocked := []
 	var open := []
 	for faction in 5:
-		for design: Port in [Port.of(Port.Kind.STATION, faction, 0), Port.of(Port.Kind.STATION, faction, 1), Port.of(Port.Kind.HUB, faction)]:
+		var designs: Array = [Port.of(Port.Kind.STATION, faction, 0), Port.of(Port.Kind.STATION, faction, 1), Port.of(Port.Kind.HUB, faction)]
+		designs.append_array(Port.TYPES.map(func(type: String) -> Port: return Port.typed(faction, type)))
+		for design: Port in designs:
 			for z in range(-400, 1, 4):
 				if design.push(Vector3(0, 0, z), Docking.SHIP_SIZE).length() > 0.001:
 					blocked.append("%d/%d" % [faction, design.kind])
@@ -1404,7 +1406,7 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	check(h.page == "SHIPYARD" and page.view == "list", "the station has a shipyard")
 	check(StationMenu.BUTTONS.find("COMPANY") < 0, "the station menu has no COMPANY button")
 	check(row_of.call("crew", null) == Rect2(), "miners and traders are no longer sold apart")
-	# A second station is no hub: it sells ships only if it builds hulls.
+	# A second station is no hub: it sells none, even one that builds hulls.
 	var hub_port := e.port
 	e.port = "kestrel2"
 	var second: Market.Place = e.market.place(e.system, "kestrel2")
@@ -1413,12 +1415,19 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 		second.works.clear()
 		check(not h.has_shipyard(), "a plain station has no shipyard")
 		second.works.append(7)
-		check(h.has_shipyard(), "a station with a hull yard has one")
+		check(not h.has_shipyard(), "nor has one with a hull yard")
 		second.works = works
 	e.port = "picket"
 	check(not h.has_shipyard(), "an outpost has no shipyard")
+	e.port = "kestrel_wharf"
+	check(h.ship_sizes() == [Shipyard.Size.SMALL, Shipyard.Size.MEDIUM], "a wharf sells small and medium ships")
+	e.port = "kestrel_yard"
+	check(h.ship_sizes() == [Shipyard.Size.LARGE, Shipyard.Size.CAPITAL], "a shipyard sells large and capital ships")
+	check(page.rows().filter(func(r: Dictionary) -> bool: return r.has("hull")).size() == 4, "and lists only those")
+	e.port = "kestrel_wharf"
+	check(page.rows().any(func(r: Dictionary) -> bool: return r.get("hull") == Shipyard.MINER), "a wharf sells mining ships")
 	e.port = hub_port
-	check(h.has_shipyard(), "a hub has one")
+	check(h.ship_sizes().size() == 4, "a hub sells every size")
 	tap_list.call(row_of.call("hull", 0).get_center())
 	check(page.view == "fit" and page.fit == Shipyard.STANDARD, "a hull opens at the standard fit")
 	tap.call(ShipyardPage.preset_rect(0))
@@ -2695,6 +2704,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 			settled += 1
 	check(atlas.stars.size() == 600 and settled == 300, "six hundred systems, three hundred of them settled")
 	var hubs := 0
+	var specials := 0
 	var stations := 0
 	var rocks := 0
 	var cities := 0
@@ -2715,6 +2725,8 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 				hubs += 1
 			elif StarSystem.outpost(port.id):
 				rocks += 1
+			elif Industry.special(port.id):
+				specials += 1
 			else:
 				stations += 1
 		for place: String in lay.places:
@@ -2725,6 +2737,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	StarSystem.NAMES = named
 	check(hubs == Atlas.HUBS and stations > 450 and stations < 560 and rocks > 360 and rocks < 440,
 		"eight hubs, about five hundred stations and four hundred outposts (%d, %d, %d)" % [hubs, stations, rocks])
+	check(specials > 120 and specials < 260, "and a couple of hundred stations with one job (%d)" % specials)
 	check(apart, "every one of them is in its system, clear of the ground")
 	check(cities > 40 and cities < camps and camps < 300,
 		"cities are rare and camps common (%d cities, %d camps)" % [cities, camps])

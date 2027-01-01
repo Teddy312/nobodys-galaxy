@@ -1024,7 +1024,9 @@ func arrive(at: String) -> Array[String]:
 ## What the next step of an upgrade costs, or 0 at the top.
 func cost(part: String) -> int:
 	var level: int = levels[part]
-	return COSTS[part][level] if level < COSTS[part].size() else 0
+	var price: int = COSTS[part][level] if level < COSTS[part].size() else 0
+	# An equipment dock fits things cheaper than anyone.
+	return roundi(price * Industry.DOCK_PRICE) if port == "kestrel_dock" else price
 
 
 func upgrade(part: String) -> bool:
