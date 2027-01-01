@@ -299,6 +299,11 @@ func here() -> String:
 	return economy.port
 
 
+## A city talks like a station, though you set down in it as at an outpost.
+func _manner() -> String:
+	return "kestrel" if here() == "picket_city" else Economy.kind(here())
+
+
 func open(news: Array = []) -> void:
 	visible = true
 	page = ""
@@ -307,7 +312,7 @@ func open(news: Array = []) -> void:
 	_down = null
 	_list.visible = false
 	_time = 0.0
-	var who: Dictionary = PEOPLE[Economy.kind(here())]
+	var who: Dictionary = PEOPLE[_manner()]
 	var latest: Array = economy.trade.news
 	if not news.is_empty():
 		_say(who["chief"], news.slice(0, 3))
@@ -317,7 +322,7 @@ func open(news: Array = []) -> void:
 		_say(who["mechanic"], ["YOU BROUGHT HER BACK WITH", "HOLES."])
 	elif docking.system.sites.has("front"):
 		_say(who["chief"], ["WAR FLEETS ARE GATHERING IN", "THIS SYSTEM."])
-	elif StarSystem.outpost(here()):
+	elif _manner() == "picket":
 		_say(who["chief"], ["WELCOME TO %s." % Economy.PORT_NAMES[here()], "NOT MUCH, BUT THE ORE'S CHEAP."])
 	elif not latest.is_empty():
 		_say(who["chief"], ["NEWS FROM THE RUN:"] + _wrap(latest[-1]))
@@ -607,7 +612,7 @@ func _press_ship(art: Vector2) -> void:
 
 
 func _choose(what: String) -> void:
-	var who: Dictionary = PEOPLE[Economy.kind(here())]
+	var who: Dictionary = PEOPLE[_manner()]
 	match what:
 		"MECHANIC":
 			if combat.hull < 100.0 or combat.shield < 100.0 or combat.ammo < Combat.MISSILES or economy.fuel < Economy.TANK - 0.5:
@@ -630,7 +635,7 @@ func _choose(what: String) -> void:
 			if cry != null:
 				_say(who["chief"], ["THE %s IS UNDER ATTACK." % cry.name, "LAUNCH, POINT AT THE RED", "MARK AND CRUISE. THEY PAY."])
 				return
-			var talk: Array = PICKET_LINES if StarSystem.outpost(here()) else CHIEF_LINES
+			var talk: Array = PICKET_LINES if _manner() == "picket" else CHIEF_LINES
 			var hurt: float = economy.market.damage(economy.system, here())
 			if hurt > 0.0 and _chief_line % 2 == 0:
 				_say(who["chief"], ["THE FIGHTING WRECKED US. THE", "WORKS ARE DOWN. REBUILT %d%%." % roundi((1.0 - hurt) * 100.0),

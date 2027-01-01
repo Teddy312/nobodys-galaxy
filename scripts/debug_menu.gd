@@ -354,6 +354,9 @@ func teleport_to(place: String) -> void:
 	_free_ship()
 	var system := game.docking.system
 	var cruise := game.cruise
+	if system.on_ground(place):
+		_to_town(place)
+		return
 	game._shift(system.reframe(place))
 	var from: Vector3
 	if place.begins_with("ring:"):
@@ -382,6 +385,23 @@ func teleport_to(place: String) -> void:
 		upright = system.ring_frame(system.sites[place].by).y
 		upright *= 1.0 if upright.y >= 0.0 else -1.0
 	game.flight.basis = Basis.looking_at(aim, upright)
+	game.flight.throttle = 0.0
+	game.flight.velocity = Vector3.ZERO
+	game.combat.say("TELEPORTED TO %s" % StarSystem.NAMES[place])
+	game.save()
+
+
+## A short flight out from a city or camp, low down, facing it.
+func _to_town(place: String) -> void:
+	var system := game.docking.system
+	var body: String = system.places[place].parent
+	var dir: Vector3 = system.places[place].ground
+	var out := Ground.frame_at(dir)
+	var from: Vector3 = (dir * system.places[place].distance + out.z * 2200.0 + dir * 500.0)
+	game._shift(system.reframe(body, system.turn(body) * from))
+	game.flight.position = Vector3.ZERO
+	var down: Vector3 = (-out.z * 2200.0 - dir * 450.0).normalized()
+	game.flight.basis = (system.turn(body) * Basis.looking_at(down, dir)).orthonormalized()
 	game.flight.throttle = 0.0
 	game.flight.velocity = Vector3.ZERO
 	game.combat.say("TELEPORTED TO %s" % StarSystem.NAMES[place])

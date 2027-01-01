@@ -286,6 +286,7 @@ func _run_all() -> void:
 	await _test_star_map(main)
 	_test_sway(main, c)
 	_test_landfall(main, c)
+	_test_towns(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -2445,6 +2446,8 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	var hubs := 0
 	var stations := 0
 	var rocks := 0
+	var cities := 0
+	var camps := 0
 	var apart := true
 	var named: Dictionary = StarSystem.NAMES
 	for star in atlas.stars:
@@ -2454,20 +2457,26 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 		lay.build(atlas.layout(star.id))
 		for port: Dictionary in atlas.ports(star.id):
 			apart = apart and lay.places.has(port.id)
-			if port.hub:
+			if port.has("on"):
+				cities += int(port.city)
+				camps += int(not port.city)
+			elif port.hub:
 				hubs += 1
 			elif StarSystem.outpost(port.id):
 				rocks += 1
 			else:
 				stations += 1
 		for place: String in lay.places:
-			if lay.places[place].kind == "station":
+			# Cities and camps are on the ground on purpose.
+			if lay.places[place].kind == "station" and not lay.on_ground(place):
 				for body: String in lay.bodies():
 					apart = apart and lay.offset_between(place, body).length() > lay.radius(body) * 1.05
 	StarSystem.NAMES = named
 	check(hubs == Atlas.HUBS and stations > 450 and stations < 560 and rocks > 360 and rocks < 440,
 		"eight hubs, about five hundred stations and four hundred outposts (%d, %d, %d)" % [hubs, stations, rocks])
 	check(apart, "every one of them is in its system, clear of the ground")
+	check(cities > 40 and cities < camps and camps < 300,
+		"cities are rare and camps common (%d cities, %d camps)" % [cities, camps])
 	var bare := []
 	var kinds := {}
 	for star in atlas.stars:
@@ -2872,6 +2881,11 @@ func _test_debug(main: Node, c: Controls) -> void:
 		var off: Vector3 = main.cruise.centre(place) - main.flight.position
 		var good: bool = main.flight.forward().angle_to(off) < 0.05 and off.length() >= main.cruise.lock_of(place) * 0.99 \
 			and off.length() < main.cruise.lock_of(place) * 4.0 and main.docking.phase == Docking.Phase.FREE and not main.docked
+		# A city or camp is not drifted past from afar: you are put a short flight out from it.
+		if system.on_ground(place):
+			off = system.local(place) - main.flight.position
+			good = main.flight.forward().angle_to(off) < 0.05 and off.length() < Docking.PAD_HAIL \
+				and main.docking.phase == Docking.Phase.FREE and not main.docked
 		check(good, "teleport to %s, facing it (%s)" % [place, Controls.far(off.length())])
 	list.press(list.row_rect(list._rows.find("giant")).get_center())
 	check(not list.shown and not c.map_open and main.flight.position.distance_to(system.local("giant")) < system.radius("giant") * 3.1, "a tap in the list goes there")
@@ -3633,4 +3647,65 @@ func _test_landfall(main: Node, c: Controls) -> void:
 	main.flight.position = Vector3.ZERO
 	main._physics_process(1.0 / 60.0)
 	check(not land.active(), "being moved somewhere else lets go")
+	_home(main)
+
+
+## Cities and camps: places in the economy that stand on a world, where you set down.
+func _test_towns(main: Node, c: Controls) -> void:
+	_home(main)
+	var system: StarSystem = main.docking.system
+	var docking: Docking = main.docking
+	var land: Landfall = main.space.landfall
+	check(Economy.PORTS.has("picket_city") and Economy.PORTS.has("picket_camp"), "home has a city and a camp")
+	check(Economy.PORT_NAMES.picket_city.ends_with(" CITY") and system.on_ground("picket_city") and system.on_ground("picket_camp"),
+		"and they stand on the ground")
+	check(main.atlas.ports(main.economy.system).filter(func(p: Dictionary) -> bool: return p.has("on")).size() == 2, "the market has them too")
+	check(main.economy.stock.has("picket_city") and main.economy.boards.has("picket_camp"), "with shelves and jobs of their own")
+	for name: String in ["picket_city", "picket_camp"]:
+		_free_at(main, Vector3.ZERO, Vector3.FORWARD)
+		main.debug.teleport_to(name)
+		main._physics_process(1.0 / 60.0)
+		var body: String = system.places[name].parent
+		check(land.active() and land.body == body and land.above_ground() > 100.0, "you can be put just outside " + name)
+		check(not docking.can_hail(main.flight) or main.flight.position.distance_to(system.local(name)) < Docking.PAD_HAIL,
+			"a pad is only offered close by")
+		for i in 60 * 60:
+			var up := land.up()
+			var to: Vector3 = system.local(name) + up * 120.0 - main.flight.position
+			main.flight.basis = Basis.looking_at(to.normalized(), up)
+			main.flight.throttle = 1.0 if to.length() > 1200.0 else (0.12 if to.length() > 80.0 else 0.0)
+			main._physics_process(1.0 / 60.0)
+			if not docking.cleared and docking.can_hail(main.flight):
+				check(docking.hail(main.flight) and docking.cleared_for == name, "REQUEST DOCK asks for a pad there")
+			if docking.phase != Docking.Phase.FREE:
+				break
+		check(docking.phase == Docking.Phase.INBOUND and docking.port == name, "come close and slow, and it takes the ship")
+		for i in 60 * 12:
+			main._physics_process(1.0 / 60.0)
+		check(docking.phase == Docking.Phase.PARKED and main.docked and main.economy.port == name and main.hangar.visible,
+			"sets it down and opens the menu")
+		check(absf(land.altitude() - (system.places[name].distance - land.surface.radius) - Docking.PARK_HEIGHT) < 1.0, "on the pad")
+		var held := land.fixed.duplicate()
+		var was: float = main.today.call()
+		main.today = func() -> float: return was + 7200.0
+		for i in 3:
+			main._physics_process(1.0 / 60.0)
+		check(Vector3(land.fixed[0] - held[0], land.fixed[1] - held[1], land.fixed[2] - held[2]).length() < 0.1, "and it stays there as the world turns")
+		main.today = func() -> float: return DAY
+		main.hangar.close()
+		docking.release(main.flight)
+		for i in int(Docking.LIFT_TIME * 60) + 5:
+			main.docked = false
+			main._physics_process(1.0 / 60.0)
+		check(docking.phase == Docking.Phase.FREE and land.active() and land.above_ground() > 60.0, "and lifts off again")
+	# Loading a game saved on a pad puts you back on it.
+	main.dock("picket_city")
+	main._physics_process(1.0 / 60.0)
+	check(main.docked and land.active() and main.economy.port == "picket_city", "a game saved on a pad starts there")
+	var over := land.fixed.duplicate()
+	var town: Dictionary = land.surface.towns.filter(func(t: Dictionary) -> bool: return t.name == "picket_city")[0]
+	var box: Array = town.boxes[0]
+	var spot: Vector3 = (town.frame as Basis) * (box[0] as Vector3) + (town.dir as Vector3) * (land.surface.radius + town.height)
+	over = PackedFloat64Array([spot.x, spot.y, spot.z])
+	check(land.surface.floor_under(over) > town.height + (box[1] as Vector3).y, "a building holds a ship off its roof")
 	_home(main)

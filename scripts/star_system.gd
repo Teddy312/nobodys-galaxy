@@ -136,7 +136,16 @@ static func outpost(name: String) -> bool:
 	return name.begins_with("picket")
 
 
+## Whether a place stands on a world's ground: a city or a camp.
+func on_ground(name: String) -> bool:
+	return places.get(name, {}).has("ground")
+
+
 func _set_orbit(p: Dictionary, parent: Dictionary) -> void:
+	if p.has("ground"):
+		# It goes nowhere of its own: it stays on its spot as the world turns.
+		p.merge({"period": 1.0e12, "oval": 0.0, "node": 0.0, "near": 0.0, "start": 0.0})
+		return
 	if not p.has("period"):
 		p.period = TAU * sqrt(pow(p.distance, 3) / pull(parent))
 	if not p.has("oval"):
@@ -318,7 +327,11 @@ func absolute(name: String) -> PackedFloat64Array:
 	if p.parent == "":
 		return PackedFloat64Array([0.0, 0.0, 0.0])
 	var out := absolute(p.parent).duplicate()
-	var round := _round_parent(p)
+	var round := _round_parent(p) if not p.has("ground") else PackedFloat64Array([0.0, 0.0, 0.0])
+	if p.has("ground"):
+		var stand: Vector3 = turn(p.parent) * (p.ground as Vector3)
+		var far: float = p.distance
+		round = PackedFloat64Array([stand.x * far, stand.y * far, stand.z * far])
 	for i in 3:
 		out[i] += round[i]
 	_known[name] = out

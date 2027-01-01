@@ -14,6 +14,7 @@ const SMALLEST := 2.0e5
 var kind := Worlds.EARTHLIKE
 var radius := 6.0e6
 var sun_way := Vector3.UP     ## to the sun in the world's own ground, for the eye worlds
+var towns: Array = []         ## what stands on it: {name, dir, frame, height, radius, node, boxes}
 var _soil: PackedByteArray
 var _side := 256
 var _map: Image
@@ -148,7 +149,40 @@ func _craters(p: Vector3, cell: float) -> float:
 
 
 ## Metres above the world's round, towards `n` in its own ground. Seas are flat at 0.
+## Round a town the land is pressed level.
 func height(n: Vector3) -> float:
+	for town: Dictionary in towns:
+		var off: float = n.distance_to(town.dir) * radius
+		var reach: float = town.radius
+		if off < reach * 2.5:
+			if off <= reach * 1.15:
+				return town.height
+			return lerpf(town.height, _natural(n), smoothstep(reach * 1.15, reach * 2.5, off))
+	return _natural(n)
+
+
+## How high a ship at `fixed`, in the world's own ground, may come down: the land, or
+## the roof of a building it is over.
+func floor_under(fixed: PackedFloat64Array) -> float:
+	var n := Vector3(fixed[0], fixed[1], fixed[2]).normalized()
+	var high := height(n)
+	for town: Dictionary in towns:
+		if n.distance_to(town.dir) * radius > town.radius * 1.5:
+			continue
+		# In the town's own flat measurements, worked out in full precision.
+		var frame: Basis = town.frame
+		var at := Vector3(fixed[0] * frame.x.x + fixed[1] * frame.x.y + fixed[2] * frame.x.z,
+			fixed[0] * frame.y.x + fixed[1] * frame.y.y + fixed[2] * frame.y.z - (radius + town.height),
+			fixed[0] * frame.z.x + fixed[1] * frame.z.y + fixed[2] * frame.z.z)
+		for box: Array in town.boxes:
+			var middle: Vector3 = box[0]
+			var half: Vector3 = box[1]
+			if absf(at.x - middle.x) < half.x + 3.0 and absf(at.z - middle.z) < half.z + 3.0:
+				high = maxf(high, town.height + middle.y + half.y)
+	return high
+
+
+func _natural(n: Vector3) -> float:
 	var sea := shore(n)
 	if sea <= 0.0:
 		return 0.0
@@ -171,8 +205,15 @@ func height(n: Vector3) -> float:
 	return h
 
 
+## Whether a town covers the spot.
+func built_up(n: Vector3) -> bool:
+	return towns.any(func(t: Dictionary) -> bool: return n.distance_to(t.dir) * radius < t.radius * 1.2)
+
+
 ## Whether trees stand here.
 func wooded(n: Vector3) -> bool:
+	if built_up(n):
+		return false
 	if kind != Worlds.EARTHLIKE:
 		return false
 	var sea := shore(n)

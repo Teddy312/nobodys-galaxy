@@ -62,6 +62,7 @@ var job_list := JobList.new()
 var company_list := CompanyList.new()
 var _port_wait := 0.0
 var port_real := true            ## tests of the station alone turn the market's ships off
+var _surfaces := {}           ## world -> its land, for the system you are in
 var jumping := 0.0               ## seconds left in the gate tunnel
 var charging := 0.0              ## seconds left before the jump drive fires
 var _scan := 0.0                 ## how much of a black hole's readings are in
@@ -355,11 +356,77 @@ func _name_places(id: int) -> void:
 		Economy.PORTS.append(port.id)
 		Economy.PORT_SHORT[port.id] = port.name
 		var sort := "DEN" if port.den else "ROCK" if small else "HUB" if port.hub else "STATION"
+		if port.has("on"):
+			sort = "CITY" if port.city else "CAMP"
 		Economy.PORT_NAMES[port.id] = "%s %s" % [port.name, sort]
 		# The outposts at home are the Clans', and so is every den.
-		Law.OWNERS[port.id] = Faction.Culture.CLANS if port.den or (small and id == atlas.home()) else owner
+		Law.OWNERS[port.id] = Faction.Culture.CLANS if port.den or (small and not port.has("on") and id == atlas.home()) else owner
 		if port.hub:
 			Economy.HUB = port.id
+
+## Cities and camps find level land to stand on, and are built there. A world's ground
+## is worked out once, with its towns pressed flat into it.
+func _build_towns() -> void:
+	var system := docking.system
+	space.landfall.leave(flight)
+	space.forget_ground()
+	for land: Surface in _surfaces.values():
+		for town: Dictionary in land.towns:
+			town.node.queue_free()
+	_surfaces = {}
+	for name: String in system.places:
+		if not system.on_ground(name):
+			continue
+		var place: Dictionary = system.places[name]
+		var land := surface_of(place.parent)
+		var dir := _level_spot(land, place.ground)
+		place.ground = dir
+		var high := maxf(land.height(dir), 2.0)
+		place.distance = land.radius + high
+		var built := Town.build(place.city, Law.OWNERS.get(name, Faction.Culture.COMBINE), hash("%d town %s" % [economy.system, name]))
+		land.towns.append({"name": name, "dir": dir, "height": high, "radius": Town.radius_of(place.city),
+			"frame": Ground.frame_at(dir), "node": built.node, "boxes": built.boxes})
+
+
+## The land of a world here.
+func surface_of(body: String) -> Surface:
+	if _surfaces.has(body):
+		return _surfaces[body]
+	var system := docking.system
+	var world: Dictionary = system.places[body]
+	var surface := Surface.new()
+	var painted: Image = load("res://art/worlds/%s.png" % world.map).get_image() if world.has("map") else null
+	if painted != null and painted.is_compressed():
+		painted.decompress()
+	surface.setup(world, space.sky.soil(), painted)
+	surface.sun_way = system.turn(body).inverse() * system.offset_between("sun", body).normalized()
+	_surfaces[body] = surface
+	return surface
+
+
+## Dry ground near where the atlas put it.
+static func _level_spot(land: Surface, from: Vector3) -> Vector3:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(from.snapped(Vector3.ONE * 0.001))
+	var best := from
+	var least := INF
+	for i in 400:
+		var dir := (from + Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * (0.002 * i)).normalized()
+		if absf(dir.y) > 0.9 or land.shore(dir) < 0.025:
+			continue
+		# The lowest and levellest of what is tried.
+		var high := land.height(dir)
+		var side := Ground.frame_at(dir)
+		var step := 700.0 / land.radius
+		var rough := absf(land.height((dir + side.x * step).normalized()) - high) \
+			+ absf(land.height((dir + side.z * step).normalized()) - high)
+		if rough + high * 0.15 < least:
+			least = rough + high * 0.15
+			best = dir
+		if i > 60 and least < 120.0:
+			break
+	return best
+
 
 ## Every station, hub and outpost here takes the look of whoever holds it.
 func _design_places() -> void:
@@ -402,6 +469,7 @@ func _dress_system() -> void:
 	front = {}
 	_read_war()
 	docking.traffic.use(docking.shape())
+	_build_towns()
 	if economy.dens.has(economy.system):
 		for p: Dictionary in docking.system.places.values():
 			p.erase("hidden")
@@ -1282,6 +1350,11 @@ func _volumes() -> void:
 func dock(at := "kestrel") -> void:
 	# The outpost is far off: measure from the place we are parking at.
 	_shift(docking.system.reframe(at))
+	if docking.system.on_ground(at):
+		var body: String = docking.system.places[at].parent
+		flight.position = docking.system.local(at)
+		space.landfall.leave(flight)
+		_shift(space.landfall.enter(docking.system, body, flight.position, surface_of(body)))
 	docking.park(flight, at)
 	economy.port = at
 	economy.look()
@@ -1399,6 +1472,7 @@ func _physics_process(delta: float) -> void:
 	controls.active = docking.phase == Docking.Phase.FREE
 	if docking.phase != Docking.Phase.FREE:
 		stop_charging()
+		docking.land = space.landfall
 		_station_step(delta)
 		# Coming in and leaving, the station turns the ship; parked, all is still.
 		if docking.phase == Docking.Phase.PARKED:
@@ -1423,7 +1497,9 @@ func _physics_process(delta: float) -> void:
 		controls.damage.shake(3.0)
 		Input.vibrate_handheld(80)
 	elif drive == "arrived":
-		_reached(cruise.target)
+		# Over a city or a camp the course stays up until you have set down.
+		if not docking.system.on_ground(cruise.target):
+			_reached(cruise.target)
 		_dropped("ARRIVING AT %s" % StarSystem.NAMES[cruise.target])
 	elif not cruise.cruising():
 		flight.step(delta)
@@ -1527,14 +1603,7 @@ func _fly_low(land: Landfall) -> void:
 	elif not cruise.cruising() and not docking.inside:
 		var body := Landfall.find(docking.system, flight.position)
 		if body != "":
-			var world: Dictionary = docking.system.places[body]
-			var surface := Surface.new()
-			var painted: Image = load("res://art/worlds/%s.png" % world.map).get_image() if world.has("map") else null
-			if painted != null and painted.is_compressed():
-				painted.decompress()
-			surface.setup(world, space.sky.soil(), painted)
-			surface.sun_way = docking.system.turn(body).inverse() * docking.system.offset_between("sun", body).normalized()
-			_shift(land.enter(docking.system, body, flight.position, surface))
+			_shift(land.enter(docking.system, body, flight.position, surface_of(body)))
 			return
 	var under := docking.system.hold_off(flight)
 	if under != "" and controls.flash <= 0.0:

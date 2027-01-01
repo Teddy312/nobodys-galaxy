@@ -214,7 +214,8 @@ func _fit(sys: Sys, place: Place, p: Dictionary, works: Array, home: bool, rng: 
 	place.make.resize(Industry.COUNT)
 	place.use.resize(Industry.COUNT)
 	place.owned = p.get("own", false)
-	var use := Industry.use_of(Economy.kind(p.id))
+	# A city eats like a station, though you set down on it like an outpost.
+	var use := Industry.use_of("kestrel" if p.get("city", false) else Economy.kind(p.id))
 	for good in Industry.COUNT:
 		place.use[good] = use.get(good, 0.0) * (2.0 if p.hub else 1.0)
 		var level := Industry.PASSING
@@ -1101,18 +1102,23 @@ static func _mined(good: int) -> bool:
 func _launch_fleets() -> void:
 	for id: int in _order:
 		for p: Place in systems[id].places:
-			var dug := 0.0
-			var made_here := 0.0
-			for good in Industry.COUNT:
-				if _mined(good):
-					dug += p.make[good]
-				made_here += p.make[good]
-			# A miner's round trip is some six minutes, a freighter's run some eight.
-			for i in ceili(dug * 6.0 / HOLD):
-				_christen(id, p.id, Job.MINER, _rng.randf_range(0.0, 90.0))
-			if made_here > 0.0:
-				for i in clampi(ceili(made_here * 10.0 / HOLD), 1, MOST_AT_A_PORT):
-					_christen(id, p.id, Job.FREIGHTER, _rng.randf_range(0.0, 90.0))
+			_crew(id, p)
+
+
+## The miners and haulers a port's works keep busy.
+func _crew(id: int, p: Place) -> void:
+	var dug := 0.0
+	var made_here := 0.0
+	for good in Industry.COUNT:
+		if _mined(good):
+			dug += p.make[good]
+		made_here += p.make[good]
+	# A miner's round trip is some six minutes, a freighter's run some eight.
+	for i in ceili(dug * 6.0 / HOLD):
+		_christen(id, p.id, Job.MINER, _rng.randf_range(0.0, 90.0))
+	if made_here > 0.0:
+		for i in clampi(ceili(made_here * 10.0 / HOLD), 1, MOST_AT_A_PORT):
+			_christen(id, p.id, Job.FREIGHTER, _rng.randf_range(0.0, 90.0))
 
 
 func _christen(home: int, base: String, job: int, wait: float) -> Ship:
@@ -2076,6 +2082,18 @@ func unpack(data: Dictionary) -> void:
 		_wake(ship, maxf(row[14], 1.0))
 		if ship.load > 0:
 			_expect(ship.dest, ship.port, ship.good, ship.load)
+	# A save from before there were cities and camps has no ships working from them.
+	var crewed := {}
+	for ship: Ship in ships.values():
+		crewed["%d %s" % [ship.home, ship.base]] = true
+	var old: bool = not data.ships.any(func(r: Array) -> bool: return str(r[4]).begins_with("picket_"))
+	if old:
+		for id: int in _order:
+			if not systems.has(id):
+				continue
+			for p: Place in systems[id].places:
+				if p.id.begins_with("picket_") and not crewed.has("%d %s" % [id, p.id]):
+					_crew(id, p)
 	for row: Array in data.waiting:
 		_new_ships.append([row[0], row[1], row[2], row[3]])
 	for row: Array in data.get("sites", []):
