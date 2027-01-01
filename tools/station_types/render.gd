@@ -2,7 +2,7 @@
 ##   xvfb-run -a godot --rendering-driver opengl3 --path . -s tools/station_types/render.gd -- --out=DIR [--factions=a,b] [--types=a,b]
 extends SceneTree
 
-const Layouts := preload("res://tools/station_types/layouts.gd")
+const Layouts := preload("res://scripts/models/stations/layouts.gd")
 const SIZE := Vector2i(900, 700)
 
 
@@ -34,7 +34,7 @@ func _initialize() -> void:
 	camera.fov = 26.0
 	view.add_child(camera)
 	for faction: String in factions:
-		var Kit: GDScript = load("res://tools/station_types/%s.gd" % faction)
+		var Kit: GDScript = load("res://scripts/models/stations/%s.gd" % faction)
 		if Kit == null or not Kit.can_instantiate():
 			push_error("cannot load " + faction)
 			quit(1)

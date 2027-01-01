@@ -380,6 +380,9 @@ func _name_places(id: int) -> void:
 		Economy.PORTS.append(port.id)
 		Economy.PORT_SHORT[port.id] = port.name
 		var sort := "DEN" if port.den else "ROCK" if small else "HUB" if port.hub else "STATION"
+		var type := _type_of(id, port)
+		if type != "":
+			sort = TYPE_NAMES[type]
 		if port.has("on"):
 			sort = "CITY" if port.city else "CAMP"
 		Economy.PORT_NAMES[port.id] = "%s %s" % [port.name, sort]
@@ -614,6 +617,18 @@ static func _level_spot(land: Surface, from: Vector3) -> Vector3:
 	return best
 
 
+const TYPE_NAMES := {"refinery": "REFINERY", "factory": "FACTORY", "shipyard": "SHIPYARD", "wharf": "WHARF",
+	"equipment_dock": "DOCKS", "trading": "EXCHANGE", "defence": "BASTION"}
+
+
+## Which kind of station a port is: its own job, or what its works make of it.
+func _type_of(id: int, port: Dictionary) -> String:
+	if port.hub:
+		return ""
+	var place: Market.Place = economy.market.place(id, port.id)
+	return Industry.station_type(port.id, [] if place == null else place.works)
+
+
 ## Every station, hub and outpost here takes the look of whoever holds it.
 func _design_places() -> void:
 	var id: int = economy.system
@@ -630,6 +645,8 @@ func _design_places() -> void:
 			# The five capitals have their faction's own hub; the other great
 			# stations are the first one, which belongs to nobody.
 			entry["design"] = Port.of(Port.Kind.HUB, faction if atlas.capital(id) else -1)
+		elif _type_of(id, p) != "":
+			entry["design"] = Port.typed(faction, _type_of(id, p))
 		else:
 			entry["design"] = Port.of(Port.Kind.STATION, faction, variant)
 		(entry["design"] as Port).ready_solid()

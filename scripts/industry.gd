@@ -102,6 +102,29 @@ const PASSING := 68.0       ## neither: traders keep a little
 const HOME := {"kestrel": [0, 10, 8, 6, 5], "picket": [1, 3, 2, 4, 11], "picket_city": [6], "picket_camp": [1]}
 
 
+## The stations that have one job and no works, by their port id.
+const SPECIAL := {"kestrel_yard": "shipyard", "kestrel_wharf": "wharf", "kestrel_dock": "equipment_dock",
+	"kestrel_trade": "trading", "kestrel_guard": "defence"}
+const TRADE_STOCK := 90.0    ## what a trading station keeps of everything
+const DOCK_PRICE := 0.75     ## what an upgrade costs at an equipment dock
+
+
+static func special(port: String) -> bool:
+	return SPECIAL.has(port)
+
+
+## Which of Port.TYPES a station is, or "" for an ordinary one: its own job, or
+## what its works make of it.
+static func station_type(port: String, works: Array) -> String:
+	if special(port):
+		return SPECIAL[port]
+	if not StarSystem.hangar(port) or works.is_empty():
+		return ""
+	if works.has(4) or works.has(5):
+		return "refinery"
+	return "factory" if works.any(func(n: int) -> bool: return n >= 6) else ""
+
+
 static func use_of(kind: String) -> Dictionary:
 	return OUTPOST_USE if kind == "picket" else STATION_USE
 
@@ -114,6 +137,8 @@ static func works(ports: Array, food: float, ore: float, home: bool, rng: Random
 	var rocks: Array = []
 	for p: Dictionary in ports:
 		out[p.id] = []
+		if special(p.id):
+			continue
 		if StarSystem.outpost(p.id) and not p.get("city", false):
 			rocks.append(p.id)
 		else:

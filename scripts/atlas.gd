@@ -131,8 +131,28 @@ func ports(id: int) -> Array:
 		out.append({"id": "picket%d" % n, "name": free.pop_back(), "hub": false, "den": false})
 	if rocks > 1 and id != home() and rng.randf() < 0.25:
 		out[-1].den = true
-	return out + _ground_ports(id, free) + founded.get(id, []) + extra.get(id, [])
+	return out + _ground_ports(id, free) + founded.get(id, []) + extra.get(id, []) + _special_ports(id, out)
 
+
+## Stations with one job, next to the ordinary ones: the capitals and home have
+## shipyards and defences, and other systems now and then one of the rest. Hubs
+## build ships themselves.
+func _special_ports(id: int, there: Array) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d special %d" % [_seed(id), id])
+	var taken := there.map(func(p: Dictionary) -> String: return p.name)
+	taken.append_array((_ground_ports(id, []) + founded.get(id, []) + extra.get(id, [])).map(func(p: Dictionary) -> String: return p.name))
+	var free := PLACES.filter(func(n: String) -> bool: return not taken.has(n))
+	var at_home := id == home()
+	var out: Array = []
+	for row: Array in [["kestrel_yard", at_home or (not hubs.has(id) and rng.randf() < 0.07)],
+			["kestrel_wharf", at_home or (not hubs.has(id) and rng.randf() < 0.18)],
+			["kestrel_dock", at_home or rng.randf() < 0.15],
+			["kestrel_trade", at_home or rng.randf() < 0.18],
+			["kestrel_guard", at_home or capital(id) or rng.randf() < 0.07]]:
+		if row[1] and not free.is_empty():
+			out.append({"id": row[0], "name": free.pop_at(rng.randi() % free.size()), "hub": false, "den": false})
+	return out
 
 var _on_ground := {}   ## system -> its cities and camps
 

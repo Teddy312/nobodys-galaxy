@@ -8,6 +8,9 @@ extends RefCounted
 
 const Drum := preload("res://scripts/models/hub_hangar.gd")
 const FirstHub := preload("res://scripts/models/hub_station.gd")
+## The station types with a part of their own to play. A variant from TYPED up is one.
+const TYPES := ["refinery", "factory", "shipyard", "wharf", "equipment_dock", "trading", "defence"]
+const TYPED := 2
 
 enum Kind { STATION, HUB, OUTPOST }
 
@@ -56,6 +59,20 @@ static func of(kind: Kind, faction: int, variant := 0) -> Port:
 	return _cache[key]
 
 
+## A station of one of the TYPES, in a faction's style.
+static func typed(faction: int, type: String) -> Port:
+	return of(Kind.STATION, faction, TYPED + TYPES.find(type))
+
+
+## What is kept clear of a station model for the way in and the hall behind a door
+## at "at", in the model's own measurements.
+static func hangar_cuts(at: Vector3) -> Array:
+	var way := Port.new().door + Vector2.ONE
+	var deep := Port.new().tunnel
+	return [_box(at, STATION_SCALE, -way.x, way.x, -way.y, way.y, -2.5, deep),
+		_box(at, STATION_SCALE, -HALL_HALF - 1.0, HALL_HALF + 1.0, FLOOR - 1.0, CEILING + 1.0, deep - 1.0, HALL_END + 1.0)]
+
+
 ## What a place looks like when nothing has said.
 static func usual(outpost: bool) -> Port:
 	return of(Kind.OUTPOST, Faction.Culture.CLANS) if outpost else of(Kind.STATION, Faction.Culture.COMBINE)
@@ -74,6 +91,9 @@ func _build(variant: int) -> void:
 	_template = Node3D.new()
 	if kind == Kind.OUTPOST:
 		_build_outpost(variant)
+		return
+	if kind == Kind.STATION and variant >= TYPED:
+		_build_typed(TYPES[variant - TYPED])
 		return
 	if hub():
 		door = FirstHub.MOUTH
@@ -112,6 +132,79 @@ func _build(variant: int) -> void:
 	if not hub():
 		_wall_in_hangar()
 	_batch(_template)
+
+
+## One of the station types: its parts and any ships in its berths, as one model.
+func _build_typed(type: String) -> void:
+	# Loaded late: the layouts know about this file.
+	var layouts: GDScript = load("res://scripts/models/stations/layouts.gd")
+	var build: RefCounted = load("res://scripts/models/stations/%s.gd" % Designs.FACTIONS[faction]).new()
+	build.set_meta("game", true)
+	if build.get("kind") != null:
+		build.kind = type
+	var model: Node3D = layouts.build(build, type)
+	var at: Vector3 = build.get_meta("door")
+	model.name = "Model"
+	model.scale = Vector3.ONE * STATION_SCALE
+	model.position = -at * STATION_SCALE
+	_template.add_child(model)
+	bounds = model.transform * _bounds_of(model)
+	face = (build.get_meta("face") as Vector2) * STATION_SCALE
+	_collect(model, model.transform)
+	_cell = 80.0
+	_wall_in_hangar()
+	_merge(model)
+	_batch(_template)
+
+
+## Every surface of one sort in one mesh: a berth full of ships costs a phone no
+## more draw calls than an empty one.
+static func _merge(model: Node3D) -> void:
+	var tools := {}
+	var materials := {}
+	var parts: Array = []
+	var glows: Array = []
+	_gather(model, Transform3D.IDENTITY, parts, glows)
+	for part: Array in parts:
+		var mi: MeshInstance3D = part[0]
+		var material := mi.material_override
+		var key := "plain"
+		if material is ShaderMaterial:
+			key = "hull %s %s" % [material.get_shader_parameter("panel") != null, material.get_shader_parameter("glint")]
+		elif material is StandardMaterial3D:
+			key = "flat %s" % [material.albedo_texture != null]
+		if not tools.has(key):
+			tools[key] = SurfaceTool.new()
+			materials[key] = material
+		for i in mi.mesh.get_surface_count():
+			tools[key].append_from(mi.mesh, i, part[1])
+	for glow: Array in glows:
+		var mi: MeshInstance3D = glow[0]
+		mi.get_parent().remove_child(mi)
+		mi.transform = glow[1]
+		model.add_child(mi)
+	for part: Array in parts:
+		(part[0] as Node).free()
+	# The ships' own nodes are left empty.
+	for child in model.get_children():
+		if not child is MeshInstance3D:
+			child.free()
+	for key: String in tools:
+		var whole := MeshInstance3D.new()
+		whole.mesh = tools[key].commit()
+		whole.material_override = materials[key]
+		model.add_child(whole)
+
+
+static func _gather(node: Node3D, xf: Transform3D, parts: Array, glows: Array) -> void:
+	for child in node.get_children():
+		var t: Transform3D = xf * (child as Node3D).transform
+		var mi := child as MeshInstance3D
+		if mi != null and mi.mesh is ArrayMesh:
+			parts.append([mi, t])
+		elif mi != null and mi.mesh is QuadMesh:
+			glows.append([mi, t])
+		_gather(child, t, parts, glows)
 
 
 ## The hangar's walls can stick out of a small station's hull, so they are solid
@@ -199,7 +292,7 @@ static func _bounds_of(model: Node3D) -> AABB:
 ## Gathers every triangle of a model, as placed.
 func _collect(node: Node3D, xf: Transform3D, turning := false) -> void:
 	var mi := node as MeshInstance3D
-	if mi != null and mi.mesh is ArrayMesh:
+	if mi != null and mi.mesh is ArrayMesh and mi.mesh.get_surface_count() > 0:
 		var verts: PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 		if turning:
 			_wheel_tris.append_array(xf * verts)

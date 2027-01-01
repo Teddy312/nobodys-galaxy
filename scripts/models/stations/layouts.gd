@@ -4,6 +4,8 @@
 ## things, a slip with half a ship is a yard. One unit is a metre, way in at -Z.
 extends RefCounted
 
+const Doors := preload("res://scripts/port.gd")
+
 const TYPES := ["refinery", "factory", "shipyard", "wharf", "equipment_dock", "trading", "defence"]
 
 
@@ -27,6 +29,32 @@ static func build(s, kind: String) -> Node3D:
 	return node
 
 
+## The way in. In the game there is a real hangar behind it: the way is cut open and
+## the hall kept clear, and in() wraps that hall in the faction's own hull.
+static func _gate(s, z: float, w: float, h: float, y := 0.0) -> void:
+	s.set_meta("door", Vector3(0, y, z))
+	s.set_meta("face", Vector2(w, h))
+	s.gate(z, w, h, y)
+
+
+## Says where the way in will be. Called before anything is built, as whatever is
+## built after it leaves the way and the hall clear.
+static func _way(s, z: float, y := 0.0) -> void:
+	if s.has_meta("game"):
+		s.cuts = Doors.hangar_cuts(Vector3(0, y, z))
+		s.open = Doors.new().door / Doors.STATION_SCALE
+
+
+## The hull round the hall, for the types whose works would not hide it.
+static func _dock_house(s, link := Vector3.ZERO) -> void:
+	if not s.has_meta("game"):
+		return
+	var at: Vector3 = s.get_meta("door")
+	s.core(at.z + 60.0, at.z + 480.0, 132.0, at.y)
+	if link != Vector3.ZERO:
+		s.strut(Vector3(0, at.y, link.z), link, 70.0)
+
+
 static func _bounds(node: Node3D) -> AABB:
 	var box := AABB()
 	var first := true
@@ -43,7 +71,9 @@ static func _at(pos: Vector3, yaw := 0.0) -> Transform3D:
 
 
 static func _refinery(s) -> void:
-	s.gate(-330.0, 70.0, 32.0)
+	_way(s, -330.0, -250.0)
+	_gate(s, -330.0, 70.0, 32.0, -250.0 if s.has_meta("game") else 0.0)
+	_dock_house(s, Vector3(0, -130, 100))
 	s.core(-240.0, 300.0, 85.0, -40.0)
 	s.deck(Vector3(0, -130, 100), Vector3(640, 26, 520))
 	s.strut(Vector3(0, -130, 100), Vector3(0, -40, 100), 60.0)
@@ -88,7 +118,8 @@ static func _fire(s, at: Vector3, h: float) -> void:
 
 
 static func _factory(s) -> void:
-	s.gate(-470.0, 70.0, 32.0)
+	_way(s, -470.0)
+	_gate(s, -470.0, 70.0, 32.0)
 	s.core(-380.0, 420.0, 130.0, 0.0)
 	# Furnace mouths down both flanks.
 	for side in [-1.0, 1.0]:
@@ -126,6 +157,10 @@ static func _factory(s) -> void:
 
 ## A capital ship half built on the great slip, and a large one on a side slip.
 static func _shipyard(s, extra: Array) -> void:
+	var great: Node3D = s.ship(s.capital_ship())
+	var hull := _bounds(great).size / 2.0 + Vector3.ONE * 70.0
+	great.free()
+	_way(s, -hull.z - 150.0, -hull.y - 210.0)
 	var main := _slip(s, extra, s.capital_ship(), Vector3.ZERO, 70.0)
 	var probe: Node3D = s.ship(s.big_ship())
 	var small := _bounds(probe).size
@@ -138,7 +173,8 @@ static func _shipyard(s, extra: Array) -> void:
 	# Dock house under the bow, with the way in, and plate stock behind the side slip.
 	var under := -main.y - 210.0
 	s.core(-main.z, -main.z + 520.0, 120.0, under)
-	s.gate(-main.z - 150.0, 90.0, 42.0, under)
+	_gate(s, -main.z - 150.0, 90.0, 42.0, under)
+	_dock_house(s)
 	s.strut(Vector3(0, under + 80, -main.z + 260), Vector3(0, -main.y, -main.z + 260), 80.0)
 	var yard := Vector3(side.x, -main.y, -main.z * 0.35)
 	s.deck(yard, Vector3(380, 36, 640))
@@ -211,7 +247,9 @@ static func _wharf(s, extra: Array) -> void:
 	var probe: Node3D = s.ship(s.medium_ship())
 	var wide := maxf(_bounds(probe).size.x + 35.0, 95.0)
 	probe.free()
-	s.gate(-wide * 1.5 - 150.0, 34.0, 16.0)
+	_way(s, -wide * 1.5 - 150.0, -230.0)
+	_gate(s, -wide * 1.5 - 150.0, 34.0, 16.0, -230.0 if s.has_meta("game") else 0.0)
+	_dock_house(s, Vector3(0, 0, 0))
 	s.core(-wide * 1.5 - 70.0, wide * 1.5 + 50.0, 28.0, 0.0)
 	var medium: Node3D = s.ship(s.medium_ship())
 	var size := _bounds(medium)
@@ -268,6 +306,7 @@ static func _equipment(s, extra: Array) -> void:
 	var h := size.size.y / 2.0 + 25.0
 	var l := size.size.z / 2.0
 	var floor_y := -h - 40.0
+	_way(s, -l - 130.0, floor_y - 210.0)
 	s.strut(Vector3(0, floor_y, -l), Vector3(0, floor_y, l + 120), 34.0)
 	for z: float in [-l * 0.55, l * 0.05, l * 0.65]:
 		for side in [-1.0, 1.0]:
@@ -301,19 +340,23 @@ static func _equipment(s, extra: Array) -> void:
 			s.rib(Vector3(rx + 22 + k * 13.0, floor_y + 12, z - 24), Vector3(rx + 22 + k * 13.0, floor_y + 12, z + 24), 8.0)
 	# The fitting house behind, with the way in below.
 	s.core(l + 90.0, l + 220.0, 38.0, floor_y + 30.0)
-	s.gate(-l - 130.0, 34.0, 15.0, floor_y - 25.0)
-	s.strut(Vector3(0, floor_y - 20, -l - 60), Vector3(0, floor_y, -l), 22.0)
+	var door_y := floor_y - (210.0 if s.has_meta("game") else 25.0)
+	_gate(s, -l - 130.0, 34.0, 15.0, door_y)
+	_dock_house(s, Vector3(0, floor_y, 0))
+	s.strut(Vector3(0, door_y + 5.0, -l - 60), Vector3(0, floor_y, -l), 22.0)
 	s.flourish(Vector3(0, floor_y + 85, l + 140), 28.0)
 
 
 ## A hub of stalls and container racks: everyone's goods in everyone's colours.
 static func _trading(s, extra: Array) -> void:
+	_way(s, -300.0, -80.0)
 	s.column(Vector3(0, -330, 0), 60.0, 130.0)
 	s.column(Vector3(0, -200, 0), 125.0, 250.0)
 	s.column(Vector3(0, 50, 0), 70.0, 190.0)
 	for y: float in [-200.0, -75.0, 50.0]:
 		s.trim(Vector3(0, y, 0), 140.0)
-	s.gate(-300.0, 66.0, 30.0, -80.0)
+	_gate(s, -300.0, 66.0, 30.0, -80.0)
+	_dock_house(s)
 	s.core(-220.0, -60.0, 60.0, -80.0)
 	for i in 5:
 		var a: float = [PI, -0.0, PI / 2.0, PI * 0.78, PI * 0.22][i]
@@ -338,12 +381,14 @@ static func _trading(s, extra: Array) -> void:
 
 ## A small hard fortress: guns all round, a shield ring, nothing to steal.
 static func _defence(s) -> void:
+	_way(s, -270.0, -10.0)
 	s.column(Vector3(0, -210, 0), 80.0, 110.0)
 	s.column(Vector3(0, -100, 0), 190.0, 180.0)
 	s.column(Vector3(0, 80, 0), 100.0, 110.0)
 	s.trim(Vector3(0, -55, 0), 200.0)
 	s.trim(Vector3(0, 35, 0), 200.0)
-	s.gate(-270.0, 55.0, 25.0, -10.0)
+	_gate(s, -270.0, 55.0, 25.0, -10.0)
+	_dock_house(s)
 	s.core(-200.0, -120.0, 55.0, -10.0)
 	for i in 6:
 		var a := TAU * i / 6.0
@@ -361,8 +406,8 @@ static func _defence(s) -> void:
 	for i in 24:
 		var a := TAU * i / 24.0
 		var b := TAU * (i + 1) / 24.0
-		var p := Vector3(cos(a) * 520, -40, sin(a) * 520)
-		s.rib(p, Vector3(cos(b) * 520, -40, sin(b) * 520), 12.0)
+		var p := Vector3(cos(a) * 520, -110, sin(a) * 520)
+		s.rib(p, Vector3(cos(b) * 520, -110, sin(b) * 520), 12.0)
 		if i % 2 == 0:
 			s.emitter(p, 34.0)
 	for i in 4:

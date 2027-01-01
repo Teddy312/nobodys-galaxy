@@ -627,7 +627,9 @@ func _test_ways_in() -> void:
 	var blocked := []
 	var open := []
 	for faction in 5:
-		for design: Port in [Port.of(Port.Kind.STATION, faction, 0), Port.of(Port.Kind.STATION, faction, 1), Port.of(Port.Kind.HUB, faction)]:
+		var designs: Array = [Port.of(Port.Kind.STATION, faction, 0), Port.of(Port.Kind.STATION, faction, 1), Port.of(Port.Kind.HUB, faction)]
+		designs.append_array(Port.TYPES.map(func(type: String) -> Port: return Port.typed(faction, type)))
+		for design: Port in designs:
 			for z in range(-400, 1, 4):
 				if design.push(Vector3(0, 0, z), Docking.SHIP_SIZE).length() > 0.001:
 					blocked.append("%d/%d" % [faction, design.kind])
@@ -2493,6 +2495,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 			settled += 1
 	check(atlas.stars.size() == 600 and settled == 300, "six hundred systems, three hundred of them settled")
 	var hubs := 0
+	var specials := 0
 	var stations := 0
 	var rocks := 0
 	var cities := 0
@@ -2513,6 +2516,8 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 				hubs += 1
 			elif StarSystem.outpost(port.id):
 				rocks += 1
+			elif Industry.special(port.id):
+				specials += 1
 			else:
 				stations += 1
 		for place: String in lay.places:
@@ -2523,6 +2528,7 @@ func _test_galaxy(main: Node, c: Controls) -> void:
 	StarSystem.NAMES = named
 	check(hubs == Atlas.HUBS and stations > 450 and stations < 560 and rocks > 360 and rocks < 440,
 		"eight hubs, about five hundred stations and four hundred outposts (%d, %d, %d)" % [hubs, stations, rocks])
+	check(specials > 120 and specials < 260, "and a couple of hundred stations with one job (%d)" % specials)
 	check(apart, "every one of them is in its system, clear of the ground")
 	check(cities > 40 and cities < camps and camps < 300,
 		"cities are rare and camps common (%d cities, %d camps)" % [cities, camps])
