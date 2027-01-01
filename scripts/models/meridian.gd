@@ -4,7 +4,7 @@
 extends "faction_kit.gd"
 
 const MODELS := ["broker", "parcel", "warden", "dividend", "underwriter", "bulkline", "chairman", "prospectus",
-	"exchange", "service_depot", "drill_rig", "rest_stop", "meridian_prime"]
+	"exchange", "service_depot", "drill_rig", "rest_stop", "meridian_prime", "miner"]
 const HUB := "meridian_prime"
 
 const WHITE := Color("#d9dee8")
@@ -608,4 +608,36 @@ func meridian_prime() -> Node3D:
 	for i in 4:
 		var a := PI / 4.0 + PI / 2.0 * i
 		duct(Vector3(cos(a) * 330, sin(a) * 330, 1840), 75.0)
+	return finish()
+
+
+# ---------------------------------------------------------------- mining
+
+## Dividend Digger, about 105 m: a ringed intake, a cutting laser and snap-on ore pods.
+func miner() -> Node3D:
+	uv_scale = 14.0
+	hull([[-26, 3, 3, 3], [-18, 10, 8, 8], [-2, 11, 8, 8], [8, 6, 5, 5], [34, 6, 5, 5], [42, 10, 7, 7], [48, 6, 5, 5]], [1, 5])
+	bubble(Vector3(0, 7.0, -14), 5.0, 5.0, 16.0)
+	# The intake ring out front, with cutters aimed at what it swallows.
+	hoop(Vector3(0, 0, -46), 17, 5, 7, WHITE, BLUE, Vector3.BACK, 28)
+	hoop_lights(Vector3(0, 0, -46), 17, 7, 24, 1.2)
+	for i in 3:
+		var a := PI / 2.0 + TAU * i / 3.0
+		var at := Vector3(cos(a) * 17, sin(a) * 17, -46)
+		_beam(Vector3(cos(a) * 7, sin(a) * 7, -20), at, 2.6, GREY)
+		_beam(at, at + Vector3(-cos(a) * 5, -sin(a) * 5, -11), 2.0, NAVY)
+		lamp(at + Vector3(-cos(a) * 5.5, -sin(a) * 5.5, -12), LEMON, 2.4)
+		_beam(at + Vector3(-cos(a) * 5.5, -sin(a) * 5.5, -12), Vector3(0, 0, -74), 0.5, LEMON, "glow")
+	rock(Vector3(0, 0, -76), Vector3(8, 7, 8), 5)
+	# Ore pods, rented by the load.
+	for s in [-1.0, 1.0]:
+		for z: float in [13.0, 29.0]:
+			ball(Vector3(s * 14, 0, z), 7.6, WHITE, LEMON)
+			_beam(Vector3(s * 4, 0, z), Vector3(s * 8, 0, z), 3.0, GREY)
+		duct(Vector3(s * 9, 0, 53), 3.4)
+		mark(Vector3(s * 11.2, 0, -8), 4.0, Vector3(s, 0, 0))
+	duct(Vector3(0, 0, 56), 4.4)
+	advert(Vector3(0, 12.5, 21), 22, 7, Vector3.LEFT, "ORE+\nMORE", NAVY, LEMON)
+	advert(Vector3(0.4, 12.5, 21), 22, 7, Vector3.RIGHT, "ORE+\nMORE", NAVY, LEMON)
+	_nav(22, 20, 2.0)
 	return finish()

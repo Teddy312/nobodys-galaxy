@@ -789,7 +789,7 @@ func buy_ship(system: int, port: String, job: int, culture: int) -> Ship:
 
 ## A ship the player bought, handed to a captain where it is parked.
 func commission(system: int, port: String, hull: Dictionary, culture: int) -> Ship:
-	var ship := buy_ship(system, port, Job.FREIGHTER, culture)
+	var ship := buy_ship(system, port, Job.MINER if hull.hull == Shipyard.MINER else Job.FREIGHTER, culture)
 	ship.hull = hull
 	ship.hold = Shipyard.hold_of(hull)
 	ship.name = "%s %d" % [Shipyard.name_of(hull), hull.id]
@@ -805,6 +805,11 @@ func withdraw(ship: Ship) -> void:
 	for other: Ship in own_ships():
 		if other.order == Order.ESCORT and other.charge == ship.id:
 			give(other, Order.FREE)
+
+
+## Whose shapes a ship is built in: its hull's, if the player bought it.
+static func look(ship: Ship) -> int:
+	return ship.faction if ship.hull.is_empty() else int(ship.hull.faction)
 
 
 ## Asked for many times a second, and there are thousands of ships to look through, so the
@@ -1519,12 +1524,6 @@ func _escorts(ship: Ship) -> Array:
 
 ## What the player tells a ship of theirs to do.
 func give(ship: Ship, order: int, at := -1, at2 := -1, charge := -1) -> void:
-	# A ship of your own hulls digs or hauls, as it is told.
-	if not ship.hull.is_empty():
-		var job := Job.MINER if order == Order.MINE else Job.FREIGHTER if order == Order.ROUTE or order == Order.AREA else ship.job
-		if job != ship.job:
-			ship.job = job
-			ship.goods = 0
 	ship.order = order
 	ship.at = at
 	ship.at2 = at2
@@ -1998,10 +1997,11 @@ func at_port(system: int, port: String) -> Array:
 				phase = "in"
 		if phase != "":
 			var row := {"id": ship.id, "name": ship.name, "faction": ship.faction, "job": ship.job, "phase": phase}
-			# One you bought looks like itself: a courier, or else a freighter.
+			# One you bought looks like itself: a courier, a miner, or else a freighter.
 			if not ship.hull.is_empty():
-				row.faction = ship.hull.faction
-				row.kind = 0 if Shipyard.HULLS[ship.hull.hull].role == "COURIER" else 3
+				row.faction = look(ship)
+				if ship.job != Job.MINER:
+					row.kind = 0 if Shipyard.HULLS[ship.hull.hull].role == "COURIER" else 3
 			out.append(row)
 	return out
 
@@ -2159,6 +2159,11 @@ func unpack(data: Dictionary) -> void:
 			if told.size() > 9 and not told[9].is_empty():
 				ship.hull = told[9]
 				ship.hold = Shipyard.hold_of(ship.hull)
+				# Before there were mining ships, cargo ships could be told to dig.
+				if ship.hull.hull != Shipyard.MINER and ship.job == Job.MINER:
+					ship.job = Job.FREIGHTER
+					ship.order = Order.HOLD
+					ship.goods = 0
 			ship.reach = told[4]
 			ship.goods = told[5]
 			ship.risk = told[6]

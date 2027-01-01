@@ -521,11 +521,11 @@ func _shade(i: int, node: Node3D) -> void:
 
 ## Another caller, or another system's: draw it as what it now is.
 func _dress_ship(i: int, ship: Traffic.Ship) -> void:
-	var look := "%d/%d" % [ship.faction, ship.kind]
+	var look := "%d/%d/%s" % [ship.faction, ship.kind, ship.miner]
 	if _looks[i] == look:
 		return
 	_looks[i] = look
-	var baked := Designs.caller(ship.faction, ship.kind, i)
+	var baked := Designs.caller(ship.faction, ship.kind, i, ship.miner)
 	(ship_nodes[i] as MeshInstance3D).mesh = baked.mesh
 	_engines[i].position = Vector3(0, 0, baked.stern)
 	_trails[i].position = Vector3(0, 0, baked.stern)

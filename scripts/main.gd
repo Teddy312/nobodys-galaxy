@@ -1375,7 +1375,8 @@ func _wing_step() -> void:
 	var with_you: Array = []
 	if not docked:
 		for ship: Market.Ship in economy.market.wing(economy.system):
-			with_you.append({"id": ship.id, "name": ship.name, "faction": ship.faction})
+			with_you.append({"id": ship.id, "name": ship.name, "faction": ship.faction,
+				"miner": ship.job == Market.Job.MINER, "look": Market.look(ship)})
 	combat.wing_order = economy.wing_order
 	combat.set_wing(with_you, flight)
 	for id in combat.wing_lost:

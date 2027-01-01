@@ -4,7 +4,7 @@
 extends "faction_kit.gd"
 
 const MODELS := ["cantor", "echo", "tenor", "psalm", "dirge", "litany", "antiphon", "refrain",
-	"node", "chorus", "thorn", "quiet_eye", "unison"]
+	"node", "chorus", "thorn", "quiet_eye", "unison", "miner"]
 const HUB := "unison"
 
 const HIDE := Color("#56535f")
@@ -405,4 +405,28 @@ func unison() -> Node3D:
 			seam(out * 520 + Vector3(0, 0, z), out * (radius - 120) + Vector3(0, 0, z), 14.0)
 	ring_part()
 	voice(Vector3(0, 0, 2340), 150.0)
+	return finish()
+
+
+# ---------------------------------------------------------------- mining
+
+## Litany of Stone, about 120 m: three blades hold a rock and sing it apart.
+func miner() -> Node3D:
+	uv_scale = 16.0
+	shard(Vector3(0, 0, -6), Vector3(0, 0, 56), 12.0, 0.45)
+	eye(Vector3(0, 9.6, 20), 4.0, Vector3.UP)
+	halo(Vector3(0, 0, 2), 10.0, 0.9)
+	rock(Vector3(0, 0, -44), Vector3(11, 10, 11), 31, Color("#6d6670"))
+	for p: Vector3 in around_z(3, 22.0, 0.0):
+		var out := Vector3(p.x, p.y, 0).normalized()
+		shard(out * 12 + Vector3(0, 0, 14), out * 24 + Vector3(0, 0, -24), 5.0, 0.4, 4, MID)
+		shard(out * 24 + Vector3(0, 0, -24), out * 12 + Vector3(0, 0, -62), 3.4, 0.3, 4, HIDE)
+		seam(out * 8 + Vector3(0, 0, 6), out * 20 + Vector3(0, 0, -18), 0.9)
+		seam(out * 20 + Vector3(0, 0, -30), out * 5 + Vector3(0, 0, -42), 0.6)
+		eye(out * 27 + Vector3(0, 0, -24), 2.2, out)
+		# The ore is carried in sealed cells behind.
+		var c := Vector3(-out.x * 14, -out.y * 14, 32)
+		shard(c + Vector3(0, 0, -10), c + Vector3(0, 0, 12), 7.0, 0.5, 6, DEEP)
+		halo(c, 7.6, 0.4)
+	voice(Vector3(0, 0, 60), 5.4)
 	return finish()
