@@ -1,0 +1,201 @@
+## The lie of the land on a world: which worlds have ground, how high it stands and
+## what colour of sky hangs over it. No scene code, so it can be tested alone.
+##
+## The colours of the ground are painted by the same shader that paints a world from
+## space (worlds.gdshaderinc), so the height here reads the same noise picture: the
+## sea you saw from orbit is the sea you fly over.
+class_name Surface
+extends RefCounted
+
+const SEA_KINDS := [Worlds.OCEAN, Worlds.EARTHLIKE, Worlds.EYE]
+## Too small to fly over as ground.
+const SMALLEST := 2.0e5
+
+var kind := Worlds.EARTHLIKE
+var radius := 6.0e6
+var sun_way := Vector3.UP     ## to the sun in the world's own ground, for the eye worlds
+var _soil: PackedByteArray
+var _side := 256
+var _map: Image
+var _peaks := FastNoiseLite.new()
+var _hills := FastNoiseLite.new()
+var _lumps := FastNoiseLite.new()
+
+
+## Whether there is ground to fly over: giants have none, and a lump is too small.
+static func solid(world: Dictionary) -> bool:
+	if world.get("radius", 0.0) < SMALLEST or world.get("kind", "") == "star":
+		return false
+	return not world.get("look", Worlds.CRATERED) in [Worlds.GAS, Worlds.ICE_GIANT, Worlds.RINGED,
+		Worlds.LUMP, 104, 105, 106]
+
+
+## `soil` is the sky shader's own noise picture, `map` the painted map of one of Sol's.
+func setup(world: Dictionary, soil: Image, map: Image = null) -> void:
+	kind = world.get("look", Worlds.CRATERED)
+	radius = world.radius
+	var picture := soil.duplicate() as Image
+	picture.clear_mipmaps()
+	picture.convert(Image.FORMAT_L8)
+	_side = picture.get_width()
+	_soil = picture.get_data()
+	_map = map
+	var number := hash("%s %s" % [world.get("name", ""), world.get("label", "")])
+	_peaks.seed = number
+	_peaks.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_peaks.fractal_octaves = 3
+	_peaks.frequency = 1.0
+	_hills.seed = number + 1
+	_hills.fractal_octaves = 4
+	_hills.frequency = 1.0
+	_lumps.seed = number + 2
+	_lumps.fractal_octaves = 2
+	_lumps.frequency = 1.0
+
+
+func _tex(u: float, v: float) -> float:
+	var x := fposmod(u, 1.0) * _side - 0.5
+	var y := fposmod(v, 1.0) * _side - 0.5
+	var ix := floori(x)
+	var iy := floori(y)
+	var fx := x - ix
+	var fy := y - iy
+	var x0 := posmod(ix, _side)
+	var x1 := posmod(ix + 1, _side)
+	var y0 := posmod(iy, _side) * _side
+	var y1 := posmod(iy + 1, _side) * _side
+	return lerpf(lerpf(_soil[y0 + x0], _soil[y0 + x1], fx), lerpf(_soil[y1 + x0], _soil[y1 + x1], fx), fy) / 255.0
+
+
+## paint() of the shader.
+func paint(n: Vector3, scale: float) -> float:
+	var w := n * n
+	return _tex(n.y * scale, n.z * scale) * w.x + _tex(n.z * scale + 0.37, n.x * scale + 0.37) * w.y \
+		+ _tex(n.x * scale + 0.71, n.y * scale + 0.71) * w.z
+
+
+## land() of the shader.
+func land(n: Vector3) -> float:
+	var h := paint(n, 0.27) * 0.62 + paint(n, 0.9) * 0.23 + paint(n, 3.7) * 0.10 + paint(n, 17.0) * 0.05
+	return clampf((h - 0.5) * 1.35 + 0.5, 0.0, 1.0)
+
+
+## How far above the shore the ground is, in the shader's own terms: below zero is
+## sea. Worlds without seas are all land.
+func shore(n: Vector3) -> float:
+	match kind:
+		Worlds.EARTHLIKE:
+			return land(n) + (paint(n, 2.0) - 0.5) * 0.18 - 0.015 - 0.507
+		Worlds.OCEAN:
+			return land(n) + (paint(n, 5.0) - 0.5) * 0.3 - 0.667
+		Worlds.EYE:
+			var wob := paint(n, 1.1) - 0.5
+			return 0.58 - (n.dot(sun_way) + (land(n) - 0.5) * 0.55 + wob * 0.35)
+		101:
+			if _map == null:
+				return 1.0
+			var c := _mapped(n)
+			return -1.0 if c.b > c.r * 1.25 and c.b > c.g * 1.05 else 0.05
+	return 1.0
+
+
+func _mapped(n: Vector3) -> Color:
+	var u := atan2(n.x, n.z) / TAU + 0.5
+	var v := acos(clampf(n.y, -1.0, 1.0)) / PI
+	return _map.get_pixel(clampi(int(u * _map.get_width()), 0, _map.get_width() - 1),
+		clampi(int(v * _map.get_height()), 0, _map.get_height() - 1))
+
+
+## Mountains, hills and bumps: how tall, in metres, for this kind of world.
+func _relief() -> Vector3:
+	match kind:
+		Worlds.BARREN: return Vector3(1400, 220, 18)
+		Worlds.DESERT, 102: return Vector3(900, 170, 14)
+		Worlds.OCEAN: return Vector3(500, 120, 12)
+		Worlds.EARTHLIKE, 101: return Vector3(1800, 240, 20)
+		Worlds.ICE: return Vector3(700, 100, 8)
+		Worlds.LAVA: return Vector3(900, 160, 16)
+		Worlds.ICE_MOON: return Vector3(400, 80, 10)
+		Worlds.VOLCANIC: return Vector3(1200, 170, 14)
+		Worlds.SHATTERED: return Vector3(2200, 320, 26)
+		Worlds.EYE: return Vector3(900, 150, 12)
+		Worlds.TOXIC, Worlds.NIGHTGLOW, 103, 107: return Vector3(700, 150, 12)
+	return Vector3(500, 130, 10)
+
+
+func _cratered() -> bool:
+	return kind == Worlds.CRATERED or kind == 100 or kind == Worlds.BARREN
+
+
+## Bowls with raised rims, scattered through cubes of space `cell` across.
+func _craters(p: Vector3, cell: float) -> float:
+	var g := p / cell
+	var base := Vector3i((g - Vector3(0.5, 0.5, 0.5)).floor())
+	var out := 0.0
+	for i in 8:
+		var k := base + Vector3i(i & 1, (i >> 1) & 1, i >> 2)
+		var roll := hash(k)
+		if roll % 5 == 0:
+			continue
+		var mid := Vector3(k) + Vector3(0.3 + (roll >> 3) % 100 * 0.004, 0.3 + (roll >> 10) % 100 * 0.004,
+			0.3 + (roll >> 17) % 100 * 0.004)
+		var r := 0.16 + ((roll >> 24) % 100) * 0.0034
+		var d := g.distance_to(mid) / r
+		if d < 1.6:
+			var rim := (d - 1.0) * 4.5
+			out += (exp(-rim * rim) * 0.09 - (1.0 - d * d if d < 1.0 else 0.0) * 0.2) * r * cell
+	return out
+
+
+## Metres above the world's round, towards `n` in its own ground. Seas are flat at 0.
+func height(n: Vector3) -> float:
+	var sea := shore(n)
+	if sea <= 0.0:
+		return 0.0
+	var p := n * radius
+	var tall := _relief()
+	var peak := maxf(_peaks.get_noise_3dv(p / 14000.0), 0.0)
+	var range_here := smoothstep(-0.1, 0.35, _lumps.get_noise_3dv(p / 60000.0))
+	var h := peak * peak * tall.x * 1.6 * range_here
+	h += (_hills.get_noise_3dv(p / 2500.0) + 0.5) * tall.y
+	h += _hills.get_noise_3dv(p / 320.0) * tall.z
+	if kind == Worlds.DESERT or kind == 102:
+		# Flat-topped steps.
+		var raw := smoothstep(0.05, 0.45, _lumps.get_noise_3dv(p / 9000.0)) * 3.0
+		h += (floorf(raw) + smoothstep(0.75, 1.0, raw - floorf(raw))) * 140.0
+	if sea < 1.0:
+		# Low by the shore, so the coast stays where the paint puts it.
+		h = h * smoothstep(0.0, 0.06, sea) + sea * 900.0
+	if _cratered():
+		h += _craters(p, 16000.0) + _craters(p, 3500.0) + _craters(p, 800.0) * 1.3 + _craters(p, 220.0)
+	return h
+
+
+## Whether trees stand here.
+func wooded(n: Vector3) -> bool:
+	if kind != Worlds.EARTHLIKE:
+		return false
+	var sea := shore(n)
+	if sea < 0.012 or sea > 0.1 or absf(n.y) > 0.7:
+		return false
+	var dry := smoothstep(0.48, 0.62, paint(Vector3(n.z, n.x, n.y), 0.5)) * (1.0 - smoothstep(0.5, 0.75, absf(n.y)))
+	return dry < 0.4
+
+
+## The sky from the ground: its colour low down, its colour overhead, and how much
+## air there is, 0 for none.
+func air() -> Dictionary:
+	var out: Array = {
+		Worlds.DESERT: ["#e8b488", "#8a5a7a", 0.8], Worlds.OCEAN: ["#b4d2e8", "#2a5ea8", 1.0],
+		Worlds.EARTHLIKE: ["#b4d2e8", "#2a5ea8", 1.0], Worlds.ICE: ["#cfe2ee", "#24406e", 0.7],
+		Worlds.LAVA: ["#c2582a", "#2a100e", 0.7], Worlds.TOXIC: ["#c9c86a", "#5c6a22", 1.0],
+		Worlds.SHATTERED: ["#8a4a78", "#1a0c22", 0.5], Worlds.NIGHTGLOW: ["#2f8a86", "#081426", 0.8],
+		Worlds.EYE: ["#aac4e8", "#24406e", 0.8], 101: ["#b4d2e8", "#2a5ea8", 1.0],
+		102: ["#d9a582", "#6a5060", 0.45], 103: ["#e6c678", "#8a6a34", 1.0], 107: ["#dc9a4a", "#6a3e1c", 1.0],
+	}.get(kind, ["#000000", "#000000", 0.0])
+	return {"low": Color(out[0]), "high": Color(out[1]), "thick": out[2]}
+
+
+## Whether clouds drift over it.
+func cloudy() -> bool:
+	return kind in [Worlds.OCEAN, Worlds.EARTHLIKE, Worlds.EYE, 101]

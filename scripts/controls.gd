@@ -340,7 +340,8 @@ func cruise_blocked() -> String:
 	var lock := cruise.locked_by(flight.position, flight.forward())
 	if lock != "":
 		if docking.system.is_body(lock):
-			return "%s: PULL AWAY" % StarSystem.NAMES[lock]
+			var word := "CLIMB FIRST" if cruise.too_low(lock, flight.position) else "PULL AWAY"
+			return "%s: %s" % [StarSystem.NAMES[lock], word]
 		return "%s: %dM MORE" % [StarSystem.NAMES[lock], ceili(-cruise.clear_of(lock, flight.position))]
 	return ""
 
@@ -469,7 +470,7 @@ func _tap(at: Vector2) -> void:
 ## pods) must be nearer the point than `beat`; worlds are found only when nothing else is.
 func place_under(at: Vector2, beat := INF) -> String:
 	var system := docking.system
-	var eye := space.camera.global_position
+	var eye := space.eye
 	var found := ""
 	var nearest := beat
 	for place in _seen_places():
@@ -481,7 +482,7 @@ func place_under(at: Vector2, beat := INF) -> String:
 		var reach := PLACE_REACH * art_scale()
 		if StarSystem.hangar(place):
 			var half := docking.design(place).bounds.size.length() / 4.0
-			var edge: Variant = _project(to + space.camera.global_basis.x * half)
+			var edge: Variant = _project(to + space.into.inverse() * space.camera.global_basis.x * half)
 			if edge != null:
 				reach = maxf(reach, (seen as Vector2).distance_to(edge))
 		var off := at.distance_to(seen)
@@ -508,7 +509,7 @@ func place_under(at: Vector2, beat := INF) -> String:
 func _ray(at: Vector2) -> Vector3:
 	var view := view_rect()
 	var vp := space.camera.get_viewport().get_visible_rect().size
-	return space.camera.project_ray_normal((at - view.position) / view.size * vp)
+	return space.into.inverse() * space.camera.project_ray_normal((at - view.position) / view.size * vp)
 
 
 ## The small things that are drawn just now: the station and outpost here, the nearest
@@ -828,8 +829,10 @@ func _draw_hud() -> void:
 	var readouts := [[88.0, "M/S", speed_text(flight.velocity.length())]]
 	if cruise.cruising():
 		readouts.append([222.0, "SET", set_to])
+	elif space.landfall.active():
+		readouts.append([222.0, "ALT", far(maxf(space.landfall.above_ground(), 0.0))])
 	for r in readouts:
-		var box := Rect2(r[0], Cockpit.AIM.y - 7, 50, 13)
+		var box := Rect2(r[0], Cockpit.AIM.y - 7, maxf(50.0, Pixel.width(r[1], 1) + Pixel.width(r[2], 1) + 10.0), 13)
 		Pixel.plate(self, box, Color(Holo.GLASS, 0.85), Holo.BLUE, Holo.DIM)
 		Pixel.text(self, box.position + Vector2(3, 3), r[1], 1, Holo.BLUE)
 		var value: String = r[2]
@@ -1033,7 +1036,8 @@ func _draw_pirates() -> void:
 		_pointer(combat.target.position, Holo.RED)
 
 
-func _project(world: Vector3) -> Variant:
+func _project(at: Vector3) -> Variant:
+	var world := space.to_scene(at)
 	if space.camera.is_position_behind(world):
 		return null
 	var vp := space.camera.get_viewport().get_visible_rect().size
@@ -1053,7 +1057,7 @@ func _pointer(world: Vector3, color: Color) -> void:
 	var at: Variant = _project(world)
 	if at != null and w.has_point(at):
 		return
-	var local := space.camera.global_transform.affine_inverse() * world
+	var local := space.camera.global_transform.affine_inverse() * space.to_scene(world)
 	var dir := Vector2(local.x, -local.y).normalized()
 	if dir == Vector2.ZERO:
 		dir = Vector2.DOWN

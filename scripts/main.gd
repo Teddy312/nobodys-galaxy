@@ -1408,7 +1408,13 @@ func _physics_process(delta: float) -> void:
 		return
 	# Two pips in the engines is the handling you set in TUNE.
 	flight.boost = (0.7 + 0.15 * controls.power[2]) * economy.ship_stats().speed
-	_shift(docking.system.keep(flight.position, cruise.target if cruise.active() else ""))
+	var land := space.landfall
+	if land.active() and (land.stale(docking.system, flight) or land.altitude() > land.surface.radius * Landfall.LEAVE):
+		land.leave(flight)
+	if land.active():
+		land.before(docking.system, flight)
+	else:
+		_shift(docking.system.keep(flight.position, cruise.target if cruise.active() else ""))
 	var drive := ""
 	if not controls.tuning_open or not cruise.cruising():
 		drive = cruise.step(delta, flight)
@@ -1421,11 +1427,7 @@ func _physics_process(delta: float) -> void:
 		_dropped("ARRIVING AT %s" % StarSystem.NAMES[cruise.target])
 	elif not cruise.cruising():
 		flight.step(delta)
-	var ground := docking.system.hold_off(flight)
-	if ground != "" and controls.flash <= 0.0:
-		combat.say("TOO LOW OVER %s" % StarSystem.NAMES[ground])
-		controls.flash = 0.6
-		sound.play("deny")
+	_fly_low(land)
 	var bump := docking.step(delta, flight)
 	match bump:
 		"taken":
@@ -1463,6 +1465,14 @@ func _physics_process(delta: float) -> void:
 			controls.set_armed(false)
 			combat.leave()
 		combat.fade_message(delta)
+	elif land.active():
+		# No fighting down by a world yet: whoever it was stays up in space.
+		if combat.fighting() or combat.countdown >= 0.0 or controls.armed or not combat.civilians.is_empty():
+			controls.set_armed(false)
+			combat.leave()
+		combat.fade_message(delta)
+		_jobs_step(delta)
+		_charge(delta)
 	elif not controls.tuning_open:
 		# The fight waits while the tuning panel is open.
 		combat.watch(space.docking.traffic, docking.mouth(), delta)
@@ -1489,13 +1499,48 @@ func _physics_process(delta: float) -> void:
 	if not economy.notes.is_empty() and combat.message == "":
 		combat.say(economy.notes.pop_front())
 	sound.mood = "hangar" if docking.inside else ("fight" if combat.fighting() else "flight")
-	var pace := minf(cruise.speed / 6000.0, 1.0) + 0.6 if cruise.cruising() else flight.velocity.length() / flight.top_speed
+	var pace := minf(cruise.speed / 6000.0, 1.0) + 0.6 if cruise.cruising() else minf(flight.velocity.length() / flight.top_speed, 1.6)
 	sound.engine(not controls.tuning_open, pace, flight.throttle, flight.drifting)
 	controls.damage.tick(delta, combat, sound)
 	controls.sway.tick(delta, flight.basis)
 	space.camera.transform.basis *= controls.damage.camera_shake()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
 	controls.queue_redraw()
+
+
+## Near a solid world the ship goes round with it, and its ground is what stops you.
+## Everything else is kept off by an unseen floor.
+func _fly_low(land: Landfall) -> void:
+	if land.active():
+		if cruise.cruising():
+			land.leave(flight)
+		else:
+			land.after(docking.system, flight)
+			if land.struck > 5.0 and controls.flash <= 0.0:
+				Input.vibrate_handheld(60)
+				sound.play("bump")
+				controls.damage.shake(clampf(land.struck / 30.0, 1.0, 5.0))
+				if land.struck > 60.0:
+					economy.jolt()
+					controls.flash = 0.8
+			return
+	elif not cruise.cruising() and not docking.inside:
+		var body := Landfall.find(docking.system, flight.position)
+		if body != "":
+			var world: Dictionary = docking.system.places[body]
+			var surface := Surface.new()
+			var painted: Image = load("res://art/worlds/%s.png" % world.map).get_image() if world.has("map") else null
+			if painted != null and painted.is_compressed():
+				painted.decompress()
+			surface.setup(world, space.sky.soil(), painted)
+			surface.sun_way = docking.system.turn(body).inverse() * docking.system.offset_between("sun", body).normalized()
+			_shift(land.enter(docking.system, body, flight.position, surface))
+			return
+	var under := docking.system.hold_off(flight)
+	if under != "" and controls.flash <= 0.0:
+		combat.say("TOO LOW OVER %s" % StarSystem.NAMES[under])
+		controls.flash = 0.6
+		sound.play("deny")
 
 
 ## Positions are now measured from somewhere else: move everything near the ship along.

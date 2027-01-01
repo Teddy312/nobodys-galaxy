@@ -92,10 +92,15 @@ func clear_of(place: String, at: Vector3) -> float:
 func locked_by(at: Vector3, forward: Vector3) -> String:
 	for place in places():
 		if clear_of(place, at) < -0.5:
-			if system.is_body(place) and forward.dot((at - centre(place)).normalized()) > 0.3:
+			if system.is_body(place) and not too_low(place, at) and forward.dot((at - centre(place)).normalized()) > 0.3:
 				continue
 			return place
 	return ""
+
+
+## Down among the hills of a world the drive will not catch, whichever way you point.
+func too_low(body: String, at: Vector3) -> bool:
+	return at.distance_to(centre(body)) < system.radius(body) + system.floor_of(body)
 
 
 ## The place to head for: what the nose is squarely on, else your course.

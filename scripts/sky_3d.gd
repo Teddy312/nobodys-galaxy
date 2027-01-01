@@ -39,6 +39,12 @@ uniform vec3 battle_dir = vec3(0.0, 0.0, 1.0);  // a fight too far off to see
 uniform float battle = 0.0;
 uniform vec3 dots[40];     // worlds too far off to show a face
 uniform int dot_count = 0;
+uniform mat3 sky_turn = mat3(1.0);     // from the view's directions into the system's
+uniform float air_thick = 0.0;         // under a world's sky
+uniform vec3 air_up = vec3(0.0, 1.0, 0.0);
+uniform float air_dip = 0.0;           // how far the horizon lies below level
+uniform vec3 air_low : source_color;
+uniform vec3 air_high : source_color;
 
 #include "res://scripts/worlds.gdshaderinc"
 #include "res://scripts/stars.gdshaderinc"
@@ -105,8 +111,10 @@ vec3 body(vec3 ray, vec3 behind, vec3 dir, float far, int kind, mat3 turn, float
 		}
 		face = mix(face, o.air * (0.12 + day), clamp(pow(miss, 6.0) * o.thick * 0.55, 0.0, 0.85));
 		color = floor(face * 9.0 + 0.5) / 9.0;
-	} else if (b > 0.0 && miss < 1.11) {
-		vec3 n = normalize(ray * b - c);
+	} else if ((b > 0.0 ? miss : far) < 1.11) {
+		// Low over a world the glow goes on round behind the horizon, without an edge.
+		if (b <= 0.0) { miss = far; }
+		vec3 n = normalize(ray * max(b, 0.0) - c);
 		float light = dot(n, sun_dir);
 		Look o = ground(kind, turn * n, light, map);
 		float air = clamp(1.0 - (miss - 1.0) / (0.035 + 0.035 * o.thick), 0.0, 1.0);
@@ -300,7 +308,7 @@ void sky() {
 	if (AT_CUBEMAP_PASS) {
 		COLOR = vec3(0.0);
 	} else {
-		vec3 ray = normalize(EYEDIR);
+		vec3 ray = normalize(sky_turn * EYEDIR);
 		vec3 light = vec3(0.0);
 		float through = 1.0;
 		if (hole_on > 0.5) {
@@ -338,6 +346,15 @@ void sky() {
 		}
 		if (battle > 0.0) {
 			color += far_battle(ray);
+		}
+		if (air_thick > 0.0) {
+			float e = dot(ray, air_up) + air_dip;
+			float day = smoothstep(-0.15, 0.35, dot(air_up, sun_dir));
+			vec3 air = mix(air_low, air_high, smoothstep(0.0, 0.45, e)) * (0.05 + 0.95 * day);
+			float cover = air_thick * mix(0.6, 1.0, day) * (1.0 - 0.2 * smoothstep(0.1, 0.8, e));
+			// The sun burns through.
+			cover *= 1.0 - 0.8 * smoothstep(cos(star_size * 1.6 + 0.012), cos(star_size + 0.004), dot(ray, sun_dir));
+			color = mix(color, floor(air * 40.0 + 0.5) / 40.0, clamp(cover, 0.0, 1.0));
 		}
 		if (hole_on > 0.5) {
 			// Bright rings come out banded, as the rest of the game's art does.
@@ -394,6 +411,11 @@ func _ground(x: float, y: float) -> float:
 	return _soil.get_pixel(int(fposmod(x, 1.0) * w) % w, int(fposmod(y, 1.0) * h) % h).r
 
 
+## The noise picture the worlds' ground is painted from.
+func soil() -> Image:
+	return _soil
+
+
 ## Another system: what kind of star lights it.
 func dress(look: Dictionary) -> void:
 	var drawn: Array = StarKinds.CLOSE_LOOK if look.get("close", false) else StarKinds.KINDS[look.get("kind", "G")].look
@@ -401,6 +423,15 @@ func dress(look: Dictionary) -> void:
 	for i in names.size():
 		var value: Variant = drawn[i]
 		material.set_shader_parameter(names[i], Color(value) if value is String else value)
+
+
+## The sky of a world, seen from on or near it. `thick` 0 takes it away.
+func air(thick: float, up := Vector3.UP, dip := 0.0, low := Color.BLACK, high := Color.BLACK) -> void:
+	material.set_shader_parameter("air_thick", thick)
+	material.set_shader_parameter("air_up", up)
+	material.set_shader_parameter("air_dip", dip)
+	material.set_shader_parameter("air_low", low)
+	material.set_shader_parameter("air_high", high)
 
 
 ## The nebulae in sight from a place in the galaxy, in their real directions.
@@ -434,11 +465,12 @@ func hole(glows: bool, number: int) -> void:
 
 ## Call each frame with where the camera is. The two worlds that look biggest get a face,
 ## a planet and a moon; the rest are points of light.
-func look_from(at: Vector3, system: StarSystem) -> void:
+func look_from(at: Vector3, system: StarSystem, under := "") -> void:
 	var best := {"planet": "", "moon": ""}
 	var size := {"planet": 0.0, "moon": 0.0}
 	for body: String in system.bodies():
-		if system.places[body].kind == "star":
+		# The ground underfoot is built of its own, not painted on the sky.
+		if system.places[body].kind == "star" or body == under:
 			continue
 		var slot: String = "moon" if system.places[body].kind == "moon" else "planet"
 		var looks := system.radius(body) / system.local(body).distance_to(at)
@@ -487,7 +519,7 @@ func look_from(at: Vector3, system: StarSystem) -> void:
 	material.set_shader_parameter("moon_in_front", far["moon"] < far["planet"])
 	var points := PackedVector3Array()
 	for body: String in system.bodies():
-		if system.places[body].kind != "star" and points.size() < 40 and (body != best.planet and body != best.moon or size["moon" if system.places[body].kind == "moon" else "planet"] < 0.0005):
+		if system.places[body].kind != "star" and body != under and points.size() < 40 and (body != best.planet and body != best.moon or size["moon" if system.places[body].kind == "moon" else "planet"] < 0.0005):
 			points.append((system.local(body) - at).normalized())
 	material.set_shader_parameter("dot_count", points.size())
 	points.resize(40)

@@ -27,12 +27,12 @@ func _draw() -> void:
 	# Nor does a star that never caught light.
 	if space.docking.system.hole or space.docking.system.places.get("sun", {}).get("star_kind", "") == "BROWN_DWARF":
 		return
-	var sun := space.docking.system.local("sun") - camera.position
+	var sun := space.docking.system.local("sun") - space.eye
 	var dir := sun.normalized()
-	var facing := -camera.global_basis.z.dot(dir)
+	var facing := -camera.global_basis.z.dot(space.into * dir)
 	if facing < 0.55 or _hidden(dir):
 		return
-	var at := screen.position + camera.unproject_position(camera.global_position + dir * 100.0) * (screen.size / Vector2(view.size))
+	var at := screen.position + camera.unproject_position(camera.global_position + space.into * dir * 100.0 * maxf(camera.near, 1.0)) * (screen.size / Vector2(view.size))
 	var strength := smoothstep(0.55, 0.98, facing)
 	var tint: Color = space._sun.light_color
 	var wide := screen.size.x
@@ -52,19 +52,19 @@ func _spot(at: Vector2, size_: Vector2, color: Color) -> void:
 ## Behind a world, behind the station, or out of sight from inside one.
 func _hidden(dir: Vector3) -> bool:
 	var docking := space.docking
-	if docking.shape().within(space.camera.position - docking.mouth()):
+	if docking.shape().within(space.eye - docking.mouth()):
 		return true
 	var system := docking.system
 	for body: String in system.bodies():
 		if body == "sun":
 			continue
-		var to := system.local(body) - space.camera.position
+		var to := system.local(body) - space.eye
 		var along := to.dot(dir)
 		if along > 0.0 and (to - dir * along).length() < system.radius(body):
 			return true
 	if space.station.visible:
 		var hull: Node3D = space.bulk[0]
-		var to := hull.position - space.camera.position
+		var to := hull.position - space.eye
 		var along := to.dot(dir)
 		if along > 0.0 and (to - dir * along).length() < hull.scale.x:
 			return true
