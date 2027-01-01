@@ -845,6 +845,10 @@ func _draw_controls() -> void:
 	for k in 10:
 		var lit := flight.throttle > (k + 0.5) / 10.0
 		draw_rect(Rect2(readout.position + Vector2(26 + k * 6, 4), Vector2(5, 11)), Holo.GREEN if lit else Color(Holo.GREEN, 0.15))
+	# In cruise, the mark to hold coming in.
+	if cruise.cruising():
+		var mark := readout.position + Vector2(25 + Cruise.SWEET * 60.0, 1)
+		draw_rect(Rect2(mark, Vector2(2, 15)), Holo.ORANGE)
 
 	if flight.drifting:
 		draw_colored_polygon(PackedVector2Array(Cockpit.DRIFT_CAP), Color(1, 1, 1, 0.45))
@@ -955,7 +959,22 @@ func _draw_cruise() -> void:
 			var doing := "SLOWING FOR WHAT'S AHEAD" if cruise.doing == "SLOWING" else cruise.doing
 			if cruise.threading:
 				doing = "AUTOPILOT THROUGH THE GATE"
-			Pixel.centred(self, Vector2(180, top_row() + 140), doing, 1, Holo.LIGHT)
+			var colour := Holo.LIGHT
+			# The seven second marker: where to be, and when you are coming in too hot.
+			if cruise.overshoots(cruise.target) and cruise.passing == "" and not cruise.autopilot:
+				var seconds := cruise.seconds_to_go(flight.position)
+				var nose := flight.forward().angle_to(cruise.centre(cruise.target) - flight.position)
+				if nose < 0.2 and seconds < 9.0 and cruise.speed > Cruise.DROP_MAX:
+					if seconds < 5.5:
+						doing = "TOO FAST: %dS" % ceili(seconds)
+						colour = Holo.RED
+					elif flight.throttle > Cruise.SWEET + 0.05:
+						doing = "%dS: THROTTLE TO THE MARK" % roundi(seconds)
+						colour = Holo.ORANGE
+					else:
+						doing = "%dS: ON THE MARK" % roundi(seconds)
+						colour = Holo.GREEN
+			Pixel.centred(self, Vector2(180, top_row() + 140), doing, 1, colour)
 	else:
 		var free := cruise_blocked() == ""
 		_button(Cockpit.CRUISE_HIT, "CRUISE", Holo.CYAN if free else Holo.DIM)
