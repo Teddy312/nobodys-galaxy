@@ -2473,6 +2473,33 @@ func _test_real_ships(main: Node) -> void:
 	check(seen[0].shield < full, "and shots hurt it")
 	check(k.events.is_empty() == false and k.events.any(func(e: Array) -> bool: return e[0] == "struck"), "which the law hears about")
 
+	var w := Combat.new()
+	var row := {"at": Vector3.ZERO, "heading": Vector3.FORWARD, "round": 500.0, "faction": 0, "force": [0, 0, 0],
+		"ships": [{"id": 7, "power": 0, "size": 1, "key": "a"}, {"id": 8, "power": 0, "size": 2, "key": "b"}]}
+	w.set_fleets([row])
+	check(w.hulls.is_empty() and w.guards.size() == 2 and w.everyone().size() == 2, "big ships on guard are ships you can fight")
+	var guard: Combat.Pirate = w.guards[0]
+	var hull: float = guard.parts["HULL"]
+	w.hit(guard, 500.0, guard.position, "HULL", true)
+	w.set_fleets([row])
+	check(w.guards[0] == guard and guard.parts["HULL"] < hull, "and stay hurt")
+	f.position = guard.position + Vector3(0, 100, 0)
+	for i in 120:
+		w.step(1.0 / 60.0, f, false, [2, 2, 2])
+	check(w.shots.is_empty(), "they hold their fire until you are charged")
+	guard.charged = true
+	var fired := false
+	for i in 600:
+		w.invulnerable = true
+		f.position = guard.position + Vector3(0, 100, 0)
+		w.step(1.0 / 60.0, f, false, [2, 2, 2])
+		fired = fired or not w.shots.is_empty()
+	check(fired, "then their turrets open up")
+	guard.parts["HULL"] = 0.0
+	w.step(1.0 / 60.0, f, false, [2, 2, 2])
+	check(w.guards.size() == 1 and w.wrecks.size() == 1 \
+		and w.events.any(func(e: Array) -> bool: return e[0] == "boom" and e[2] == guard), "and one destroyed leaves a wreck")
+
 
 ## A ship of Kestrel's traffic, held still out in front of the door.
 func _bystander(main: Node, kind: int) -> Traffic.Ship:

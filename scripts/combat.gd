@@ -85,6 +85,10 @@ class Pirate:
 	var home := Vector3.ZERO ## where a war fighter circles with nobody to chase
 	var wing_id := -1        ## the market's number for a ship of your wing
 	var miner := false       ## and it is a mining ship, drawn as one
+	var navy := -1           ## a warship on guard: its number in its power's home navy,
+	var power := -1          ## that power,
+	var key := ""            ## its berth in the market's books
+	var orbit := {}          ## and what it goes round: "centre", "round", "place"
 	var look := -1           ## in whose shapes, when it is
 	# The rest are for the war fleets (see Battle).
 	var size := 0            ## 0 fighter, 1 frigate, 2 capital ship
@@ -145,6 +149,8 @@ var wing_order := 1                  ## 0 attack, 1 defend, 2 hold
 var wing_lost: Array[int] = []       ## numbers of those shot down, until taken
 var neutrals: Array[Pirate] = []     ## a skirmish you have not joined
 var hulls: Array = []                ## warships only passing: {position, forward, faction, side, size}
+var guards: Array[Pirate] = []       ## frigates and capital ships on watch, each a navy's own
+var _guns: Battle                    ## what works their turrets and takes their damage
 var _patrolled := 0.0                ## how long the guard has been going round
 var fight: Battle                    ## the war fleets' fight, while there is one
 var wrecks: Array = []               ## what is left of big ships: {position, velocity, forward, size, faction, loads, id}
@@ -310,12 +316,21 @@ func forgive() -> void:
 	for p: Pirate in _known.values():
 		p.charged = false
 		p.hits = 0.0
+	_calm()
+
+
+func _calm() -> void:
+	for p in guards:
+		p.charged = false
+		p.provoked = false
+		p.hits = 0.0
 
 
 ## Everything a shot can hit.
 func everyone() -> Array[Pirate]:
 	var all: Array[Pirate] = pirates.duplicate()
 	all.append_array(civilians)
+	all.append_array(guards)
 	return all
 
 
@@ -358,10 +373,16 @@ func next_wreck() -> int:
 ## Warships that are only passing, or standing guard: hulls with nobody to fight.
 ## Each row is {"at", "heading", "faction", "force": [corvettes, frigates, capital ships]},
 ## and "round" if they are on guard: then "at" is what they circle, that far out.
+## "ships" are warships on guard that are really there, and can be fought:
+## [{"id", "power", "size", "key"}].
 func set_fleets(rows: Array) -> void:
 	if battle:
 		return
 	hulls.clear()
+	var had := {}
+	for p in guards:
+		had[p.navy] = p
+	guards.clear()
 	for row: Dictionary in rows:
 		var ahead: Vector3 = (row.heading as Vector3).normalized()
 		var side := ahead.cross(Vector3.UP).normalized()
@@ -381,7 +402,46 @@ func set_fleets(rows: Array) -> void:
 				# Its place in the formation: to the side, above, ahead.
 				hull.merge({"centre": row.at, "round": row.round, "place": Vector3(off.dot(side), off.y, off.dot(ahead))})
 			hulls.append(hull)
+		var frigates := 0
+		for ship: Dictionary in row.get("ships", []):
+			var off := Vector3.ZERO
+			if ship.size == 1:
+				off = side * (-170.0 if frigates == 0 else 170.0) - ahead * 80.0
+				frigates += 1
+			var p: Pirate = had.get(ship.id)
+			if p == null:
+				p = _gunnery().guard(row.faction, ship.size)
+			p.navy = ship.id
+			p.power = ship.power
+			p.key = ship.key
+			p.orbit = {"centre": row.at, "round": row.round, "place": Vector3(off.dot(side), off.y, off.dot(ahead))}
+			guards.append(p)
+	if target != null and target.navy >= 0 and not guards.has(target):
+		target = null if pirates.is_empty() else pirates[0]
 	patrol(0.0)
+
+
+func _gunnery() -> Battle:
+	if _guns == null:
+		_guns = Battle.new(self, _rng.randi())
+	return _guns
+
+
+## Who reckons up damage to a big ship.
+func _reckoner(p: Pirate) -> Battle:
+	return _gunnery() if p.navy >= 0 else fight
+
+
+## Guard ships leave you be until you have been warned and gone on firing.
+func _guard_step(delta: float, flight: Flight) -> void:
+	var gunner: Pirate = null
+	for p in guards:
+		p.soak = minf(p.soak + Battle.SOAK[p.size] * delta, Battle.SOAK[p.size])
+		if p.charged and (gunner == null or p.position.distance_squared_to(flight.position) \
+				< gunner.position.distance_squared_to(flight.position)):
+			gunner = p
+	if gunner != null:
+		_gunnery().defend(gunner, delta, flight)
 
 
 ## Ships on guard never lie still: they go round and round what they are guarding.
@@ -390,12 +450,23 @@ func patrol(delta: float) -> void:
 	for h: Dictionary in hulls:
 		if not h.has("round"):
 			continue
-		var at: Vector3 = h.place
-		var far: float = h.round
-		var a := (_patrolled * PATROL_SPEED + at.z) / far
-		var out := Vector3(cos(a), 0, sin(a))
-		h.forward = Vector3(-sin(a), 0, cos(a))
-		h.position = (h.centre as Vector3) + out * (far + at.x) + Vector3(0, at.y, 0)
+		var going := _going_round(h)
+		h.position = going[0]
+		h.forward = going[1]
+	for p in guards:
+		var going := _going_round(p.orbit)
+		p.position = going[0]
+		p.forward = going[1]
+		p.velocity = p.forward * PATROL_SPEED
+
+
+## Where a ship on guard is now, and which way it heads: [position, forward].
+func _going_round(h: Dictionary) -> Array:
+	var at: Vector3 = h.place
+	var far: float = h.round
+	var a := (_patrolled * PATROL_SPEED + at.z) / far
+	var out := Vector3(cos(a), 0, sin(a))
+	return [(h.centre as Vector3) + out * (far + at.x) + Vector3(0, at.y, 0), Vector3(-sin(a), 0, cos(a))]
 
 
 ## Two war fleets meet around `at`, lined up along `axis`: the attackers at one end
@@ -407,6 +478,7 @@ func open_battle(at: Vector3, axis: Vector3, cultures: Array, forces: Array = [[
 	close_battle()
 	leave()
 	hulls.clear()
+	guards.clear()
 	battle = true
 	war_at = at
 	fight = Battle.new(self, _rng.randi())
@@ -447,6 +519,9 @@ func shift_war(by: Vector3) -> void:
 		p.position += by
 	for p in allies + neutrals + pirates + wing:
 		p.home += by
+	for p in guards:
+		p.position += by
+		p.orbit.centre += by
 	for h: Dictionary in hulls + wrecks:
 		h.position += by
 		if h.has("centre"):
@@ -459,7 +534,7 @@ func hull_bounce(at: Vector3) -> Vector3:
 	var solid: Array = []      # [position, forward, half length, reach]
 	for h: Dictionary in hulls:
 		solid.append([h.position, h.forward, 60.0 * h.size, 17.0 * h.size])
-	for p in war_ships():
+	for p in war_ships() + guards:
 		if p.size > 0:
 			solid.append([p.position, p.forward, Battle.LENGTH[p.size] * 0.45, Battle.GIRTH[p.size]])
 	for w: Dictionary in wrecks:
@@ -600,6 +675,8 @@ func leave() -> void:
 	wrecks.clear()
 	hold_fire = false
 	civilians.clear()
+	# The guard is still on watch, but whatever was between you is over.
+	_calm()
 	convoy = null
 	ambush = 0
 	_gunship_due = false
@@ -716,7 +793,7 @@ func hit(p: Pirate, damage: float, at: Vector3, where: String, missile := false)
 		return
 	# For a big ship what counts is the hull you really took off it.
 	var had: float = p.parts["HULL"]
-	var gone := fight.damage(p, damage, at, -1, armour)
+	var gone := _reckoner(p).damage(p, damage, at, -1, armour)
 	p.by_you += had - p.parts["HULL"]
 	if gone != "":
 		say("%s DESTROYED" % gone, 2.0)
@@ -733,7 +810,7 @@ func aim(flight: Flight) -> Vector3:
 	var best_angle := ASSIST_ANGLE
 	# Never bends onto a bystander unless you have picked them yourself.
 	var marks: Array[Pirate] = pirates.duplicate()
-	if target != null and target.civil != null:
+	if target != null and (target.civil != null or target.navy >= 0):
 		marks.append(target)
 	for p in marks:
 		var spot := aim_point(p, flight.position) if p == target else p.position
@@ -809,6 +886,7 @@ func step(delta: float, flight: Flight, firing: bool, power: Array, rocks: Array
 		_fire(flight)
 
 	_war_step(delta, flight)
+	_guard_step(delta, flight)
 	_draw_fire()
 	for p in pirates:
 		if p.side == 0:
@@ -864,6 +942,7 @@ func _draw_fire() -> void:
 
 func _wing_target(p: Pirate, flight: Flight) -> Pirate:
 	var foes := pirates.filter(func(f: Pirate) -> bool: return f.alive() and (not f.patrol or not hold_fire))
+	foes.append_array(guards.filter(func(f: Pirate) -> bool: return f.charged))
 	if foes.is_empty():
 		return null
 	if wing_order == 0 and target != null and foes.has(target):
@@ -1043,7 +1122,7 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 				var at: Variant = Battle.touches(v, from, s.position)
 				if at != null:
 					var had: float = v.parts["HULL"]
-					fight.damage(v, s.damage, at, -1, 1.0, not s.heavy)
+					_reckoner(v).damage(v, s.damage, at, -1, 1.0, not s.heavy)
 					if s.wing:
 						v.by_you += had - v.parts["HULL"]
 					events.append(["spark", at, v])
@@ -1103,7 +1182,7 @@ func _struck(p: Pirate, damage: float) -> void:
 ## Shields soak damage first. A hit on guns or engines also dents the hull a little.
 func hurt(p: Pirate, damage: float, where: String) -> void:
 	if p.size > 0:
-		fight.damage(p, damage, p.position, BIG_PARTS.find(where) - 1)
+		_reckoner(p).damage(p, damage, p.position, BIG_PARTS.find(where) - 1)
 		return
 	var soaked := minf(p.shield, damage)
 	p.shield -= soaked
@@ -1133,7 +1212,8 @@ func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 		events.append(["shield_down", from])
 	if hull <= 0.0:
 		lost = RESPAWN_AFTER
-		_lost_to_patrol = patrolled() or raiding() or battle
+		_lost_to_patrol = patrolled() or raiding() or battle or guards.any(func(p: Pirate) -> bool: return p.charged)
+		_calm()
 		hold_fire = false
 		events.append(["lost", Vector3.ZERO])
 		pirates.clear()
@@ -1145,6 +1225,13 @@ func hurt_player(damage: float, from := Vector3.ZERO) -> void:
 
 
 func _bury() -> void:
+	for p in guards.duplicate():
+		if not p.alive():
+			events.append(["boom", p.position, p])
+			wrecks.append(_gunnery().wreck(p))
+			guards.erase(p)
+			if target == p:
+				target = null
 	for p in civilians.duplicate():
 		if not p.alive():
 			events.append(["boom", p.position, p])
