@@ -1,9 +1,11 @@
 ## Super cruise: the fast drive between places, and the autopilot that can fly it.
 ## No scene or input code here, so it can be tested and balanced alone.
 ##
-## There is no top speed. Throttle up and the ship keeps gaining, throttle in the
-## middle holds, throttle down brakes. The drive eases off by itself for whatever is
-## dead ahead, so nothing is ever flown into or through.
+## Throttle up and the ship keeps gaining, throttle in the middle holds, throttle
+## down brakes. Planets and stars pull: near one the drive cannot go fast, so a wide
+## way round pays. Coming up on a station the throttle sets how hard the drive
+## pushes in: at three quarters it arrives in about seven seconds and settles, any
+## harder and it cannot shed speed in time, flies past, and has to come round.
 class_name Cruise
 extends RefCounted
 
@@ -33,6 +35,19 @@ const POD_LOCK := 400.0
 const GATE_SPEED := 600.0
 const GATE_TAKE := 1500.0    ## how near the autopilot takes over, if the nose is on it
 
+## Arriving at a station, an outpost or a site.
+const SWEET := 0.75          ## the throttle that arrives cleanly
+const ARRIVE_SECONDS := 7.0  ## and the time to go that it holds
+const FAST_SECONDS := 4.0    ## the time to go that full throttle pushes for
+const SHED := 6.0            ## on the last stretch, speed is only lost e times in this many seconds
+const LAST := 20000.0        ## how long that stretch is
+const DROP_MAX := 600.0      ## any faster than this at the edge and you fly past
+
+## Gravity: this near a world or a sun, no faster than would climb its height, and a
+## tenth of its radius, in GRAVITY seconds. It fades out past WELL radii.
+const GRAVITY := 4.0
+const WELL := 30.0
+
 var system := StarSystem.new()
 var state := State.OFF
 var autopilot := false
@@ -41,6 +56,7 @@ var speed := 0.0
 var charge := 0.0            ## seconds left before the drive catches
 var doing := ""              ## "ACCELERATING", "HOLDING", "BRAKING", "SLOWING" or "GATE"
 var threading := false       ## the autopilot has the ship for the run through a ring
+var passing := ""            ## a place flown past too fast, until you are clear of it
 
 
 func centre(place: String) -> Vector3:
@@ -179,6 +195,7 @@ func stop() -> void:
 	speed = 0.0
 	doing = ""
 	threading = false
+	passing = ""
 
 
 ## Out of the far ring with the drive still running.
@@ -197,6 +214,30 @@ func carry_on(flight: Flight, course: String, steering: bool) -> void:
 	if steering:
 		flight.basis = Basis.looking_at((waypoint(flight.position, course) - flight.position).normalized())
 	flight.velocity = flight.forward() * speed
+
+
+## Whether a place can be flown past: the small ones. Worlds pull you up instead, and
+## a gate is flown through.
+func overshoots(place: String) -> bool:
+	if system.on_ground(place):
+		return false
+	return StarSystem.hangar(place) or StarSystem.outpost(place) or system.sites.has(place) or place == "distress"
+
+
+## Seconds to the edge of where you are going, at this speed.
+func seconds_to_go(at: Vector3) -> float:
+	return maxf(clear_of(target, at), 0.0) / maxf(speed, 1.0)
+
+
+## The fastest the pull of the worlds and suns round here allows.
+func gravity_limit(at: Vector3) -> float:
+	var limit := INF
+	for body: String in system.bodies():
+		var size := maxf(system.radius(body), 1.0)
+		var height := maxf(at.distance_to(centre(body)) - size, 0.0)
+		var out := height / (WELL * size)
+		limit = minf(limit, SLOW + (height + size * 0.1) / GRAVITY * (1.0 + out * out))
+	return limit
 
 
 func is_gate(place: String) -> bool:
@@ -226,7 +267,8 @@ static func time_for(left: float, from: float) -> float:
 	return RAMP * log((peak + floor_speed) / (from + floor_speed)) + cruising_time + APPROACH * log(peak / SLOW)
 
 
-## Call once per frame. Returns "" , "engaged", "arrived" or "through" (a gate).
+## Call once per frame. Returns "" , "engaged", "arrived", "through" (a gate) or
+## "overshot".
 ## While it is only charging, the ship still flies the ordinary way.
 func step(delta: float, flight: Flight) -> String:
 	if state == State.SPOOL:
@@ -258,8 +300,22 @@ func step(delta: float, flight: Flight) -> String:
 	flight.velocity = flight.forward() * speed
 	flight.position += flight.velocity * delta
 
-	# However fast, a place is never flown through: stop where its lock begins.
+	# The miss is over once you are well clear, or slow enough to stop there after all.
+	if passing != "" and (not places().has(passing) or speed <= DROP_MAX \
+			or clear_of(passing, flight.position) > 1000.0 and flight.forward().dot(centre(passing) - flight.position) < 0.0):
+		passing = ""
+	# Too fast where you were going: straight past it.
+	if passing == "" and places().has(target) and overshoots(target) and speed > DROP_MAX:
+		var by := Geometry3D.get_closest_point_to_segment(centre(target), before, flight.position)
+		if clear_of(target, by) < 0.0 and clear_of(target, before) >= 0.0 \
+				and flight.forward().dot(centre(target) - before) > 0.0:
+			passing = target
+			return "overshot"
+
+	# Otherwise a place is never flown through: stop where its lock begins.
 	for place in places():
+		if place == passing:
+			continue
 		# Only the one you are making for stops you, of the towns: you pass over the rest.
 		if system.on_ground(place) and place != target:
 			continue
@@ -317,15 +373,17 @@ func _pace(place: String, distance: float) -> float:
 
 func _throttle(delta: float, flight: Flight, off_course: float) -> void:
 	var gain := ACCEL * flight.boost + speed / RAMP
-	var limit := minf(_ahead(flight), TOP)
+	var limit := minf(minf(_ahead(flight), gravity_limit(flight.position)), TOP)
 	var wanted := speed
 	var rate := gain
 	if autopilot:
-		wanted = minf(_pace(target, flight.position.distance_to(approach(target, flight.position))), TOP)
+		wanted = TOP if overshoots(target) else minf(_pace(target, flight.position.distance_to(approach(target, flight.position))), TOP)
 		# Gently near a station, and slowly enough to swing round when pointing the wrong way.
 		for station: String in system.calls().filter(func(n: String) -> bool: return not system.on_ground(n) or n == target):
 			# A ring already behind you, the one you just came out of, holds nothing back.
 			if is_gate(station) and station != target and flight.forward().dot(centre(station) - flight.position) < 0.0:
+				continue
+			if station == passing or station == target and overshoots(station):
 				continue
 			wanted = minf(wanted, _pace(station, clear_of(station, flight.position)))
 		if off_course > 0.05:
@@ -347,6 +405,28 @@ func _throttle(delta: float, flight: Flight, off_course: float) -> void:
 		if limit < speed:
 			rate = maxf(BRAKE * 2.0, speed)
 			doing = "SLOWING"
+	# Where you are going, the throttle says how hard to push in, and the drive can only
+	# shed speed so fast.
+	if places().has(target) and overshoots(target) and passing != target \
+			and (autopilot or _heading_for(flight, target)):
+		var left := maxf(clear_of(target, flight.position), 0.0)
+		# The autopilot comes in briskly and holds the seven seconds for the end of it.
+		var seconds := ARRIVE_SECONDS if left < LAST * 5.0 else APPROACH
+		if not autopilot:
+			seconds = lerpf(ARRIVE_SECONDS, FAST_SECONDS, clampf((flight.throttle - SWEET) / (1.0 - SWEET), 0.0, 1.0))
+		var soft := SLOW + left / seconds
+		if wanted > soft:
+			wanted = soft
+			if soft < speed:
+				rate = maxf(BRAKE * 2.0, speed)
+				doing = "SLOWING"
+		# On the last stretch no throttle stops you dead either.
+		if wanted < speed and left < LAST and limit >= speed:
+			rate = minf(rate, speed / SHED + 100.0)
+	# Just gone by: the drive gains nothing until you are clear, so the way round is short.
+	if passing != "":
+		wanted = minf(wanted, DROP_MAX if autopilot else speed)
+		rate = maxf(rate, speed / SHED + 100.0)
 	speed = move_toward(speed, wanted, rate * delta)
 
 
@@ -355,12 +435,25 @@ static func _stopping(distance: float) -> float:
 	return SLOW + maxf(distance, 0.0) / APPROACH
 
 
+## Whether the nose is on a place, or near enough that the ship would run into it.
+func _heading_for(flight: Flight, place: String) -> bool:
+	var to := centre(place) - flight.position
+	var along := to.dot(flight.forward())
+	var angle := flight.forward().angle_to(to)
+	# Close in, a nose anywhere near it counts: the way in to a door is not at its middle.
+	return along > 0.0 and (angle < 0.2 or to.length() < LAST * 2.0 and angle < 1.0 \
+			or (to - flight.forward() * along).length() < lock_of(place))
+
+
 ## The speed limit set by whatever lies ahead. Open space has none.
 func _ahead(flight: Flight) -> float:
 	var limit := INF
 	var forward := flight.forward()
 	for place in places():
 		if system.on_ground(place) and place != target:
+			continue
+		# Where you are going has its own rule, and what you have just missed has none.
+		if place == passing or place == target and overshoots(place):
 			continue
 		var to := centre(place) - flight.position
 		var along := to.dot(forward)

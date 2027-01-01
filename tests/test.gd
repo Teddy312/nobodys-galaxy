@@ -300,6 +300,7 @@ func _run_all() -> void:
 	await _test_travel(main)
 	await _test_cruise(main, c)
 	await _test_through(main, c)
+	await _test_overshoot(main)
 	await _test_debug(main, c)
 	await _test_history(main, c)
 	_test_fixed_stars()
@@ -2155,12 +2156,14 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	check(main.cruise.speed < held - 5000.0, "throttle down brakes")
 	c.release(2)
 
-	# By hand, a station in the way slows the drive and stops it rather than being flown through.
+	# By hand at the three quarter mark, the drive comes in and stops at the station.
 	_home(main)
 	_free_at(main, main.docking.mouth() + Vector3(0, 0, -200000), main.docking.mouth())
 	main.economy.port = "picket"
 	main.cruise.engage(main.flight, "kestrel")
-	took = _cruise_for(main, 200.0)
+	_cruise_for(main, 4.0)
+	main.flight.throttle = Cruise.SWEET
+	took = _cruise_for(main, 300.0)
 	check(absf(main.cruise.clear_of("kestrel", main.flight.position)) < 5.0, "flying by hand, the drive stops at the station (%.0fs)" % took)
 
 	# The same for every kind of world, from a long way out at full throttle.
@@ -2856,6 +2859,54 @@ func _test_through(main: Node, c: Controls) -> void:
 	for i in int(Main.JUMP_TIME * 60) + 2:
 		main._physics_process(1.0 / 60.0)
 	check(main.economy.system == to and not main.cruise.active(), "out of super cruise at the other star")
+
+
+## Coming in Elite's way: three quarters throttle arrives, flat out flies past.
+func _test_overshoot(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	_home(main)
+	main.docking.traffic.ships.clear()
+	var cruise: Cruise = main.cruise
+	for throttle: float in [Cruise.SWEET, 1.0]:
+		var door: Vector3 = cruise.centre("kestrel")
+		_free_at(main, door + Vector3(0, 0, -200000), door)
+		main._shift(main.docking.system.reframe("kestrel"))
+		_free_at(main, cruise.centre("kestrel") + Vector3(0, 0, -200000), cruise.centre("kestrel"))
+		cruise.stop()
+		cruise.engage(main.flight, "kestrel")
+		cruise.target = "kestrel"
+		var missed := 0.0
+		for i in 60 * 400:
+			if cruise.cruising():
+				main.flight.throttle = throttle
+				if cruise.passing == "" and missed == 0.0:
+					main.flight.basis = Basis.looking_at(cruise.centre("kestrel") - main.flight.position)
+			main._physics_process(1.0 / 60.0)
+			main.combat.countdown = -1.0
+			if cruise.passing == "kestrel" and missed == 0.0:
+				missed = cruise.speed
+			if not cruise.active() or missed > 0.0:
+				break
+		if throttle == Cruise.SWEET:
+			check(missed == 0.0 and not cruise.active() and absf(cruise.clear_of("kestrel", main.flight.position)) < 5.0, "three quarters throttle arrives cleanly")
+		else:
+			check(missed > Cruise.DROP_MAX and missed < 5000.0 and cruise.cruising(), "full throttle flies past (%d m/s)" % roundi(missed))
+	# Slowing down after a miss, you can still come round and stop.
+	for i in 60 * 300:
+		if not cruise.active():
+			break
+		main.flight.throttle = 0.5 if cruise.speed < Cruise.DROP_MAX else 0.2
+		main.flight.basis = Basis.looking_at(cruise.centre("kestrel") - main.flight.position)
+		main._physics_process(1.0 / 60.0)
+		main.combat.countdown = -1.0
+	check(not cruise.active(), "and you can come round and arrive")
+	# Gravity: slow beside a world, free far from it.
+	var body: String = main.docking.system.bodies().filter(func(b: String) -> bool: return b != "sun")[0]
+	var radius: float = main.docking.system.radius(body)
+	var near: float = cruise.gravity_limit(cruise.centre(body) + Vector3(radius * 1.1, 0, 0))
+	var wide: float = cruise.gravity_limit(cruise.centre(body) + Vector3(radius * 20.0, 0, 0))
+	check(near < wide / 20.0, "a world holds the drive down beside it (%d, %d m/s)" % [roundi(near), roundi(wide)])
 
 
 func _jump(main: Node, by_gate: bool) -> void:

@@ -1930,6 +1930,11 @@ func _physics_process(delta: float) -> void:
 		sound.play("launch")
 		controls.damage.shake(3.0)
 		Input.vibrate_handheld(80)
+	elif drive == "overshot":
+		combat.say("OVERSHOT. COME ROUND", 4.0)
+		sound.play("warning")
+		controls.damage.shake(3.0)
+		Input.vibrate_handheld(120)
 	elif drive == "through":
 		_reached(cruise.target)
 		start_jump(true, int(cruise.target.get_slice(":", 1)))
