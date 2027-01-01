@@ -7,6 +7,13 @@ signal closed
 signal picked(job: Economy.Job)
 
 const CARD := 150.0
+const DRAG := 8.0              ## a finger that moves further than this is scrolling
+const FOOT := 696.0            ## the list ends here, above the note and CLOSE
+
+var scroll := 0.0
+var _down: Variant = null      ## where a finger came down on the list
+var _from := 0.0
+var _dragged := false
 
 var game: Main
 var shown := false
@@ -37,7 +44,11 @@ func button_rect() -> Rect2:
 
 
 func card_rect(i: int) -> Rect2:
-	return Rect2(10, _top() + 52 + i * CARD, 340, CARD - 8.0)
+	return Rect2(10, _top() + 52 + i * CARD - scroll, 340, CARD - 8.0)
+
+
+func longest_scroll() -> float:
+	return maxf(game.economy.jobs.size() * CARD - 8.0 - (FOOT - _top() - 52.0), 0.0)
 
 
 func gps_rect(i: int) -> Rect2:
@@ -58,6 +69,8 @@ func _button_shown() -> bool:
 func open() -> void:
 	shown = true
 	note = ""
+	scroll = 0.0
+	_down = null
 	opened.emit()
 	queue_redraw()
 
@@ -71,13 +84,44 @@ func close() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch and event.pressed:
+	if event is InputEventScreenTouch:
 		var at: Vector2 = (make_input_local(event).position - art_origin()) / art_scale()
-		if shown or (_button_shown() and button_rect().grow(4).has_point(at)):
-			press(at)
+		if event.pressed:
+			if shown:
+				drag_start(at)
+			elif _button_shown() and button_rect().grow(4).has_point(at):
+				press(at)
+			else:
+				return
+			get_viewport().set_input_as_handled()
+		elif shown:
+			drag_end(at)
 			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag and shown:
+		drag_to((make_input_local(event).position - art_origin()) / art_scale())
 		get_viewport().set_input_as_handled()
+
+
+## A finger on the list either scrolls it or, lifted where it landed, presses what is there.
+func drag_start(art: Vector2) -> void:
+	_down = art
+	_from = scroll
+	_dragged = false
+
+
+func drag_to(art: Vector2) -> void:
+	if _down == null:
+		return
+	_dragged = _dragged or art.distance_to(_down) > DRAG
+	if _dragged:
+		scroll = clampf(_from + (_down as Vector2).y - art.y, 0.0, longest_scroll())
+		queue_redraw()
+
+
+func drag_end(art: Vector2) -> void:
+	if _down != null and not _dragged:
+		press(art)
+	_down = null
 
 
 func press(art: Vector2) -> void:
@@ -91,7 +135,7 @@ func press(art: Vector2) -> void:
 		return
 	var jobs := game.economy.jobs
 	for i in jobs.size():
-		if gps_rect(i).grow(4).has_point(art) and not hand_in_here(jobs[i]):
+		if art.y < FOOT and art.y > _top() + 46.0 and gps_rect(i).grow(4).has_point(art) and not hand_in_here(jobs[i]):
 			picked.emit(jobs[i])
 			note = "GPS SET." if game.economy.gps_on(jobs[i]) else "OUT OF REACH FROM HERE."
 			queue_redraw()
@@ -168,8 +212,7 @@ func _draw() -> void:
 	var top := -art_origin().y / s
 	draw_rect(Rect2(0, minf(top, 0.0), 360, 780 - minf(top, 0.0)), Color(0.015, 0.025, 0.07, 0.98))
 	var jobs := game.economy.jobs
-	Pixel.centred(self, Vector2(180, _top() + 20), "YOUR JOBS", 2, Holo.LIGHT)
-	Pixel.centred(self, Vector2(180, _top() + 38), "%d OF %d TAKEN" % [jobs.size(), Economy.MAX_JOBS], 1, Holo.BLUE)
+	scroll = clampf(scroll, 0.0, longest_scroll())
 	if jobs.is_empty():
 		Pixel.centred(self, Vector2(180, _top() + 90), "NO JOBS YET.", 2, Holo.CREAM)
 	for i in jobs.size():
@@ -195,6 +238,16 @@ func _draw() -> void:
 		Pixel.plate(self, button, Holo.GLASS, Holo.ORANGE if led else Holo.DIM if here else Holo.BLUE, Holo.INK)
 		Pixel.centred(self, button.get_center(), "HAND IN HERE" if here else "GPS SET" if led else "SET GPS", 1,
 			Holo.ORANGE if led else Holo.DIM if here else Holo.LIGHT)
+	var behind := Color(0.015, 0.025, 0.07)
+	draw_rect(Rect2(0, minf(top, 0.0), 360, _top() + 48.0 - minf(top, 0.0)), behind)
+	draw_rect(Rect2(0, FOOT, 360, 780.0 - FOOT), behind)
+	Pixel.centred(self, Vector2(180, _top() + 20), "YOUR JOBS", 2, Holo.LIGHT)
+	Pixel.centred(self, Vector2(180, _top() + 38), "%d TAKEN" % jobs.size(), 1, Holo.BLUE)
+	var longest := longest_scroll()
+	if longest > 0.0:
+		var room := FOOT - _top() - 52.0
+		var bar := room * room / (room + longest)
+		draw_rect(Rect2(354, _top() + 52.0 + (room - bar) * scroll / longest, 3, bar), Holo.BLUE)
 	Pixel.centred(self, Vector2(180, 704), note, 1, Holo.CYAN)
 	Pixel.plate(self, close_rect(), Holo.GLASS, Holo.BLUE, Holo.INK)
 	Pixel.centred(self, close_rect().get_center(), "CLOSE", 2, Holo.LIGHT)

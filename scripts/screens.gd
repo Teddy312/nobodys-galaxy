@@ -280,7 +280,9 @@ static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, spac
 				elif job.size > 0:
 					tag += " %d" % job.size
 				rows.append([tag, Holo.CYAN])
-			_lines(on, rows.slice(0, 8))
+			if rows.size() > 8:
+				rows = rows.slice(0, 7) + [["+%d MORE" % (rows.size() - 7), Holo.BLUE]]
+			_lines(on, rows)
 		"FLEET":
 			var rows := [["> THIS SHIP", Holo.CREAM]]
 			for ship: Market.Ship in economy.market.own_ships():
