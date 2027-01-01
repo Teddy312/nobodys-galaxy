@@ -704,6 +704,7 @@ func _dress_system() -> void:
 	_update_war()
 	_sync_port(true)
 	_show_fleets()
+	space.mining.clear()
 	space.sky.nebulae(atlas.at(economy.system))
 	if docking.system.hole:
 		space.sky.hole(BlackHoles.glows(economy.system), economy.system - BlackHoles.ID)
@@ -1988,6 +1989,7 @@ func _physics_process(delta: float) -> void:
 		if jumping <= 0.0:
 			_come_out()
 		combat.fade_message(delta)
+		_stop_mining(delta)
 		sound.engine(true, 1.6, 1.0, false)
 		controls.sway.tick(delta, flight.basis)
 		space.advance(flight, delta)
@@ -1999,6 +2001,7 @@ func _physics_process(delta: float) -> void:
 	if docking.phase != Docking.Phase.FREE:
 		stop_charging()
 		docking.land = space.landfall
+		_stop_mining(delta)
 		_station_step(delta)
 		# Coming in and leaving, the station turns the ship; parked, all is still.
 		if docking.phase == Docking.Phase.PARKED:
@@ -2076,6 +2079,7 @@ func _physics_process(delta: float) -> void:
 			controls.damage.shake(5.0)
 			economy.jolt()
 		controls.flash = 1.0
+	_mine(delta)
 	if docking.inside:
 		cruise.stop()
 		# No fighting indoors, and pirates do not follow you in.
@@ -2129,6 +2133,53 @@ func _physics_process(delta: float) -> void:
 	space.camera.transform.basis *= controls.damage.camera_shake()
 	controls.flash = maxf(controls.flash - delta * 2.5, 0.0)
 	_redraw_cockpit()
+
+
+## Cutting and scooping among the rocks of a belt or a ring.
+func _mine(delta: float) -> void:
+	var where := {} if docking.inside or space.landfall.active() \
+		else Mining.field(docking.system, flight.position, cruise.cruising())
+	var mining := space.mining
+	var hot := mining.overheated
+	for event: String in mining.step(delta, flight, economy, where, controls.lasing and controls.mine_shown()):
+		match event.get_slice(":", 0):
+			"struck":
+				if controls.flash <= 0.0:
+					Input.vibrate_handheld(60)
+					sound.play("bump")
+					controls.damage.shake(5.0)
+					economy.jolt()
+				controls.flash = 1.0
+			"found":
+				combat.say("%d RICH ROCKS" % mining.rich().size(), 3.0)
+				sound.play("target")
+			"cut":
+				sound.play("spark")
+			"spent":
+				combat.say("THAT VEIN IS CUT OUT", 2.0)
+			"overheated":
+				combat.say("LASER OVERHEATED", 2.5)
+				sound.play("warning")
+				controls.damage.shake(3.0)
+				Input.vibrate_handheld(80)
+			"got":
+				var good := int(event.get_slice(":", 1))
+				combat.say("+1 %s  HOLD %d/%d" % [Economy.GOODS[good][0], economy.used(), economy.hold()], 1.5)
+				sound.play("scoop")
+				save()
+			"full":
+				if combat.message == "":
+					combat.say("YOUR HOLD IS FULL", 2.0)
+					sound.play("deny")
+	if hot and not mining.overheated and mining.active:
+		sound.play("click")
+	sound.laser(mining.cutting and not controls.tuning_open, mining.heat)
+
+
+## Docked, jumping or otherwise away from it all: the rocks are left behind.
+func _stop_mining(delta: float) -> void:
+	space.mining.step(delta, flight, economy, {}, false)
+	sound.laser(false)
 
 
 ## Near a solid world the ship goes round with it, and its ground is what stops you.

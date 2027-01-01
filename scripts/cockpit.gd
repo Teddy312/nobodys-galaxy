@@ -32,6 +32,9 @@ const JUMP_HIT := Rect2(206, 378, 80, 22)
 ## In super cruise the autopilot has that place, so the drive's button sits under the two.
 const CRUISE_JUMP_HIT := Rect2(140, 404, 80, 22)
 
+## Picks out the rich rocks, among rocks worth mining.
+const SCAN_HIT := Rect2(140, 404, 80, 22)
+
 const THROTTLE_LOW := Vector2(57, 766)
 const THROTTLE_HIGH := Vector2(57, 698)
 const THROTTLE_HIT := Rect2(16, 676, 88, 104)

@@ -10,7 +10,7 @@ const LEVELS := {
 	"gun": 0.35, "enemy_gun": 0.5, "missile": 0.7, "spark": 0.45, "blast": 0.8, "boom": 1.0,
 	"shield_hit": 0.8, "hull_hit": 1.0, "shield_down": 0.7, "lost": 1.0, "alarm": 0.6, "warning": 0.7,
 	"click": 0.7, "arm": 0.7, "disarm": 0.7, "target": 0.6, "cleared": 0.7, "deny": 0.7,
-	"bump": 0.9, "dock": 0.8, "launch": 0.8, "repair": 0.7,
+	"bump": 0.9, "dock": 0.8, "launch": 0.8, "repair": 0.7, "scan": 0.7, "scoop": 0.7,
 }
 ## The shortest time between two of the same effect, so rapid fire doesn't pile up.
 const GAPS := {"gun": 0.09, "enemy_gun": 0.08, "spark": 0.07, "bump": 0.25, "shield_hit": 0.08,
@@ -26,6 +26,7 @@ var _voices: Array[AudioStreamPlayer] = []
 var _next := 0
 var _engine: AudioStreamPlayer
 var _drift: AudioStreamPlayer
+var _laser: AudioStreamPlayer
 var _music := {}            ## mood -> player
 var _mix := {}              ## mood -> 0 to 1
 var _last := {}             ## effect name -> when it last played
@@ -43,6 +44,7 @@ func _ready() -> void:
 		_voices.append(voice)
 	_engine = _loop("engine")
 	_drift = _loop("drift")
+	_laser = _loop("laser")
 	for name in ["flight", "fight", "hangar"]:
 		_music[name] = _loop("music_" + name)
 		_mix[name] = 0.0
@@ -86,6 +88,12 @@ func engine(running: bool, speed: float, throttle: float, drifting: bool) -> voi
 	_level(_engine, (0.10 + 0.22 * throttle) * effects_volume if running else 0.0)
 	_engine.pitch_scale = 0.7 + 0.8 * clampf(speed, 0.0, 1.5)
 	_level(_drift, 0.3 * clampf(speed, 0.0, 1.0) * effects_volume if running and drifting else 0.0)
+
+
+## The mining laser hums while it cuts, higher the hotter it runs.
+func laser(on: bool, heat := 0.0) -> void:
+	_level(_laser, 0.28 * effects_volume if on else 0.0)
+	_laser.pitch_scale = 0.9 + 0.5 * heat
 
 
 func _level(player: AudioStreamPlayer, volume: float) -> void:

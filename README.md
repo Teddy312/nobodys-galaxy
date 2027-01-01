@@ -77,6 +77,17 @@ paid, upgrade.
 - Every ship you see flying is a real one: it is solid, stops shots, shows on the
   radar, and only comes or goes by lighting its drive far out from the station.
 
+## Mining
+
+- Fly to an asteroid belt or into a planet's ring, with the guns away, and tap SCAN.
+  The rich rocks light up: orange for ore, violet for crystals.
+- Hold LASER with the crosshair on the ring round a vein. It heats as it cuts, cuts
+  faster past the line, and stops if it overheats, spoiling a piece.
+- Pieces break off and float. Fly up close to scoop them into the hold, and sell
+  them at a station.
+- The starting system has no belt; there is one a gate away.
+- The rules are in `scripts/mining.gd`.
+
 ## Other ships and the law
 
 - Tap any ship outside the station to see who it is. Tap it again to let it go.

@@ -269,6 +269,16 @@ def music_hangar():
     save("music_hangar", m.render(), 0.6)
 
 
+def mining():
+    """Made after everything else, so the noise in the older files stays as it was."""
+    s = t(2.0)
+    buzz = 0.5 * np.sign(np.sin(2 * np.pi * 110 * s)) + 0.35 * np.sin(2 * np.pi * 331 * s)
+    buzz = buzz * (0.75 + 0.25 * np.sin(2 * np.pi * 14 * s))
+    save("laser", crush(low(np.concatenate([buzz, buzz]), 1600)[len(buzz):] + 0.18 * loop_noise(2.0, 3000, 1)[: len(buzz)], 6, 2), 0.6)
+    save("scan", crush(mix(*[(i * 0.16, env(sweep(420, 1680, 0.22, "tri"), decay=3)) for i in range(3)]), 7, 1), 0.55)
+    save("scoop", crush(mix(blip(392, 0.06, "tri"), (0.05, blip(784, 0.09, "tri"))), 7, 1), 0.5)
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     effects()
@@ -276,5 +286,6 @@ if __name__ == "__main__":
     music_flight()
     music_fight()
     music_hangar()
+    mining()
     total = sum(p.stat().st_size for p in OUT.glob("*.wav"))
     print("%d files, %.1f MB" % (len(list(OUT.glob("*.wav"))), total / 1e6))
