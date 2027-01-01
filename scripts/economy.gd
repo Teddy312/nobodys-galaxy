@@ -190,6 +190,10 @@ var goal_place := ""             ## and the place
 var follow := -1                 ## the ship of yours the GPS is keeping up with
 var wing_order := 1              ## what your wing does: 0 attack, 1 defend, 2 hold
 var notes: Array[String] = []   ## things to tell the player
+var charts := {}                  ## system -> {"best": [worlds], "done": [worlds]} once you have scanned it
+var data: Array = []              ## survey data aboard: {"system", "what", "pay", "first"}
+var firsts := {}                  ## system -> the name it is charted under, once you sold it first
+var pilot := ""                   ## the name that goes on the charts
 var law := Law.new()
 var yard := Shipyard.new()     ## the ships you own
 var war := 0.0                  ## 1 where war fleets are, 0.5 where the owner is at war
@@ -1000,6 +1004,24 @@ func sell_loot(i: int) -> int:
 	return paid
 
 
+func data_value() -> int:
+	var total := 0
+	for row: Dictionary in data:
+		total += int(row.pay)
+	return total
+
+
+## Hands the survey data over. Returns what it paid.
+func sell_data() -> int:
+	var paid := data_value()
+	credits += paid
+	for row: Dictionary in data:
+		if row.first:
+			firsts[row.system] = pilot
+	data.clear()
+	return paid
+
+
 ## Arriving somewhere. Nothing is paid until you turn a job in.
 func arrive(at: String) -> Array[String]:
 	port = at
@@ -1095,6 +1117,10 @@ func pay(amount: int) -> int:
 func lose_ship() -> void:
 	cargo.fill(0)
 	loot.clear()
+	# What was never handed in can be gathered again.
+	for row: Dictionary in data:
+		charts.erase(row.system)
+	data.clear()
 	_drop_loaded()
 	credits -= credits / 10
 
@@ -1259,6 +1285,10 @@ func save(path := SAVE_PATH) -> void:
 	cfg.set_value("galaxy", "stripped", stripped)
 	cfg.set_value("galaxy", "surveyed", surveyed)
 	cfg.set_value("galaxy", "visited", visited)
+	cfg.set_value("galaxy", "charts", charts)
+	cfg.set_value("galaxy", "firsts", firsts)
+	cfg.set_value("ship", "data", data)
+	cfg.set_value("ship", "pilot", pilot)
 	cfg.set_value("galaxy", "goal_place", goal_place)
 	cfg.set_value("galaxy", "follow", follow)
 	cfg.set_value("ship", "wing_order", wing_order)
@@ -1298,6 +1328,10 @@ func load_save(path := SAVE_PATH) -> bool:
 	stripped = cfg.get_value("galaxy", "stripped", {})
 	surveyed = cfg.get_value("galaxy", "surveyed", {})
 	visited = cfg.get_value("galaxy", "visited", {})
+	charts = cfg.get_value("galaxy", "charts", {})
+	firsts = cfg.get_value("galaxy", "firsts", {})
+	data = cfg.get_value("ship", "data", [])
+	pilot = cfg.get_value("ship", "pilot", "")
 	# A save from before this was kept: you have at least been where you are.
 	if system >= 0:
 		visited[system] = true
