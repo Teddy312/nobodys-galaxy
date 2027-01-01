@@ -192,7 +192,7 @@ func sync(rows: Array, instant := false) -> void:
 			if row.phase == "out":
 				continue
 			# A miner is a freighter to look at, a trader a freighter or a hauler.
-			var kind: int = 2 if row.job == Market.Job.MINER else 2 + row.id % 2
+			var kind: int = row.get("kind", 2 if row.job == Market.Job.MINER else 2 + row.id % 2)
 			for other in ships:
 				if other.id < 0 and other.state == State.AWAY and (ship == null or other.kind == kind):
 					ship = other

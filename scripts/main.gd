@@ -156,6 +156,7 @@ func _ready() -> void:
 	hangar.gps_asked.connect(set_job_gps)
 	hangar.build_asked.connect(company_list.start_placing)
 	hangar.modules_asked.connect(company_list.show_modules)
+	hangar.orders_asked.connect(company_list.show_orders)
 	hangar.star_asked.connect(func(id: int) -> void:
 		star_map.open(economy.system, economy.course)
 		star_map.show_star(id))
