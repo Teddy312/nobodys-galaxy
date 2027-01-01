@@ -1302,6 +1302,29 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	e.credits = 20000
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("SHIPYARD")))
 	check(h.page == "SHIPYARD" and page.view == "list", "the station has a shipyard")
+	check(StationMenu.BUTTONS.find("COMPANY") < 0, "the station menu has no COMPANY button")
+	h.scroll = 0.0
+	var had_ordered: int = e.market.own_builds().size() + e.market.own_ships().size()
+	tap_list.call(row_of.call("crew", Market.Job.MINER).get_center())
+	check(e.market.own_builds().size() + e.market.own_ships().size() == had_ordered + 1
+		and e.credits == 20000 - Industry.MINER_PRICE, "a miner and captain are ordered at the shipyard (%s)" % h.note)
+	e.credits = 20000
+	h.note = ""
+	# A second station is no hub: it sells ships only if it builds hulls.
+	var hub_port := e.port
+	e.port = "kestrel2"
+	var second: Market.Place = e.market.place(e.system, "kestrel2")
+	if second != null:
+		var works := second.works.duplicate()
+		second.works.clear()
+		check(not h.has_shipyard(), "a plain station has no shipyard")
+		second.works.append(7)
+		check(h.has_shipyard(), "a station with a hull yard has one")
+		second.works = works
+	e.port = "picket"
+	check(not h.has_shipyard(), "an outpost has no shipyard")
+	e.port = hub_port
+	check(h.has_shipyard(), "a hub has one")
 	tap_list.call(row_of.call("hull", 0).get_center())
 	check(page.view == "fit" and page.fit == Shipyard.STANDARD, "a hull opens at the standard fit")
 	tap.call(ShipyardPage.preset_rect(0))

@@ -8,6 +8,7 @@ const BUILD_HIT := Rect2(20, 622, 320, 40)
 const MORE_HIT := Rect2(20, 590, 320, 30)     ## back to the hulls from the slips
 const HULL_ROW := 53.0
 const SHIP_ROW := 54.0
+const CREW_ROW := 28.0                        ## a miner or trader with a captain
 const OPEN_ROW := 168.0                       ## a ship of yours, tapped
 
 var menu: StationMenu
@@ -91,6 +92,10 @@ func rows() -> Array:
 	var waiting := _here_slips()
 	if not waiting.is_empty():
 		out.append({"slips": waiting.size()})
+	var e := menu.economy
+	out.append({"heading": "WITH A CAPTAIN  %d/%d" % [e.market.own_ships().size() + e.market.own_builds().size(), e.ships_most()]})
+	out.append({"crew": Market.Job.MINER, "text": "MINER AND CAPTAIN", "price": Industry.MINER_PRICE})
+	out.append({"crew": Market.Job.FREIGHTER, "text": "TRADER AND CAPTAIN", "price": Industry.TRADER_PRICE})
 	var size := -1
 	for i in Shipyard.HULLS.size():
 		if Shipyard.HULLS[i].size != size:
@@ -103,6 +108,8 @@ func rows() -> Array:
 func height(row: Dictionary) -> float:
 	if row.has("hull"):
 		return HULL_ROW
+	if row.has("crew"):
+		return CREW_ROW
 	if row.has("slips"):
 		return 34.0
 	if row.has("heading"):
@@ -180,6 +187,11 @@ func draw_row(on: CanvasItem, row: Dictionary, r: Rect2) -> void:
 		on.draw_rect(Rect2(r.position.x, r.end.y - 2, r.size.x - 6, 1), Holo.DIM)
 	elif row.has("slips"):
 		_button(on, box, "ON THE SLIPS HERE: %d" % row.slips, Holo.ORANGE, Holo.ORANGE)
+	elif row.has("crew"):
+		var can: bool = menu.economy.credits >= row.price
+		_box(on, box, Holo.BLUE if can else Holo.DIM)
+		_say(on, box.position.x + 8, box.position.y + 9, row.text, Holo.LIGHT if can else Holo.DIM)
+		_right(on, box.end.x - 8, box.position.y + 9, "%d CR" % row.price, Holo.GREEN if can else Holo.RED)
 	elif row.has("hull"):
 		var n: int = row.hull
 		var data: Dictionary = Shipyard.HULLS[n]
@@ -242,6 +254,12 @@ func tap_row(row: Dictionary, r: Rect2, art: Vector2) -> void:
 		menu.sound.play("click")
 		view = "slips"
 		menu.note = ""
+	elif row.has("crew"):
+		var no := e.buy_ship(row.crew)
+		menu.note = no if no != "" else "ORDERED."
+		menu.sound.play("deny" if no != "" else "repair")
+		if no == "":
+			menu.changed.emit()
 	elif row.has("hull"):
 		if not Shipyard.open_to(row.hull, standing()):
 			menu.sound.play("deny")
@@ -282,7 +300,8 @@ func draw() -> void:
 		return
 	match view:
 		"list":
-			menu._write(22, 270, "%s HULLS" % Faction.NAMES[faction()].to_upper(), Holo.BLUE)
+			menu._write(22, 270, menu.note if menu.note != "" else "%s HULLS" % Faction.NAMES[faction()].to_upper(),
+				Holo.CYAN if menu.note != "" else Holo.BLUE)
 		"fit":
 			_draw_fit(Shipyard.PRESET_NAMES.size())
 		"slot":
