@@ -1688,13 +1688,13 @@ func _test_jobs(main: Node, c: Controls) -> void:
 	e.jobs.clear()
 	main.dock("kestrel")
 
-	var named := e.boards["kestrel"].filter(func(j: Economy.Job) -> bool: return j.target != "") as Array
+	var named := e.boards["kestrel"].filter(func(j: Economy.Job) -> bool: return j.kind == "SCAN" or j.kind == "FETCH") as Array
 	check(named.all(func(j: Economy.Job) -> bool: return j.target_name == StarSystem.NAMES[j.target]), "jobs name real worlds")
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("JOB BOARD")))
 	var headings := h.job_rows().filter(func(r: Dictionary) -> bool: return r.has("heading")).map(func(r: Dictionary) -> String: return r.heading)
 	# A war near the new galaxy's home adds the fleets' own offers above.
 	headings.erase("WAR FLEETS")
-	check(headings == ["COURIER", "HUNTING", "SCANNING", "RETRIEVAL"], "jobs are listed by sort")
+	check(headings == ["COURIER", "HUNTING", "SCANNING", "RETRIEVAL", "MINING", "EXPLORING"], "jobs are listed by sort")
 	var from := h.to_canvas(StationMenu.LIST.get_center())
 	h.press(from)
 	h.drag(from + Vector2(0, -200) * h.art_scale())
@@ -1802,7 +1802,8 @@ func _test_job_list(main: Node, c: Controls) -> void:
 	var home: int = e.system
 	var by_kind := {}
 	for i in e.boards["kestrel"].size():
-		by_kind[(e.boards["kestrel"][i] as Economy.Job).kind] = i
+		if not e.locked(e.boards["kestrel"][i]):
+			by_kind[(e.boards["kestrel"][i] as Economy.Job).kind] = i
 	e.take(by_kind["HAUL"])
 	e.take(by_kind["FETCH"])
 	var haul: Economy.Job = e.jobs[0]
