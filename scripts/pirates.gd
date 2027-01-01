@@ -24,6 +24,11 @@ class Band:
 	var move_at := 0.0           ## by the market's clock
 	var due: Array = []          ## [when, number] of ships the den is replacing
 
+	## The bigger bands out of the dens have a gunship with them. The gang at home,
+	## which a new pilot meets, does not.
+	func has_gunship() -> bool:
+		return den >= 0 and most >= 3 and ships.size() >= 2
+
 	func ship(number: int) -> String:
 		return "%s %d" % [name, number]
 
