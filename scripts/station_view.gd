@@ -451,21 +451,6 @@ func _build_ships() -> void:
 			_shadows.append(under)
 		_states.append(ship.state)
 		_looks.append("")
-	if _design.hub():
-		return
-	# Two giants berthed high against the far wall.
-	for i in 2:
-		var baked := Designs.ship(maxi(_design.faction, 0), Designs.LARGE + i, 70.0)
-		var giant := MeshInstance3D.new()
-		giant.mesh = baked.mesh
-		interior.add_child(giant)
-		giant.position = Vector3(-90.0 if i == 0 else 90.0, 14, Port.HALL_END - 36.0)
-		giant.rotation.y = PI / 2.0
-		var under := HangarLight.shadow()
-		var size: Vector3 = giant.basis * (baked.mesh as Mesh).get_aabb().size
-		under.position = Vector3(giant.position.x, Port.FLOOR + 0.9, giant.position.z)
-		under.scale = Vector3(absf(size.x) * 1.2, 1.0, absf(size.z) * 1.6)
-		interior.add_child(under)
 
 
 ## The dark patch under a ship in the hall, fainter and wider the higher it is.
