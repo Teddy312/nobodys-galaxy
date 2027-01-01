@@ -21,6 +21,7 @@ var into := Basis.IDENTITY      ## from the system's directions into the scene's
 var bulk: Array[Node3D] = []    ## the station as something that stops shots and pirates
 var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
+var pulse := 0.0               ## how full on a pulsar's beam is lighting the ship, 0 to 1
 var _belt := Belt.new()
 var _ring := RingRocks.new()
 var _picket := Node3D.new()      ## everything that is Picket Rock
@@ -378,6 +379,12 @@ func shift(by: Vector3) -> void:
 	place()
 
 
+## The ship has been dragged this far: the dust goes with it, or it would flicker.
+func drag(by: Vector3) -> void:
+	for i in _dust_pos.size():
+		_dust_pos[i] += by
+
+
 ## Everything that stops pirates and shots.
 func obstacles() -> Array[Node3D]:
 	# The station's ships are not here: shots hit them in Combat, as ships that can be hurt.
@@ -447,6 +454,7 @@ func advance(flight: Flight, delta: float) -> bool:
 	_over_ground(flight, bank * flight.basis)
 	place()
 	sky.look_from(flight.position, docking.system, landfall.body if ground.visible else "")
+	_pulse(flight.position, delta)
 	_show_pods(delta)
 	# The light comes from where the sun really is.
 	var sunward := into * (docking.system.local("sun") - flight.position)
@@ -517,7 +525,8 @@ func advance(flight: Flight, delta: float) -> bool:
 		if not wrapped.is_equal_approx(offset):
 			rock.position = flight.position + wrapped
 		# At cruise speed the rocks would only flicker past.
-		rock.visible = not cruising and not _near_station(rock.position, size, keep)
+		# Nor round a black hole, whose pull would fling the ship into them.
+		rock.visible = not cruising and not docking.system.hole and not _near_station(rock.position, size, keep)
 		if not rock.visible:
 			continue
 		var reach := size * 0.95 + 2.0
@@ -527,6 +536,24 @@ func advance(flight: Flight, delta: float) -> bool:
 			flight.bounce(normal)
 			hit = true
 	return hit
+
+
+## A pulsar spins, and its beam lights the ship each time it comes round, unless a world
+## or the station's walls are in the way.
+func _pulse(at: Vector3, delta: float) -> void:
+	var beam := sky.spin(delta)
+	var system := docking.system
+	pulse = 0.0
+	if beam <= 0.0 or system.places.get("sun", {}).get("star_kind", "") != "PULSAR" \
+			or docking.shape().within(at - docking.mouth()):
+		return
+	var dir := (system.local("sun") - at).normalized()
+	for body: String in system.bodies():
+		var to := system.local(body) - at
+		var along := to.dot(dir)
+		if body != "sun" and along > 0.0 and (to - dir * along).length() < system.radius(body):
+			return
+	pulse = beam
 
 
 ## The cargo pods adrift, turning slowly, each with a light to find it by.

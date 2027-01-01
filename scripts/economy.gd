@@ -33,7 +33,6 @@ const SKIRMISH_PAY := 60
 const VOLUNTEER_PAY := 220       ## and without one
 
 const START_CREDITS := 250
-const MAX_JOBS := 3
 const HAUL_REACH := 2            ## gates away a shortage or a pirate band makes it on to a board
 const SHORT_LEAST := 3           ## crates short before anyone posts a job about it
 const RUSH_SHORT := 0.2          ## and this share of the shelf empty before it is urgent
@@ -731,8 +730,6 @@ func take(slot: int) -> String:
 		return "NOBODY HERE WILL HIRE YOU."
 	if job.kind == "":
 		return "NOTHING POSTED THERE YET."
-	if jobs.size() >= MAX_JOBS:
-		return "THREE JOBS IS YOUR LIMIT."
 	if used() + job.space() > hold():
 		return "NOT ENOUGH ROOM IN THE HOLD."
 	if not _stands(job):
@@ -777,8 +774,6 @@ func contract(fleet_id: int, power: int, side: String, star: int, star_name: Str
 func enlist(job: Job) -> String:
 	if law.distrusted(port):
 		return "NOBODY HERE WILL HIRE YOU."
-	if jobs.size() >= MAX_JOBS:
-		return "THREE JOBS IS YOUR LIMIT."
 	if jobs.any(func(j: Job) -> bool: return j.kind == "WAR" and j.serial == job.serial):
 		return "YOU HAVE SIGNED UP FOR THAT FIGHT."
 	contracts.erase(job)
