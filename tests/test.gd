@@ -121,7 +121,7 @@ func _run_all() -> void:
 	var drift: Vector2 = art.call(Cockpit.DRIFT_HIT.get_center())
 	var arm: Vector2 = art.call(Cockpit.ARM_HIT.get_center())
 	var mid: Vector2 = art.call(Cockpit.on_screen(Cockpit.LEFT) * Vector2(46, 44))
-	var start: Vector2 = art.call(Vector2(110, 720))
+	var start: Vector2 = art.call(Vector2(160, 740))
 
 	c.press(0, start)
 	c.drag(0, start + Vector2(400, -400))
@@ -144,6 +144,26 @@ func _run_all() -> void:
 	c.drag(2, art.call(Vector2(40, 778)))
 	check(main.flight.throttle == 0.0, "throttle goes to zero")
 	c.release(2)
+	# The joystick comes after every control and panel, near misses too.
+	var page := c.page
+	for near: Vector2 in [Vector2(10, 700), Vector2(110, 735), Vector2(57, 670)]:
+		c.press(2, art.call(near))
+		check(c._throttle_finger == 2 and c._stick_finger < 0, "just by the throttle is the throttle (%s)" % near)
+		c.release(2)
+	c.press(2, art.call(Vector2(57, 700)))
+	c.press(0, art.call(Vector2(60, 720)))
+	check(c._stick_finger < 0, "a second thumb on the throttle does not steer")
+	c.release(0)
+	c.release(2)
+	c.press(2, art.call(Vector2(8, 630)))
+	check(c._swipe_finger == 2 and c._stick_finger < 0, "just by the left screen is the left screen")
+	c.release_all()
+	for glass: Vector2 in [Cockpit.on_screen(Cockpit.RADAR) * Vector2(44, 44), Cockpit.THROTTLE_READOUT.get_center()]:
+		c.press(2, art.call(glass))
+		check(c._stick_finger < 0, "the radar and readouts do not steer (%s)" % glass)
+		c.release(2)
+	c.page = page
+	main.flight.throttle = 0.0
 	c.press(0, art.call(c.tune_rect().get_center()))
 	c.press(0, art.call(c.plus_rect(0).get_center()))
 	check(is_equal_approx(main.flight.turn_speed, 1.8), "tuning panel changes the ship")
@@ -249,6 +269,7 @@ func _run_all() -> void:
 	_test_combat()
 	_test_battle()
 	_test_station_shape()
+	_test_leaving()
 	_test_ways_in()
 	_test_hub_docking()
 	_test_rings()
@@ -590,6 +611,30 @@ func _test_hub_docking() -> void:
 	check(all_parked, "the ship still sets down square on any pad, floor or ceiling")
 	check(tilt_leaving < 0.01, "taking off, it is level with the exit again (%.3f)" % tilt_leaving)
 	check(worst_jump < 0.05, "and rolls on and off the floor smoothly (%.3f rad in a frame)" % worst_jump)
+
+
+## Flying out of the door sets off no warning, at any speed; coming back uncleared does.
+func _test_leaving() -> void:
+	for speed: float in [1.0, 0.25, 0.05]:
+		var d := Docking.new()
+		var f := Flight.new()
+		d.park(f)
+		d.release(f)
+		var heard: Array = []
+		for i in 60 * 200:
+			d.traffic.ships.clear()
+			if d.phase == Docking.Phase.FREE:
+				f.throttle = speed
+				f.step(1.0 / 60.0)
+			var result := d.step(1.0 / 60.0, f)
+			if result in ["shut", "fast", "bumped", "exited"]:
+				heard.append(result)
+			if f.position.z - d.mouth().z < -60.0:
+				break
+		check(heard == ["exited"] and not d.leaving, "leaving at %d%% throttle sets off no warning (%s)" % [roundi(speed * 100.0), heard])
+		f.position = d.mouth() + Vector3(0, 0, -2.0)
+		f.velocity = Vector3(0, 0, 20)
+		check(d.step(1.0 / 60.0, f) == "shut", "and coming back uncleared is still turned away")
 
 
 func _test_station_shape() -> void:
@@ -1770,6 +1815,28 @@ func _test_taps(main: Node, c: Controls) -> void:
 	c.drag(3, middle + Vector2(200, 0))
 	c.release(3)
 	check(e.picked == "", "a drag only steers")
+	# Only through the window: the same world behind the cockpit cannot be tapped.
+	var console := c.to_canvas(Vector2(180, 700))
+	var pillar := c.to_canvas(Vector2(35, 300))
+	check(c.through_window(middle) and not c.through_window(console) and not c.through_window(pillar),
+		"the window is told from the cockpit")
+	for spot: Vector2 in [console, pillar]:
+		look.call(system.local(world))
+		var way: Vector3 = system.local(world) - f.position
+		f.basis = Basis(Quaternion(c._ray(spot).normalized(), way.normalized())) * f.basis
+		main.space.advance(f, 0.0)
+		var at: Variant = c._project(system.local(world))
+		check(at != null and (at as Vector2).distance_to(spot) < 40.0 and c.place_under(at) == "",
+			"a world behind the cockpit cannot be tapped (%s)" % c.to_art(spot))
+		e.picked = ""
+		c.press(3, at)
+		c.release(3)
+		check(e.picked == "", "and a tap there sets no course")
+	for name: String in DirAccess.get_files_at("res://art/cockpits"):
+		if name.ends_with(".png"):
+			c.try_cockpit("res://art/cockpits/" + name)
+			check(c.through_window(middle) and not c.through_window(console), "and in %s" % name)
+	c.try_cockpit("")
 	f.position = main.docking.picket() + Vector3(0, 0, 5000)
 	look.call(main.docking.picket())
 	e.picked = world
@@ -2188,8 +2255,8 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	main.cruise.engage(main.flight, "picket")
 	main.cruise.autopilot = true
 	_cruise_for(main, 4.0)
-	c.press(0, c.to_canvas(Vector2(110, 720)))
-	c.drag(0, c.to_canvas(Vector2(110, 720)) + Vector2(150, 0))
+	c.press(0, c.to_canvas(Vector2(160, 740)))
+	c.drag(0, c.to_canvas(Vector2(160, 740)) + Vector2(150, 0))
 	main._physics_process(1.0 / 60.0)
 	check(main.cruise.cruising() and not main.cruise.autopilot, "a drag takes the ship back from the autopilot")
 	c.release(0)
