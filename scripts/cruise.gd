@@ -28,13 +28,19 @@ const GATE_LOCK := 700.0
 const TOWN_LOCK := 4000.0
 const POD_LOCK := 400.0
 
+## A gate you are making for does not drop you out: the drive only eases to this,
+## and the autopilot takes the ship through the middle of the ring.
+const GATE_SPEED := 600.0
+const GATE_TAKE := 1500.0    ## how near the autopilot takes over, if the nose is on it
+
 var system := StarSystem.new()
 var state := State.OFF
 var autopilot := false
 var target := "picket"
 var speed := 0.0
 var charge := 0.0            ## seconds left before the drive catches
-var doing := ""              ## "ACCELERATING", "HOLDING", "BRAKING" or "SLOWING"
+var doing := ""              ## "ACCELERATING", "HOLDING", "BRAKING", "SLOWING" or "GATE"
+var threading := false       ## the autopilot has the ship for the run through a ring
 
 
 func centre(place: String) -> Vector3:
@@ -172,6 +178,29 @@ func stop() -> void:
 	autopilot = false
 	speed = 0.0
 	doing = ""
+	threading = false
+
+
+## Out of the far ring with the drive still running.
+func carry_on(flight: Flight, course: String, steering: bool) -> void:
+	state = State.ON
+	charge = 0.0
+	threading = false
+	target = course
+	autopilot = steering
+	speed = GATE_SPEED
+	doing = "ACCELERATING" if steering else "HOLDING"
+	# By hand, the drive holds its speed until it is told otherwise.
+	flight.throttle = 1.0 if steering else (HOLD_LOW + HOLD_HIGH) / 2.0
+	flight.drifting = false
+	# The autopilot comes out already facing its next leg, so it need not slow to turn.
+	if steering:
+		flight.basis = Basis.looking_at((waypoint(flight.position, course) - flight.position).normalized())
+	flight.velocity = flight.forward() * speed
+
+
+func is_gate(place: String) -> bool:
+	return system.places.has(place) and system.places[place].kind == "gate"
 
 
 ## Back to ordinary flight, at a speed a station will accept.
@@ -197,7 +226,7 @@ static func time_for(left: float, from: float) -> float:
 	return RAMP * log((peak + floor_speed) / (from + floor_speed)) + cruising_time + APPROACH * log(peak / SLOW)
 
 
-## Call once per frame. Returns "" , "engaged" or "arrived".
+## Call once per frame. Returns "" , "engaged", "arrived" or "through" (a gate).
 ## While it is only charging, the ship still flies the ordinary way.
 func step(delta: float, flight: Flight) -> String:
 	if state == State.SPOOL:
@@ -212,6 +241,10 @@ func step(delta: float, flight: Flight) -> String:
 	if state != State.ON:
 		return ""
 	flight.drifting = false
+	if not threading and is_gate(target) and _takes_gate(flight):
+		threading = true
+	if threading:
+		return _thread(delta, flight)
 	# A firm drag takes the ship back from the autopilot.
 	if autopilot and flight.stick.length() > 0.3:
 		autopilot = false
@@ -237,10 +270,49 @@ func step(delta: float, flight: Flight) -> String:
 			# The autopilot only ever arrives where it was sent: anything else it slides round.
 			if autopilot and place != target:
 				continue
+			# The gate you were making for is flown through, not stopped at.
+			if place == target and is_gate(place):
+				threading = true
+				return ""
 			target = place
 			drop(flight)
 			return "arrived"
 	return ""
+
+
+## Near the gate and heading for it, or already inside its reach.
+func _takes_gate(flight: Flight) -> bool:
+	var to := centre(target) - flight.position
+	if to.length() < GATE_LOCK:
+		return flight.forward().angle_to(to) < PI / 2.0
+	return to.length() < GATE_TAKE and flight.forward().angle_to(to) < (0.5 if autopilot else 0.25)
+
+
+## Straight at the middle of the ring, whatever the stick is doing.
+func _thread(delta: float, flight: Flight) -> String:
+	var to := centre(target) - flight.position
+	var left := to.length()
+	var way := to / maxf(left, 0.001)
+	flight._turn = Vector2.ZERO
+	var angle := flight.forward().angle_to(way)
+	if angle > 0.0001:
+		var up := Vector3.UP if absf(way.y) < 0.98 else Vector3.RIGHT
+		var want := Basis.looking_at(way, up).get_rotation_quaternion()
+		flight.basis = Basis(flight.basis.get_rotation_quaternion().slerp(want, minf(1.0, 3.0 * delta / angle)))
+	speed = move_toward(speed, GATE_SPEED, maxf(BRAKE * 2.0, speed) * delta)
+	doing = "GATE"
+	flight.velocity = way * speed
+	if left <= maxf(speed * delta, 30.0):
+		flight.position = centre(target)
+		return "through"
+	flight.position += flight.velocity * delta
+	return ""
+
+
+## The speed the drive eases to for a place: a gate on your course is flown at speed.
+func _pace(place: String, distance: float) -> float:
+	var slowest := GATE_SPEED if place == target and is_gate(place) else SLOW
+	return slowest + maxf(distance, 0.0) / APPROACH
 
 
 func _throttle(delta: float, flight: Flight, off_course: float) -> void:
@@ -249,10 +321,13 @@ func _throttle(delta: float, flight: Flight, off_course: float) -> void:
 	var wanted := speed
 	var rate := gain
 	if autopilot:
-		wanted = minf(_stopping(flight.position.distance_to(approach(target, flight.position))), TOP)
+		wanted = minf(_pace(target, flight.position.distance_to(approach(target, flight.position))), TOP)
 		# Gently near a station, and slowly enough to swing round when pointing the wrong way.
 		for station: String in system.calls().filter(func(n: String) -> bool: return not system.on_ground(n) or n == target):
-			wanted = minf(wanted, _stopping(clear_of(station, flight.position)))
+			# A ring already behind you, the one you just came out of, holds nothing back.
+			if is_gate(station) and station != target and flight.forward().dot(centre(station) - flight.position) < 0.0:
+				continue
+			wanted = minf(wanted, _pace(station, clear_of(station, flight.position)))
 		if off_course > 0.05:
 			wanted = minf(wanted, 400.0 / maxf(off_course - 0.05, 0.001))
 		rate = gain if wanted > speed else maxf(BRAKE * 2.0, speed)
@@ -294,10 +369,10 @@ func _ahead(flight: Flight) -> float:
 		var lock := lock_of(place)
 		var miss := (to - forward * along).length()
 		if miss < lock:
-			limit = minf(limit, _stopping(along - sqrt(lock * lock - miss * miss)))
+			limit = minf(limit, _pace(place, along - sqrt(lock * lock - miss * miss)))
 		elif place == target and forward.angle_to(to) < 0.2:
 			# Roughly pointed at where you are going: ease off, so you can line it up.
-			limit = minf(limit, _stopping(to.length() - lock))
+			limit = minf(limit, _pace(place, to.length() - lock))
 	return limit
 
 
@@ -355,6 +430,9 @@ func _in_the_way(at: Vector3, goal: Vector3, place: String, passed: Dictionary) 
 			continue
 		var c := centre(other)
 		var lock: float = lock_of(other)
+		# Just out of a ring there is nothing to go round: it is only behind you.
+		if is_gate(other) and other != place and at.distance_to(c) < 300.0:
+			continue
 		var near := Geometry3D.get_closest_point_to_segment(c, at, goal)
 		if near.distance_to(c) > lock + (lock * 0.03 if body else 150.0) or near.distance_to(goal) <= 1.0:
 			continue

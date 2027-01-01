@@ -278,6 +278,7 @@ func _run_all() -> void:
 	await _test_orders(main, c)
 	await _test_travel(main)
 	await _test_cruise(main, c)
+	await _test_through(main, c)
 	await _test_debug(main, c)
 	await _test_history(main, c)
 	_test_fixed_stars()
@@ -2705,6 +2706,91 @@ func _tap_node(view: SystemMap, name: String) -> void:
 
 
 ## Takes the next leg of the course: through a ring, or by lining up and running the drive.
+## Super cruise through a gate and out the other side, and a jump to a star without leaving it.
+func _test_through(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var home: int = main.economy.system
+	var next: int = atlas.gates(home)[0]
+	var ring := "gate:%d" % next
+	_home(main)
+	main.docking.traffic.ships.clear()
+
+	for steering: bool in [true, false]:
+		var name := "the autopilot" if steering else "flying by hand"
+		await main.restart()
+		_home(main)
+		main.docking.traffic.ships.clear()
+		main.set_course(next)
+		var system: StarSystem = main.docking.system
+		main._shift(system.reframe(ring))
+		var start: Vector3 = system.local(ring) + (system.local("kestrel") - system.local(ring)).normalized() * 400000.0
+		_free_at(main, start, system.local(ring))
+		main._shift(system.reframe(ring))
+		_free_at(main, system.local(ring) + (system.local("kestrel") - system.local(ring)).normalized() * 400000.0, system.local(ring))
+		main.cruise.engage(main.flight, main.economy.usual_course())
+		main.cruise.autopilot = steering
+		check(main.cruise.target == ring, "%s: the drive makes for the gate" % name)
+		var slowest := INF
+		var dropped := false
+		var fast := false
+		for i in 60 * 600:
+			main._physics_process(1.0 / 60.0)
+			main.combat.countdown = -1.0
+			fast = fast or main.cruise.speed > 2000.0
+			if fast and main.jumping <= 0.0:
+				slowest = minf(slowest, main.cruise.speed)
+				dropped = dropped or not main.cruise.active()
+			if main.jumping > 0.0:
+				break
+		check(main.jumping > 0.0 and not dropped, "%s: flown through the ring without dropping out" % name)
+		check(slowest >= Cruise.GATE_SPEED - 1.0, "%s: it only slows to %d" % [name, roundi(slowest)])
+		for i in int(Main.JUMP_TIME * 60) + 2:
+			main._physics_process(1.0 / 60.0)
+		check(main.economy.system == next and main.cruise.cruising() and main.cruise.autopilot == steering, "%s: still in super cruise on the other side" % name)
+		var after := INF
+		for i in 180:
+			main._physics_process(1.0 / 60.0)
+			after = minf(after, main.cruise.speed)
+		check(main.cruise.cruising() and main.jumping <= 0.0, "%s: and it stays on" % name)
+		check(after >= Cruise.GATE_SPEED - 1.0, "%s: without braking for the ring behind (%d)" % [name, roundi(after)])
+
+	# A jump by drive, from super cruise.
+	var from := -1
+	var to := -1
+	for a in atlas.stars:
+		if atlas.settled(a.id) or a.id == home:
+			continue
+		if from < 0:
+			from = a.id
+		elif atlas.distance(from, a.id) < Atlas.JUMP_MAX and atlas.distance(from, a.id) > 1.0 and not atlas.gates(from).has(a.id):
+			to = a.id
+			break
+	check(to >= 0, "two stars a jump apart")
+	await main.restart()
+	main.jump_to = from
+	main._by_gate = false
+	main._come_out()
+	main.economy.fuel = Economy.TANK
+	main.set_course(to)
+	var out := Vector3(0, 3.0e10, 0)
+	_free_at(main, out, out + c.jump_aim * 100.0)
+	main.cruise.engage(main.flight, "planet")
+	for i in 400:
+		main._physics_process(1.0 / 60.0)
+	check(main.cruise.cruising() and c.jump_shown(), "JUMP is there in super cruise")
+	main.flight.basis = Basis.looking_at(c.jump_aim)
+	_tap_art(c, Cockpit.CRUISE_JUMP_HIT)
+	check(main.charging > 0.0 and main.cruise.cruising(), "the drive spools up in super cruise")
+	for i in int(Main.CHARGE_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.jumping > 0.0, "and fires")
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.economy.system == to and not main.cruise.active(), "out of super cruise at the other star")
+
+
 func _jump(main: Node, by_gate: bool) -> void:
 	if not by_gate:
 		var at := Vector3(0, 0, -30000)

@@ -58,6 +58,10 @@ func _initialize() -> void:
 			if int(t / DT) % 6 == 0 or result != "":
 				for body: String in sys.bodies():
 					through = through or f.position.distance_to(sys.local(body)) < sys.radius(body) * 0.999
+			# A gate is flown through rather than stopped at.
+			if result == "through":
+				arrived = cruise.target == to and f.position.distance_to(cruise.centre(to)) < 1.0
+				break
 			if result == "arrived" or (not cruise.active() and t > 4.0):
 				arrived = cruise.target == to and absf(cruise.clear_of(to, f.position)) < 60.0
 				break
