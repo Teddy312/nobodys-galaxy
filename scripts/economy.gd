@@ -925,6 +925,10 @@ func complete(job: Job) -> Array[String]:
 static func loot_price(thing: String) -> int:
 	if thing.ends_with(" DATA"):
 		return BlackHoles.worth(thing.trim_suffix(" DATA"))
+	if thing.ends_with(" SURVEY"):
+		for kind: String in Wild.LANDMARKS:
+			if thing.ends_with(" %s SURVEY" % kind):
+				return Wild.LANDMARKS[kind]
 	for row: Array in LOOT:
 		if row[0] == thing:
 			return row[1]

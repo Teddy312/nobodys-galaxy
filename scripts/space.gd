@@ -399,7 +399,8 @@ func _over_ground(flight: Flight, view: Basis) -> void:
 	if low and _underfoot != landfall.body:
 		_underfoot = landfall.body
 		var world: Dictionary = docking.system.places[landfall.body]
-		var looks := {"kind": world.get("look", Worlds.CRATERED), "hue": world.get("hue", 0.0)}
+		var looks := {"rot": world.get("rot", Basis.IDENTITY), "style": world.get("style", Vector4.ZERO),
+			"kind": world.get("look", Worlds.CRATERED), "hue": world.get("hue", 0.0)}
 		for name: String in ["soil", "pits", "cracks", "craters"]:
 			looks[name] = sky.material.get_shader_parameter(name)
 		if world.has("map"):

@@ -20,17 +20,13 @@ uniform float radius = 6.0e6;
 uniform vec3 sun_body = vec3(0.0, 1.0, 0.0);
 uniform int kind = 3;
 uniform float hue = 0.0;
+uniform mat3 rot = mat3(1.0);
+uniform vec4 style;
 uniform sampler2D map : filter_linear, repeat_enable;
 uniform vec3 haze = vec3(0.7, 0.8, 0.9);
 uniform float thick = 0.0;
 uniform float haze_far = 40000.0;
 varying vec3 at;
-
-vec3 turned(vec3 c, float by) {
-	vec3 k = vec3(0.57735);
-	float a = by * TAU;
-	return max(c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a)), 0.0);
-}
 
 float hash(vec2 p) { return fract(sin(dot(mod(p, 289.0), vec2(41.3, 289.1))) * 43758.5453); }
 
@@ -43,7 +39,7 @@ void fragment() {
 	vec3 facet = normalize(frame * (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	if (dot(facet, n) < 0.0) { facet = -facet; }
 	float light = dot(n, sun_body);
-	Look o = ground(kind, n, light, map);
+	Look o = ground(kind, n, light, map, rot, style);
 	vec3 face = turned(o.color, hue);
 	// Patches and fields, too small to see from space.
 	float wide = paint(soil, n, 300.0) - 0.5;
@@ -153,6 +149,9 @@ func begin(land: Surface, look: Dictionary) -> void:
 	material.set_shader_parameter("thick", air.thick)
 	ready_to_show = false
 	rebuild_ms = 0.0
+	# Each world grows its own sort of tree.
+	var sort := absi(hash(land.rot)) % 3 if land.style != Vector4.ZERO else 0
+	_tree = [_spike(5, 8.0, 0.0, 24.0), _spike(6, 13.0, 4.0, 15.0), _spike(4, 4.5, 1.0, 40.0)][sort]
 	_clear()
 
 
@@ -381,13 +380,14 @@ func _cloud_over() -> void:
 	rng.seed = hash(frame.y.snapped(Vector3.ONE * 0.01))
 	var places := []
 	var colours := []
-	for i in 180:
+	var style := surface.style
+	for i in int(180 * clampf(1.0 + style.y, 0.15, 1.7)):
 		var mid := Vector2(rng.randf_range(-90000, 90000), rng.randf_range(-90000, 90000))
 		for k in 6:
 			var s := rng.randf_range(250.0, 650.0)
 			var p := mid + Vector2(rng.randf_range(-900, 900), rng.randf_range(-700, 700))
-			places.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * 0.2, s)),
-				_point(frame, p.x, p.y, CLOUDS_AT)))
+			places.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * (0.2 + absf(style.x) * 5.0), s)),
+				_point(frame, p.x, p.y, CLOUDS_AT * (1.0 + style.x * 7.0))))
 			colours.append(Color("#f4f7fb").darkened(rng.randf() * 0.12))
 	_clouds = _many(_spike(6, 1.0, 0.4, 1.0), places, colours)
 	_clouds.material_override = _white
@@ -441,7 +441,9 @@ func _tile(key: Vector2i) -> Array:
 		if i < 90 and surface.wooded(n):
 			var s := rng.randf_range(0.7, 1.5)
 			trees.append(Transform3D(Basis.from_scale(Vector3(s, s, s)), at - Vector3(0, 2, 0)))
-			greens.append(Color("#24552e").lerp(Color("#3f7436"), rng.randf()))
+			var leaf := Color("#24552e").lerp(Color("#3f7436"), rng.randf())
+			leaf.h = fposmod(leaf.h + surface.style.z, 1.0)
+			greens.append(leaf)
 		elif i >= 90:
 			var s := rng.randf_range(2.0, 7.0) * (3.5 if rng.randf() < 0.07 else 1.0)
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.5, 1.2), s))
@@ -456,6 +458,12 @@ func _tile(key: Vector2i) -> Array:
 
 
 func _boulder() -> Color:
+	var stone := _bare()
+	stone.h = fposmod(stone.h + surface.style.z * 0.15, 1.0)
+	return stone
+
+
+func _bare() -> Color:
 	match surface.kind:
 		Worlds.DESERT, 102: return Color("#b05a36")
 		Worlds.ICE, Worlds.ICE_MOON: return Color("#c4ddf0")

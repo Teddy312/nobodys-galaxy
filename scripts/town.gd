@@ -43,7 +43,9 @@ static func radius_of(city: bool) -> float:
 
 
 ## {"node": Node3D, "boxes": Array of [middle, half]}
-static func build(city: bool, faction: int, number: int) -> Dictionary:
+## `now` is how the port stands: the works it has, which a camp takes its shape from and
+## a city its size, and how badly it has been raided.
+static func build(city: bool, faction: int, number: int, now := {}) -> Dictionary:
 	var style: Array = STYLE.get(faction, STYLE[Faction.Culture.COMBINE]).map(func(c: String) -> Color: return Color(c))
 	var wall: Color = style[0]
 	var trim: Color = style[1]
@@ -68,13 +70,18 @@ static func build(city: bool, faction: int, number: int) -> Dictionary:
 			lit.box(Vector3(s * PAD * 1.15, 2.0, t * PAD), Vector3(3, 2, 3), glow)
 			lit.box(Vector3(t * PAD, 2.0, s * PAD * 1.15), Vector3(3, 2, 3), glow)
 
+	var works: Array = now.get("works", [])
+	var damage: float = now.get("damage", 0.0)
+	var grown: int = clampi(works.size() - 1, 0, 3)
+	var job: int = works[0] if not works.is_empty() else 1
 	# A tower of lit floors.
 	var tower := func(at: Vector3, wide: float, tall: float) -> void:
 		var shade := wall.darkened(rng.randf() * 0.18)
 		block.call(at, Vector3(wide, tall, wide), shade)
 		var floors := int(tall / 14.0)
 		for k in floors:
-			if rng.randf() < 0.8:
+			# Raided, most of its lights are out.
+			if rng.randf() < 0.8 * (1.0 - damage * 0.8):
 				lit.box(at + Vector3(0, 10.0 + k * 14.0, 0), Vector3(wide + 0.8, 2.6, wide * 0.7), glow.darkened(rng.randf() * 0.35))
 				lit.box(at + Vector3(0, 10.0 + k * 14.0, 0), Vector3(wide * 0.7, 2.6, wide + 0.8), glow.darkened(rng.randf() * 0.35))
 		solid.box(at + Vector3(0, tall + 2.0, 0), Vector3(wide * 1.1, 4.0, wide * 1.1), roof)
@@ -88,7 +95,8 @@ static func build(city: bool, faction: int, number: int) -> Dictionary:
 		var gap := 130.0
 		for i in range(-5, 6):
 			for k in range(-5, 6):
-				var far := Vector2(i, k).length() / 5.0
+				# A city that has grown reaches further out.
+				var far := Vector2(i, k).length() / (4.3 + grown * 0.35)
 				# The middle is the pad, and the avenue in from the south stays open.
 				if far > 1.08 or (absi(i) <= 0 and absi(k) <= 0) or (i == 0 and k > 0):
 					continue
@@ -108,29 +116,88 @@ static func build(city: bool, faction: int, number: int) -> Dictionary:
 			for s: float in [-22.0, 22.0]:
 				lit.box(Vector3(s, 5.0, i * 45.0), Vector3(2.4, 2.4, 2.4), glow)
 	else:
-		# A camp: sheds, silos, a drill rig and its spoil.
-		for i in 5:
+		# A camp: sheds round the pad, and beside them whatever it is there to do.
+		for i in 5 + grown:
 			var a := TAU * (i + 0.5) / 7.0 + PI * 0.5
 			var at := Vector3(cos(a), 0, sin(a)) * rng.randf_range(105, 150)
 			var size := Vector3(rng.randf_range(34, 58), rng.randf_range(12, 20), rng.randf_range(22, 32))
+			if i >= 5:
+				at = Vector3(cos(a), 0, sin(a)) * 185.0
 			block.call(at, size, wall.darkened(rng.randf() * 0.2))
 			solid.box(at + Vector3(0, size.y + 2.0, 0), Vector3(size.x * 1.05, 4, size.z * 0.6), roof)
 			lit.box(at + Vector3(0, size.y * 0.5, 0), Vector3(size.x * 0.7, 2.2, size.z + 0.8), glow)
-		for i in 3:
-			block.call(Vector3(-150 + i * 30.0, 0, -110), Vector3(20, 44, 20), trim)
-			solid.box(Vector3(-150 + i * 30.0, 46, -110), Vector3(14, 5, 14), roof)
-		var rig := Vector3(150, 0, -70)
-		for s: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
-			solid.box(rig + Vector3(s.x * 9, 36, s.y * 9), Vector3(3, 78, 3), trim,
-				Basis(Vector3(s.y, 0, -s.x).normalized(), -0.12))
-		boxes.append([rig + Vector3(0, 38, 0), Vector3(14, 38, 14)])
-		solid.box(rig + Vector3(0, 74, 0), Vector3(16, 8, 16), roof)
-		lit.box(rig + Vector3(0, 82, 0), Vector3(5, 5, 5), Color("#ff5040"))
-		for i in 7:
-			var at := Vector3(150 + rng.randf_range(-55, 55), 0, 40 + rng.randf_range(-45, 55))
-			var s := rng.randf_range(12, 30)
-			solid.box(at + Vector3(0, s * 0.2, 0), Vector3(s, s * 0.6, s), Color("#5a5048"),
-				Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, 0.25))
+		match job:
+			Industry.FOOD, Industry.MEDICINE, Industry.STIMS:
+				# Green plots under lamps, and glasshouses.
+				for i in 12:
+					@warning_ignore("integer_division")
+					var at := Vector3(150 + (i % 3) * 46.0, 0, -90 + (i / 3) * 50.0)
+					solid.box(at + Vector3(0, 0.8, 0), Vector3(38, 1.6, 42), [Color("#4c8a3a"), Color("#8aa03c"), Color("#b09a48")][rng.randi() % 3])
+					if i % 3 == 1:
+						block.call(at + Vector3(0, 6, 0), Vector3(24, 12, 34), Color("#9fd0c8"))
+						lit.box(at + Vector3(0, 12.6, 0), Vector3(5, 1, 34), Color("#e8ffb0"))
+			Industry.GAS, Industry.FUEL:
+				# Round tanks, the pipes between them and a flare burning off.
+				for i in 5:
+					var at := Vector3(150 + (i % 2) * 52.0, 0, -80 + i * 34.0)
+					block.call(at + Vector3(0, 19, 0), Vector3(28, 38, 28), Color("#c8ccd4").darkened(rng.randf() * 0.2))
+					solid.box(at + Vector3(0, 19, 0), Vector3(28, 38, 28), Color("#b8bcc6"), Basis(Vector3.UP, PI / 4.0))
+					solid.box(at + Vector3(-24, 8, 0), Vector3(46, 4, 4), trim)
+				block.call(Vector3(-150, 40, -90), Vector3(6, 80, 6), trim)
+				lit.box(Vector3(-150, 86, -90), Vector3(9, 13, 9), Color("#ffa030"))
+			Industry.CRYSTALS:
+				# An open pit ringed by its own spoil, with the crystals glinting in it.
+				for i in 14:
+					var a := TAU * i / 14.0
+					solid.box(Vector3(170, 4, 0) + Vector3(cos(a), 0, sin(a)) * 52.0, Vector3(22, 12, 14), Color("#5a5048"), Basis(Vector3.UP, -a))
+				solid.box(Vector3(170, 0.8, 0), Vector3(78, 1.6, 78), Color("#241e26"))
+				for i in 16:
+					var s := rng.randf_range(5, 18)
+					var at := Vector3(170 + rng.randf_range(-32, 32), s / 2.0, rng.randf_range(-32, 32))
+					lit.box(at, Vector3(s * 0.28, s, s * 0.28), Color("#b78aff").lerp(Color("#7ff0ff"), rng.randf()),
+						Basis(Vector3(rng.randfn(), 0, rng.randfn()).normalized(), 0.35))
+			Industry.ORE:
+				# Silos, a drill rig and its spoil.
+				for i in 3:
+					block.call(Vector3(-150 + i * 30.0, 22, -110), Vector3(20, 44, 20), trim)
+					solid.box(Vector3(-150 + i * 30.0, 46, -110), Vector3(14, 5, 14), roof)
+				var rig := Vector3(150, 0, -70)
+				for s: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+					solid.box(rig + Vector3(s.x * 9, 36, s.y * 9), Vector3(3, 78, 3), trim,
+						Basis(Vector3(s.y, 0, -s.x).normalized(), -0.12))
+				boxes.append([rig + Vector3(0, 38, 0), Vector3(14, 38, 14)])
+				solid.box(rig + Vector3(0, 74, 0), Vector3(16, 8, 16), roof)
+				lit.box(rig + Vector3(0, 82, 0), Vector3(5, 5, 5), Color("#ff5040"))
+				for i in 7:
+					var at := Vector3(150 + rng.randf_range(-55, 55), 0, 40 + rng.randf_range(-45, 55))
+					var s := rng.randf_range(12, 30)
+					solid.box(at + Vector3(0, s * 0.2, 0), Vector3(s, s * 0.6, s), Color("#5a5048"),
+						Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, 0.25))
+			_:
+				# A works: long halls under tall chimneys.
+				for i in 3:
+					var at := Vector3(165, 0, -75 + i * 62.0)
+					block.call(at + Vector3(0, 13, 0), Vector3(70, 26, 40), wall.darkened(0.25))
+					lit.box(at + Vector3(0, 10, 0), Vector3(54, 5, 40.8), Color("#ff9c40"))
+					block.call(at + Vector3(44, 34, 0), Vector3(11, 68, 11), trim.darkened(0.2))
+					for k in 3:
+						solid.box(at + Vector3(46 + k * 9.0, 78 + k * 17.0, k * 4.0), Vector3.ONE * (11.0 + k * 6.0), Color("#8a8884"),
+							Basis(Vector3(1, 1, 0).normalized(), rng.randf() * TAU))
+	# What a raid leaves: burnt ground, rubble, and smoke still going up.
+	if damage > 0.02:
+		var reach := radius_of(city) * 0.75
+		for i in ceili(damage * (14.0 if city else 6.0)):
+			var at := Vector3(rng.randf_range(-reach, reach), 0, rng.randf_range(-reach, reach))
+			if Vector2(at.x, at.z).length() < PAD * 2.0:
+				continue
+			solid.box(at + Vector3(0, 1.4, 0), Vector3(60, 2.8, 52), Color("#1c1716"), Basis(Vector3.UP, rng.randf() * TAU))
+			for k in 5:
+				solid.box(at + Vector3(rng.randf_range(-22, 22), 5, rng.randf_range(-22, 22)), Vector3.ONE * rng.randf_range(6, 16),
+					Color("#3a302c"), Basis(Vector3(1, 0, 1).normalized(), rng.randf() * TAU))
+			lit.box(at + Vector3(0, 4, 0), Vector3(9, 6, 9), Color("#ff6020"))
+			for k in 4:
+				solid.box(at + Vector3(k * 7.0, 30.0 + k * 34.0, k * 3.0), Vector3.ONE * (16.0 + k * 9.0), Color("#454140"),
+					Basis(Vector3(1, 1, 0).normalized(), rng.randf() * TAU))
 
 	var node := Node3D.new()
 	solid.add_to(node, MeshKit.material(_plates()))
