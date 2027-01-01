@@ -62,10 +62,10 @@ func _process(_delta: float) -> void:
 	strength *= smoothstep(0.2, 0.55, ahead.dot(space.into * dir))
 	var scale_ := screen.size / Vector2(view.size)
 	var spot := _on_glass(space.into * dir)
-	# The edge of the face, found the same way as its middle.
-	var across := dir.cross(Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT).normalized()
-	var edge := _on_glass(space.into * dir.rotated(across, angle))
 	var at := screen.position + spot * scale_
+	var eye := camera.global_basis
+	var middle := _on_glass(-eye.z)
+	var focal := (_on_glass((eye.x - eye.z).normalized()).x - middle.x) * scale_.x
 	var tint: Color = space._sun.light_color
 	position = Vector2.ZERO
 	var blocks := Vector2i((get_viewport_rect().size / BLOCK).ceil())
@@ -76,7 +76,10 @@ func _process(_delta: float) -> void:
 	_small.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	visible = true
 	_material.set_shader_parameter("at", at)
-	_material.set_shader_parameter("disc", spot.distance_to(edge) * scale_.y)
+	_material.set_shader_parameter("middle", screen.position + middle * scale_)
+	_material.set_shader_parameter("focal", focal)
+	_material.set_shader_parameter("way", eye.inverse() * (space.into * dir))
+	_material.set_shader_parameter("wide_angle", angle)
 	_material.set_shader_parameter("size", size)
 	_material.set_shader_parameter("tint", tint)
 	_material.set_shader_parameter("strength", strength)
