@@ -10,6 +10,7 @@ var _bits: Array = []           ## explosion pieces: [mesh, velocity, life, full
 var _flashes: Array = []        ## halos and shock waves: [mesh, start size, end size, life, full life]
 var _halos: Array[MeshInstance3D] = []   ## one for each bolt
 var _smoke := 0.0
+var _craft := {}                ## Traffic.Ship out in the system -> Node3D
 var _hulls := {}                ## the war fleet's hull records -> Node3D
 var _wrecks := {}               ## wreck id -> [bow, stern, age]
 var _burnt := StandardMaterial3D.new()
@@ -123,6 +124,39 @@ func _burst(at: Vector3, count: int, speed: float, size: float, life: float) -> 
 
 
 const HULL_LENGTH := {0: 55.0, 1: 140.0, 2: 290.0}
+
+
+## How much bigger than at a station a ship under way is drawn, and its lights more so,
+## or it could not be made out a kilometre off.
+const UNDER_WAY := 1.8
+
+
+## The everyday traffic of the system, each ship as its owners build them.
+func traffic(ships: Array) -> void:
+	var seen := {}
+	for ship: Traffic.Ship in ships:
+		seen[ship] = true
+		var node: MeshInstance3D = _craft.get(ship)
+		if node == null:
+			var baked := Designs.caller(ship.faction, ship.kind, absi(hash(ship.name)) % 8, ship.miner)
+			node = MeshInstance3D.new()
+			node.mesh = baked.mesh
+			var at := Vector3(0, 0, baked.stern)
+			Glow.add(node, Color(1.0, 0.7, 0.3, 0.8), 22.0 if ship.kind < 2 else 34.0, at)
+			var drive := Node3D.new()
+			drive.position = at
+			node.add_child(drive)
+			Trail.add(drive, Color(1.0, 0.6, 0.25), 3.0 if ship.kind < 2 else 5.0, 220.0)
+			node.position = ship.position
+			node.basis = ship.basis
+			add_child(node)
+			_craft[ship] = node
+		node.position = ship.position
+		node.basis = ship.basis.scaled(Vector3.ONE * UNDER_WAY)
+	for ship: Traffic.Ship in _craft.keys():
+		if not seen.has(ship):
+			_craft[ship].queue_free()
+			_craft.erase(ship)
 
 
 ## Warships only passing through, or on guard.

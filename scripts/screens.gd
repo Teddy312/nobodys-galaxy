@@ -55,6 +55,9 @@ static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, c
 		var at := space.docking.mouth() + ship.position
 		if ship.state != Traffic.State.AWAY and at.distance_to(flight.position) < RADAR_RANGE:
 			blips.append([at, Holo.CYAN, 3.0])
+	for p: Combat.Pirate in combat.civilians:
+		if p.position.distance_to(flight.position) < RADAR_RANGE:
+			blips.append([p.position, Holo.CYAN, 3.0])
 	if not space.docking.system.wild:
 		blips.append([space.docking.mouth(), Holo.LIGHT, 6.0])
 	var rock := space.docking.rock

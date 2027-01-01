@@ -89,6 +89,8 @@ var events: Array[Dictionary] = []
 var nest := Vector2.ZERO
 var tharn_awake := false
 var tharn_ships := 0.0
+
+const NAVY_AT_START := 44 * Warship.SCALE   ## warships each of the five starts with
 var tharn_woken := 0           ## times they have risen
 var tharn_won := false
 var tharn_queen_at := -1       ## month a surviving queen comes back, or -1
@@ -149,7 +151,8 @@ func _settle_bubble(history := 0) -> void:
 				best = s
 		f.capital = best
 		factions.append(f)
-		for i in 22:
+		# Enough to have a patrol in most of what it holds.
+		for i in NAVY_AT_START:
 			_commission(f, f.capital)
 	# Factions take turns claiming the nearest free system, so each starts with
 	# the same number in one piece.
@@ -934,7 +937,7 @@ func _new_capital(f: Faction) -> void:
 ## -- war on the supply lines ----------------------------------------------------
 
 const RAID_TURNS := 6
-const RAID_SHIPS := 6
+const RAID_SHIPS := 6 * Warship.SCALE
 
 ## Small war parties go after what an enemy lives on. They are corvettes out of the
 ## navy, and patrols pick some of them off before the rest come home.
@@ -947,7 +950,7 @@ func _raiding() -> void:
 			_come_home(raid)
 			continue
 		if rng.randf() < 0.35 and factions[s.owner].ships > 1.0:
-			var sunk := strike(att, raid.hulls, rng.randi_range(1, 2))
+			var sunk := strike(att, raid.hulls, rng.randi_range(1, 2) * Warship.SCALE)
 			raid.ships = maxf(raid.ships - sunk, 0.0)
 			att.away = maxf(att.away - sunk, 0.0)
 		if raid.hulls.is_empty():
@@ -1319,6 +1322,7 @@ func to_state() -> Dictionary:
 				seen[w] = true
 				wars.append(_take(w, WAR_KEYS))
 	return {"colonies": colonies.duplicate(true), "month": month, "fleet_no": fleet_no, "ship_no": ship_no,
+		"scale": Warship.SCALE,
 		"navies": factions.map(func(f: Faction) -> PackedInt32Array: return Warship.pack(f.navy)),
 		"hulls": fleets.map(func(x: Fleet) -> PackedInt32Array: return Warship.pack(x.hulls)), "rng": rng.state, "changed": changed_hands, "powers": powers, "wars": wars,
 		"fleets": fleets.map(func(x: Fleet) -> Array: return _take(x, FLEET_KEYS)),
@@ -1363,6 +1367,32 @@ func _man_from(state: Dictionary) -> void:
 				f.away += fleet.ships
 
 
+## A save from before navies were this many: each ship it kept is that many now,
+## which together count for as much as it did.
+func _upgrade_navies(state: Dictionary) -> void:
+	var times: int = Warship.SCALE / int(state.get("scale", 1))
+	if times <= 1 or not state.has("navies"):
+		return
+	for f in factions:
+		_multiply(f.navy, times)
+		f.ships = Warship.total(f.navy)
+	for fleet in fleets + raids:
+		_multiply(fleet.hulls, times)
+		fleet.ships = Warship.total(fleet.hulls)
+
+
+func _multiply(list: Array[Warship], times: int) -> void:
+	for s: Warship in list.duplicate():
+		for i in times - 1:
+			var more := Warship.new()
+			ship_no += 1
+			more.id = ship_no
+			more.kind = s.kind
+			more.yard = s.yard
+			more.month = s.month
+			list.append(more)
+
+
 ## Takes up a galaxy made from the same seed where it was put away.
 func from_state(state: Dictionary) -> void:
 	month = state.month
@@ -1401,6 +1431,7 @@ func from_state(state: Dictionary) -> void:
 		_give(raid, FLEET_KEYS, state.raids[i])
 		raid.hulls = Warship.unpack(state.raiders[i])
 		raids.append(raid)
+	_upgrade_navies(state)
 	for i in map.stars.size():
 		var star := map.stars[i]
 		star.owner = state.owner[i]

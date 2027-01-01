@@ -10,18 +10,23 @@ const NEAR_PERIOD := 2.0      ## and the one you are in
 const AWAY_LONGEST := 600.0   ## the trade goes on this long with the game closed
 const AWAY_STEP := 30.0
 
-const HOLD := 24              ## crates a civilian ship carries
+const HOLD := 24              ## crates a ship of yours carries, unless it was bought
+## Everybody else's ships: this many of them to each one the work needs, each with that
+## share of the hold, so that space is busy and no more gets carried than before.
+const CROWD := 2
+const LOAD := HOLD / CROWD
 const LEG_MIN := 120.0        ## seconds between two places in a system
 const LEG_MAX := 190.0
 const HOP := 40.0             ## seconds a gate adds
 const DIG := 40.0             ## seconds a miner works its field
 const REACH := 3              ## gates a freighter will go from home with a load
 const IDLE := 45.0            ## a freighter with nothing to carry looks again after this
-const MOST_AT_A_PORT := 8     ## freighters based at one port
-const LOSS := 0.004           ## share of runs that never arrive: pirates and bad luck
-const WAR_LOSS := 0.02        ## and where there is war or a den
+const DRY := 60.0             ## and the others based there take its word for this long
+const MOST_AT_A_PORT := 8     ## loads' worth of freighters based at one port
+const LOSS := 0.004 / CROWD   ## share of runs that never arrive: pirates and bad luck
+const WAR_LOSS := 0.02 / CROWD ## and where there is war or a den
 const REPLACE_PRICE := 5.0    ## what a power pays for a new civilian ship
-const RAID_LOSS := 0.25       ## and where a war party is hunting
+const RAID_LOSS := 0.25 / CROWD ## and where a war party is hunting
 const COUNT_FOR := 600.0         ## seconds of trading before the powers' shares are worked out
 const MAYDAY_CHANCE := 0.5       ## a raid on a trader where you are reaches you this often
 const STRIKE_FIRST := 0.25       ## pirates catch a ship this far along its run, or later,
@@ -56,6 +61,8 @@ class Ship extends Trade.Hauler:
 	var mine := false:            ## the player's own
 		set(value):
 			mine = value
+			if hull.is_empty():
+				hold = HOLD if value else LOAD
 			Market._owning += 1
 	var captain := ""             ## who flies it for them
 	var runs := 0                 ## runs that got in
@@ -72,7 +79,7 @@ class Ship extends Trade.Hauler:
 	var goods := 0                ## which goods it may carry, a bit each; 0 for any
 	var risk := 1                 ## 0 keeps out of war, 1 out of the enemy's, 2 goes anywhere
 	var hull: Dictionary = {}     ## a ship the player bought and gave a captain: as in Shipyard
-	var hold := HOLD              ## crates it carries
+	var hold := LOAD              ## crates it carries
 
 
 class Place:
@@ -149,6 +156,7 @@ static var _owning := 0          ## goes up whenever any ship becomes someone's,
 var _roster := 0                 ## goes up whenever a ship is added or struck off
 var _own: Array = []             ## the player's, as of `_own_as_of`
 var _own_as_of := Vector2i(-1, -1)
+var _dry := {}                   ## system -> until when there is nothing to carry from it
 var _waiting := {}               ## ids whose time has come, in order -> the bucket they were in
 const SPREAD := 45.0             ## ticks over which ships falling due together are seen to
 var _new_ships: Array = []       ## [time, home, base, job]: replacements not yet ordered
@@ -690,9 +698,10 @@ func colonise(system: int) -> void:
 		for n: int in at.works:
 			var good: int = Industry.WORKS[n].makes
 			if _mined(good):
-				for i in ceili(_typical[good] * 6.0 / HOLD):
+				for i in ceili(_typical[good] * 6.0 / HOLD) * CROWD:
 					order_ship(system, at.id, Job.MINER)
-			order_ship(system, at.id, Job.FREIGHTER)
+			for i in CROWD:
+				order_ship(system, at.id, Job.FREIGHTER)
 	if history != null:
 		_weigh(system)
 
@@ -1093,9 +1102,10 @@ func put_up(system: int, port: String, number: int) -> void:
 	for need: int in w.needs:
 		_keep(sys, at, need, Industry.PUT_IN)
 	if _mined(good):
-		for i in ceili(_typical[good] * 6.0 / HOLD):
+		for i in ceili(_typical[good] * 6.0 / HOLD) * CROWD:
 			order_ship(system, port, Job.MINER)
-	order_ship(system, port, Job.FREIGHTER)
+	for i in CROWD:
+		order_ship(system, port, Job.FREIGHTER)
 	if history != null:
 		_weigh(system)
 
@@ -1159,10 +1169,10 @@ func _crew(id: int, p: Place) -> void:
 			dug += p.make[good]
 		made_here += p.make[good]
 	# A miner's round trip is some six minutes, a freighter's run some eight.
-	for i in ceili(dug * 6.0 / HOLD):
+	for i in ceili(dug * 6.0 / HOLD) * CROWD:
 		_christen(id, p.id, Job.MINER, _rng.randf_range(0.0, 90.0))
 	if made_here > 0.0:
-		for i in clampi(ceili(made_here * 10.0 / HOLD), 1, MOST_AT_A_PORT):
+		for i in clampi(ceili(made_here * 10.0 / HOLD), 1, MOST_AT_A_PORT) * CROWD:
 			_christen(id, p.id, Job.FREIGHTER, _rng.randf_range(0.0, 90.0))
 
 
@@ -1730,8 +1740,12 @@ func _plan(ship: Ship) -> void:
 		if not _load(ship, ship.sys, [[ship.home, _gates_between(ship.sys, ship.home)]]):
 			_set_off(ship, ship.sys, ship.source, ship.home, ship.base)
 		return
-	if not _load(ship, ship.home, _within(ship.home)):
-		_wake(ship, clock + IDLE * _rng.randf_range(0.7, 1.3))
+	# There are too many of them for each to look the whole neighbourhood over.
+	if _dry.get(ship.home, 0.0) <= clock:
+		if _load(ship, ship.home, _within(ship.home)):
+			return
+		_dry[ship.home] = clock + DRY
+	_wake(ship, clock + IDLE * _rng.randf_range(0.7, 1.3))
 
 
 ## Whether there is a load at a system the player's trader could make money on.
@@ -2060,7 +2074,7 @@ func pack() -> Dictionary:
 		return [b.yard, b.port, b.home, b.base, b.job, b.mine, b.captain, b.culture, clock - b.asked,
 			-1.0 if b.done < 0.0 else b.done - clock])
 	return {"shelves": shelves, "ships": list, "waiting": waiting, "built": built, "wrecked": wrecked, "builds": slips,
-		"sites": sites, "founded": founded.duplicate(true), "pirates": pirates.pack(clock)}
+		"crowd": CROWD, "sites": sites, "founded": founded.duplicate(true), "pirates": pirates.pack(clock)}
 
 
 func unpack(data: Dictionary) -> void:
@@ -2113,6 +2127,7 @@ func unpack(data: Dictionary) -> void:
 	_by_system.clear()
 	_queue.clear()
 	_waiting.clear()
+	_dry.clear()
 	_new_ships.clear()
 	builds.clear()
 	clock = 0.0
@@ -2195,6 +2210,13 @@ func unpack(data: Dictionary) -> void:
 					_crew(id, p)
 	for row: Array in data.waiting:
 		_new_ships.append([row[0], row[1], row[2], row[3]])
+	# A save from before space was this busy: everybody else's ships get company.
+	var more := CROWD / int(data.get("crowd", 1)) - 1
+	if more > 0:
+		for ship: Ship in ships.values():
+			if not ship.mine and not ship.pirate:
+				for i in more:
+					_christen(ship.home, ship.base, ship.job, _rng.randf_range(0.0, 400.0))
 	for row: Array in data.get("sites", []):
 		var at := place(row[0], row[1])
 		if at == null:
