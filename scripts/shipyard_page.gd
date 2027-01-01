@@ -92,11 +92,12 @@ func rows() -> Array:
 	var waiting := _here_slips()
 	if not waiting.is_empty():
 		out.append({"slips": waiting.size()})
-	var size := -1
-	for i in Shipyard.HULLS.size():
-		if Shipyard.HULLS[i].size != size:
-			size = Shipyard.HULLS[i].size
-			out.append({"heading": Shipyard.SIZE_NAMES[size]})
+	var group := ""
+	for i: int in Shipyard.LISTED:
+		var under: String = "MINING" if i == Shipyard.MINER else Shipyard.SIZE_NAMES[Shipyard.HULLS[i].size]
+		if under != group:
+			group = under
+			out.append({"heading": group})
 		out.append({"hull": i})
 	return out
 
@@ -457,7 +458,7 @@ func _render(side: int, n: int) -> SubViewport:
 	shot.transparent_bg = true
 	shot.msaa_3d = Viewport.MSAA_4X
 	shot.render_target_update_mode = SubViewport.UPDATE_ONCE
-	var model: Node3D = Designs.model(side, n) if n >= 0 else preload("res://scripts/models/starter_fighter.gd").new().build()
+	var model: Node3D = Designs.model(side, Designs.hull_model(n)) if n >= 0 else preload("res://scripts/models/starter_fighter.gd").new().build()
 	shot.add_child(model)
 	var points: Array = []
 	for c in model.get_children():

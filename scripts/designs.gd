@@ -12,6 +12,7 @@ const CAPITAL := 6
 const STATION := 8
 const ROCK_OUTPOST := 10
 const MOON_OUTPOST := 11
+const MINER := 13
 
 ## Station traffic: shuttle, fighter, freighter, hauler. Sized to fit a landing pad.
 const TRAFFIC := [SMALL + 1, SMALL, MEDIUM, MEDIUM + 1]
@@ -25,6 +26,11 @@ static func kit(faction: int) -> GDScript:
 	if not _kits.has(faction):
 		_kits[faction] = load("res://scripts/models/%s.gd" % FACTIONS[faction])
 	return _kits[faction]
+
+
+## Which model a shipyard hull wears. The miner came after the stations.
+static func hull_model(hull: int) -> int:
+	return MINER if hull == Shipyard.MINER else hull
 
 
 ## A faction's model, as designed, one unit a metre.

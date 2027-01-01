@@ -789,7 +789,7 @@ func buy_ship(system: int, port: String, job: int, culture: int) -> Ship:
 
 ## A ship the player bought, handed to a captain where it is parked.
 func commission(system: int, port: String, hull: Dictionary, culture: int) -> Ship:
-	var ship := buy_ship(system, port, Job.FREIGHTER, culture)
+	var ship := buy_ship(system, port, Job.MINER if hull.hull == Shipyard.MINER else Job.FREIGHTER, culture)
 	ship.hull = hull
 	ship.hold = Shipyard.hold_of(hull)
 	ship.name = "%s %d" % [Shipyard.name_of(hull), hull.id]
@@ -1519,12 +1519,6 @@ func _escorts(ship: Ship) -> Array:
 
 ## What the player tells a ship of theirs to do.
 func give(ship: Ship, order: int, at := -1, at2 := -1, charge := -1) -> void:
-	# A ship of your own hulls digs or hauls, as it is told.
-	if not ship.hull.is_empty():
-		var job := Job.MINER if order == Order.MINE else Job.FREIGHTER if order == Order.ROUTE or order == Order.AREA else ship.job
-		if job != ship.job:
-			ship.job = job
-			ship.goods = 0
 	ship.order = order
 	ship.at = at
 	ship.at2 = at2
@@ -2159,6 +2153,11 @@ func unpack(data: Dictionary) -> void:
 			if told.size() > 9 and not told[9].is_empty():
 				ship.hull = told[9]
 				ship.hold = Shipyard.hold_of(ship.hull)
+				# Before there were mining ships, cargo ships could be told to dig.
+				if ship.hull.hull != Shipyard.MINER and ship.job == Job.MINER:
+					ship.job = Job.FREIGHTER
+					ship.order = Order.HOLD
+					ship.goods = 0
 			ship.reach = told[4]
 			ship.goods = told[5]
 			ship.risk = told[6]

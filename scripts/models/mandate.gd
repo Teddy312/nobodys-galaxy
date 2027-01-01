@@ -4,7 +4,7 @@
 extends "faction_kit.gd"
 
 const MODELS := ["lancer", "herald", "halberd", "quartermaster", "justiciar", "legion", "sovereign", "exodus",
-	"bastion", "tollhouse", "rock_fort", "signal_post", "sunthrone"]
+	"bastion", "tollhouse", "rock_fort", "signal_post", "sunthrone", "miner"]
 const HUB := "sunthrone"
 
 const IVORY := Color("#c6bfae")
@@ -639,4 +639,35 @@ func sunthrone() -> Node3D:
 	tower(Vector3(0, 590, 1420), 110.0, 520.0, 5)
 	for s in [-1.0, 1.0]:
 		thruster(Vector3(s * 130, 0, 1900), 90.0)
+	return finish()
+
+
+# ---------------------------------------------------------------- mining
+
+## Prospector mining ship, about 110 m: two armoured drill booms and an ore hold.
+func miner() -> Node3D:
+	uv_scale = 14.0
+	hull([[-26, 8, 5, 6], [-16, 12, 7, 8], [4, 13, 7, 8], [10, 8, 5, 6]], [1])
+	tower(Vector3(0, 7.0, -8), 5.0, 10.0, 2)
+	# The ore hold: an open-topped armoured bin.
+	hull([[10, 14, 3, 11], [16, 18, 4, 13], [42, 18, 4, 13], [48, 13, 3, 10]], [1])
+	rock(Vector3(-7, 5, 21), Vector3(8, 5, 8), 4)
+	rock(Vector3(7, 5, 31), Vector3(9, 6, 9), 9)
+	rock(Vector3(-4, 4, 39), Vector3(7, 4, 6), 13)
+	for z: float in [12.0, 27.0, 42.0]:
+		box(Vector3(0, 9.5, z), Vector3(38, 1.6, 2.0), BRASS)
+		for s in [-1.0, 1.0]:
+			box(Vector3(s * 18, 6.5, z), Vector3(2.0, 7, 2.4), IRON)
+	for s in [-1.0, 1.0]:
+		box(Vector3(s * 16, -4, -12), Vector3(8, 6, 12), STONE)
+		_beam(Vector3(s * 16, -4, -18), Vector3(s * 14, -5, -46), 4.6, IRON)
+		_beam(Vector3(s * 16, -1, -14), Vector3(s * 14.4, -3, -36), 1.6, BRASS)
+		# Drill head: toothed steps down to a brass point.
+		tube(s * 14, -5, [[-66, 0.2], [-58, 3.0], [-57, 2.4], [-52, 4.8], [-51, 4.0], [-45, 6.2]],
+			func(i: int, k: int) -> Color: return BRASS if i == 0 or k % 2 == 0 else IRON, 10)
+		sun(Vector3(s * 18.2, 0.0, 29), 3.6, Vector3(s, 0, 0))
+		thruster(Vector3(s * 9, -3, 53), 4.2)
+		lamp(Vector3(s * 11, -1, -28), AMBER, 2.0)
+	decks(13.2, [0.5], -14, 4, 8, 0.9, 0.9)
+	_nav(19, 40, 2.0)
 	return finish()
