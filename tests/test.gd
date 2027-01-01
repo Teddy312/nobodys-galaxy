@@ -121,7 +121,7 @@ func _run_all() -> void:
 	var drift: Vector2 = art.call(Cockpit.DRIFT_HIT.get_center())
 	var arm: Vector2 = art.call(Cockpit.ARM_HIT.get_center())
 	var mid: Vector2 = art.call(Cockpit.on_screen(Cockpit.LEFT) * Vector2(46, 44))
-	var start: Vector2 = art.call(Vector2(110, 720))
+	var start: Vector2 = art.call(Vector2(160, 740))
 
 	c.press(0, start)
 	c.drag(0, start + Vector2(400, -400))
@@ -144,6 +144,26 @@ func _run_all() -> void:
 	c.drag(2, art.call(Vector2(40, 778)))
 	check(main.flight.throttle == 0.0, "throttle goes to zero")
 	c.release(2)
+	# The joystick comes after every control and panel, near misses too.
+	var page := c.page
+	for near: Vector2 in [Vector2(10, 700), Vector2(110, 735), Vector2(57, 670)]:
+		c.press(2, art.call(near))
+		check(c._throttle_finger == 2 and c._stick_finger < 0, "just by the throttle is the throttle (%s)" % near)
+		c.release(2)
+	c.press(2, art.call(Vector2(57, 700)))
+	c.press(0, art.call(Vector2(60, 720)))
+	check(c._stick_finger < 0, "a second thumb on the throttle does not steer")
+	c.release(0)
+	c.release(2)
+	c.press(2, art.call(Vector2(8, 630)))
+	check(c._swipe_finger == 2 and c._stick_finger < 0, "just by the left screen is the left screen")
+	c.release_all()
+	for glass: Vector2 in [Cockpit.on_screen(Cockpit.RADAR) * Vector2(44, 44), Cockpit.THROTTLE_READOUT.get_center()]:
+		c.press(2, art.call(glass))
+		check(c._stick_finger < 0, "the radar and readouts do not steer (%s)" % glass)
+		c.release(2)
+	c.page = page
+	main.flight.throttle = 0.0
 	c.press(0, art.call(c.tune_rect().get_center()))
 	c.press(0, art.call(c.plus_rect(0).get_center()))
 	check(is_equal_approx(main.flight.turn_speed, 1.8), "tuning panel changes the ship")
@@ -250,6 +270,7 @@ func _run_all() -> void:
 	_test_size()
 	_test_battle()
 	_test_station_shape()
+	_test_leaving()
 	_test_ways_in()
 	_test_hub_docking()
 	_test_rings()
@@ -279,6 +300,7 @@ func _run_all() -> void:
 	await _test_orders(main, c)
 	await _test_travel(main)
 	await _test_cruise(main, c)
+	await _test_through(main, c)
 	await _test_debug(main, c)
 	await _test_history(main, c)
 	_test_fixed_stars()
@@ -643,6 +665,30 @@ func _test_hub_docking() -> void:
 	check(all_parked, "the ship still sets down square on any pad, floor or ceiling")
 	check(tilt_leaving < 0.01, "taking off, it is level with the exit again (%.3f)" % tilt_leaving)
 	check(worst_jump < 0.05, "and rolls on and off the floor smoothly (%.3f rad in a frame)" % worst_jump)
+
+
+## Flying out of the door sets off no warning, at any speed; coming back uncleared does.
+func _test_leaving() -> void:
+	for speed: float in [1.0, 0.25, 0.05]:
+		var d := Docking.new()
+		var f := Flight.new()
+		d.park(f)
+		d.release(f)
+		var heard: Array = []
+		for i in 60 * 200:
+			d.traffic.ships.clear()
+			if d.phase == Docking.Phase.FREE:
+				f.throttle = speed
+				f.step(1.0 / 60.0)
+			var result := d.step(1.0 / 60.0, f)
+			if result in ["shut", "fast", "bumped", "exited"]:
+				heard.append(result)
+			if f.position.z - d.mouth().z < -60.0:
+				break
+		check(heard == ["exited"] and not d.leaving, "leaving at %d%% throttle sets off no warning (%s)" % [roundi(speed * 100.0), heard])
+		f.position = d.mouth() + Vector3(0, 0, -2.0)
+		f.velocity = Vector3(0, 0, 20)
+		check(d.step(1.0 / 60.0, f) == "shut", "and coming back uncleared is still turned away")
 
 
 func _test_station_shape() -> void:
@@ -1767,6 +1813,28 @@ func _test_taps(main: Node, c: Controls) -> void:
 	c.drag(3, middle + Vector2(200, 0))
 	c.release(3)
 	check(e.picked == "", "a drag only steers")
+	# Only through the window: the same world behind the cockpit cannot be tapped.
+	var console := c.to_canvas(Vector2(180, 700))
+	var pillar := c.to_canvas(Vector2(35, 300))
+	check(c.through_window(middle) and not c.through_window(console) and not c.through_window(pillar),
+		"the window is told from the cockpit")
+	for spot: Vector2 in [console, pillar]:
+		look.call(system.local(world))
+		var way: Vector3 = system.local(world) - f.position
+		f.basis = Basis(Quaternion(c._ray(spot).normalized(), way.normalized())) * f.basis
+		main.space.advance(f, 0.0)
+		var at: Variant = c._project(system.local(world))
+		check(at != null and (at as Vector2).distance_to(spot) < 40.0 and c.place_under(at) == "",
+			"a world behind the cockpit cannot be tapped (%s)" % c.to_art(spot))
+		e.picked = ""
+		c.press(3, at)
+		c.release(3)
+		check(e.picked == "", "and a tap there sets no course")
+	for name: String in DirAccess.get_files_at("res://art/cockpits"):
+		if name.ends_with(".png"):
+			c.try_cockpit("res://art/cockpits/" + name)
+			check(c.through_window(middle) and not c.through_window(console), "and in %s" % name)
+	c.try_cockpit("")
 	f.position = main.docking.picket() + Vector3(0, 0, 5000)
 	look.call(main.docking.picket())
 	e.picked = world
@@ -2185,8 +2253,8 @@ func _test_cruise(main: Node, c: Controls) -> void:
 	main.cruise.engage(main.flight, "picket")
 	main.cruise.autopilot = true
 	_cruise_for(main, 4.0)
-	c.press(0, c.to_canvas(Vector2(110, 720)))
-	c.drag(0, c.to_canvas(Vector2(110, 720)) + Vector2(150, 0))
+	c.press(0, c.to_canvas(Vector2(160, 740)))
+	c.drag(0, c.to_canvas(Vector2(160, 740)) + Vector2(150, 0))
 	main._physics_process(1.0 / 60.0)
 	check(main.cruise.cruising() and not main.cruise.autopilot, "a drag takes the ship back from the autopilot")
 	c.release(0)
@@ -2758,6 +2826,91 @@ func _tap_node(view: SystemMap, name: String) -> void:
 
 
 ## Takes the next leg of the course: through a ring, or by lining up and running the drive.
+## Super cruise through a gate and out the other side, and a jump to a star without leaving it.
+func _test_through(main: Node, c: Controls) -> void:
+	await main.restart()
+	await process_frame
+	var atlas: Atlas = main.atlas
+	var home: int = main.economy.system
+	var next: int = atlas.gates(home)[0]
+	var ring := "gate:%d" % next
+	_home(main)
+	main.docking.traffic.ships.clear()
+
+	for steering: bool in [true, false]:
+		var name := "the autopilot" if steering else "flying by hand"
+		await main.restart()
+		_home(main)
+		main.docking.traffic.ships.clear()
+		main.set_course(next)
+		var system: StarSystem = main.docking.system
+		main._shift(system.reframe(ring))
+		var start: Vector3 = system.local(ring) + (system.local("kestrel") - system.local(ring)).normalized() * 400000.0
+		_free_at(main, start, system.local(ring))
+		main._shift(system.reframe(ring))
+		_free_at(main, system.local(ring) + (system.local("kestrel") - system.local(ring)).normalized() * 400000.0, system.local(ring))
+		main.cruise.engage(main.flight, main.economy.usual_course())
+		main.cruise.autopilot = steering
+		check(main.cruise.target == ring, "%s: the drive makes for the gate" % name)
+		var slowest := INF
+		var dropped := false
+		var fast := false
+		for i in 60 * 600:
+			main._physics_process(1.0 / 60.0)
+			main.combat.countdown = -1.0
+			fast = fast or main.cruise.speed > 2000.0
+			if fast and main.jumping <= 0.0:
+				slowest = minf(slowest, main.cruise.speed)
+				dropped = dropped or not main.cruise.active()
+			if main.jumping > 0.0:
+				break
+		check(main.jumping > 0.0 and not dropped, "%s: flown through the ring without dropping out" % name)
+		check(slowest >= Cruise.GATE_SPEED - 1.0, "%s: it only slows to %d" % [name, roundi(slowest)])
+		for i in int(Main.JUMP_TIME * 60) + 2:
+			main._physics_process(1.0 / 60.0)
+		check(main.economy.system == next and main.cruise.cruising() and main.cruise.autopilot == steering, "%s: still in super cruise on the other side" % name)
+		var after := INF
+		for i in 180:
+			main._physics_process(1.0 / 60.0)
+			after = minf(after, main.cruise.speed)
+		check(main.cruise.cruising() and main.jumping <= 0.0, "%s: and it stays on" % name)
+		check(after >= Cruise.GATE_SPEED - 1.0, "%s: without braking for the ring behind (%d)" % [name, roundi(after)])
+
+	# A jump by drive, from super cruise.
+	var from := -1
+	var to := -1
+	for a in atlas.stars:
+		if atlas.settled(a.id) or a.id == home:
+			continue
+		if from < 0:
+			from = a.id
+		elif atlas.distance(from, a.id) < Atlas.JUMP_MAX and atlas.distance(from, a.id) > 1.0 and not atlas.gates(from).has(a.id):
+			to = a.id
+			break
+	check(to >= 0, "two stars a jump apart")
+	await main.restart()
+	main.jump_to = from
+	main._by_gate = false
+	main._come_out()
+	main.economy.fuel = Economy.TANK
+	main.set_course(to)
+	var out := Vector3(0, 3.0e10, 0)
+	_free_at(main, out, out + c.jump_aim * 100.0)
+	main.cruise.engage(main.flight, "planet")
+	for i in 400:
+		main._physics_process(1.0 / 60.0)
+	check(main.cruise.cruising() and c.jump_shown(), "JUMP is there in super cruise")
+	main.flight.basis = Basis.looking_at(c.jump_aim)
+	_tap_art(c, Cockpit.CRUISE_JUMP_HIT)
+	check(main.charging > 0.0 and main.cruise.cruising(), "the drive spools up in super cruise")
+	for i in int(Main.CHARGE_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.jumping > 0.0, "and fires")
+	for i in int(Main.JUMP_TIME * 60) + 2:
+		main._physics_process(1.0 / 60.0)
+	check(main.economy.system == to and not main.cruise.active(), "out of super cruise at the other star")
+
+
 func _jump(main: Node, by_gate: bool) -> void:
 	if not by_gate:
 		var at := Vector3(0, 0, -30000)
