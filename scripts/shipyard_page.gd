@@ -93,7 +93,10 @@ func rows() -> Array:
 	if not waiting.is_empty():
 		out.append({"slips": waiting.size()})
 	var size := -1
+	var sold := menu.ship_sizes()
 	for i in Shipyard.HULLS.size():
+		if not sold.has(Shipyard.HULLS[i].size):
+			continue
 		if Shipyard.HULLS[i].size != size:
 			size = Shipyard.HULLS[i].size
 			out.append({"heading": Shipyard.SIZE_NAMES[size]})

@@ -233,15 +233,23 @@ func here() -> String:
 	return economy.port
 
 
-## Ships are sold at the big hubs, and at stations with a hull yard of their own.
+## The sizes of ship sold where you are: small and medium ones at wharfs, large and
+## capital ones at shipyards, and all of them at the big hubs.
+func ship_sizes() -> Array:
+	var sizes := Shipyard.Size
+	if here() == "kestrel_wharf":
+		return [sizes.SMALL, sizes.MEDIUM]
+	if here() == "kestrel_yard":
+		return [sizes.LARGE, sizes.CAPITAL]
+	if StarSystem.hangar(here()):
+		for port: Dictionary in atlas.ports(economy.system):
+			if port.id == here() and port.hub:
+				return [sizes.SMALL, sizes.MEDIUM, sizes.LARGE, sizes.CAPITAL]
+	return []
+
+
 func has_shipyard() -> bool:
-	if not StarSystem.hangar(here()):
-		return false
-	for port: Dictionary in atlas.ports(economy.system):
-		if port.id == here() and port.hub:
-			return true
-	var place: Market.Place = economy.market.place(economy.system, here())
-	return place != null and place.works.any(func(n: int) -> bool: return Industry.WORKS[n].makes == Industry.HULL)
+	return not ship_sizes().is_empty()
 
 
 ## A city talks like a station, though you set down in it as at an outpost.
@@ -611,7 +619,7 @@ func _choose(what: String) -> void:
 			changed.emit()
 		"SHIPYARD" when not has_shipyard():
 			sound.play("deny")
-			_say(who["chief"], ["NO SHIPYARD HERE. TRY A HUB,", "OR A STATION THAT BUILDS", "HULLS."])
+			_say(who["chief"], ["WE SELL NO SHIPS HERE. TRY", "A HUB, A WHARF OR A", "SHIPYARD."])
 		_:
 			sound.play("click")
 			page = what
