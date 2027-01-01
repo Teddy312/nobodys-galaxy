@@ -5,6 +5,7 @@ uniform sampler2D soil : filter_linear_mipmap, repeat_enable;
 uniform sampler2D pits : filter_linear_mipmap, repeat_enable;
 uniform sampler2D cracks : filter_linear_mipmap, repeat_enable;
 uniform sampler2D craters : filter_linear_mipmap, repeat_enable;
+uniform float cloudless = 0.0;   // 1 on the ground, where clouds hang in the air instead
 
 float paint(sampler2D tex, vec3 n, float scale) {
 	vec3 w = n * n;
@@ -82,7 +83,7 @@ Look ground(int kind, vec3 n, float light, sampler2D map) {
 		o.color = mix(o.color, vec3(0.35, 0.55, 0.30), isle);
 		vec3 q = n + wob * 0.9;
 		float swirl = paint(soil, vec3(q.x, q.y * 2.6, q.z), 1.3) * 0.65 + paint(soil, q, 6.0) * 0.35;
-		o.color = mix(o.color, vec3(0.93, 0.95, 0.98), smoothstep(0.57, 0.76, swirl) * 0.85);
+		o.color = mix(o.color, vec3(0.93, 0.95, 0.98), smoothstep(0.57, 0.76, swirl) * 0.85 * (1.0 - cloudless));
 		o.air = vec3(0.30, 0.55, 1.0); o.thick = 1.0;
 	} else if (kind == 3) {     // Earth-like
 		float e = h + (paint(soil, n, 2.0) - 0.5) * 0.18 - 0.015;
@@ -95,7 +96,7 @@ Look ground(int kind, vec3 n, float light, sampler2D map) {
 		float cap = smoothstep(0.76, 0.80, abs(n.y) + (h - 0.5) * 0.5);
 		o.color = mix(o.color, vec3(0.93, 0.96, 1.0), cap);
 		float cloud = smoothstep(0.57, 0.76, paint(soil, n + wob * 0.8, 1.0) * 0.6 + paint(soil, n + wob * 0.3, 5.0) * 0.4);
-		o.color = mix(o.color, vec3(0.95), cloud * 0.75);
+		o.color = mix(o.color, vec3(0.95), cloud * 0.75 * (1.0 - cloudless));
 		o.air = vec3(0.30, 0.52, 0.98); o.thick = 0.9;
 	} else if (kind == 4) {     // ice world
 		o.color = mix(vec3(0.52, 0.68, 0.83), vec3(0.88, 0.92, 0.96), smoothstep(0.40, 0.58, h));
@@ -194,7 +195,7 @@ Look ground(int kind, vec3 n, float light, sampler2D map) {
 		o.color = mix(o.color, sea, smoothstep(0.56, 0.60, face));
 		vec3 eddy = n + wob * 1.3;
 		float cloud = smoothstep(0.52, 0.70, paint(soil, eddy, 2.2)) * smoothstep(0.55, 0.95, light);
-		o.color = mix(o.color, vec3(0.96), cloud);
+		o.color = mix(o.color, vec3(0.96), cloud * (1.0 - cloudless));
 		o.air = vec3(0.55, 0.70, 1.0); o.thick = 0.7;
 	} else {                    // one of Sol's own, from its painted map
 		vec2 uv = vec2(atan(n.x, n.z) / TAU + 0.5, acos(clamp(n.y, -1.0, 1.0)) / PI);
@@ -202,7 +203,7 @@ Look ground(int kind, vec3 n, float light, sampler2D map) {
 		fine = paint(soil, n, 90.0);
 		if (kind == 101) {      // Earth: clouds over the map
 			float cloud = smoothstep(0.54, 0.76, paint(soil, n + wob * 0.8, 1.4) * 0.6 + paint(soil, n + wob * 0.3, 6.0) * 0.4);
-			o.color = mix(o.color, vec3(0.95), cloud * 0.75);
+			o.color = mix(o.color, vec3(0.95), cloud * 0.75 * (1.0 - cloudless));
 			o.air = vec3(0.30, 0.52, 0.98); o.thick = 0.9;
 		} else if (kind == 102) { o.air = vec3(0.95, 0.60, 0.42); o.thick = 0.35;   // Mars
 		} else if (kind == 103) { o.air = vec3(0.98, 0.86, 0.55); o.thick = 1.1;    // Venus

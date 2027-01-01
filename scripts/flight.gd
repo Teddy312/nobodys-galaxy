@@ -16,6 +16,8 @@ var stick := Vector2.ZERO    ## x: right is positive, y: nose up is positive
 var drifting := false
 var boost := 1.0             ## engine power: scales speed and turning
 var level_up := Vector3.UP   ## what the ship levels itself to: a ring's flat face in one
+var reach := 1.0             ## far more speed where there is far to go: high over a world
+var level_any_way := false   ## roll right way up even from upside down, as over ground
 
 var _turn := Vector2.ZERO
 
@@ -34,6 +36,8 @@ func step(delta: float) -> void:
 	# Gently roll back to level, except when pointing nearly straight up or down.
 	var level := 1.0 - absf(forward().dot(level_up))
 	var tilt := asin(clampf(basis.x.dot(level_up), -1.0, 1.0))
+	if level_any_way:
+		tilt = atan2(basis.x.dot(level_up), basis.y.dot(level_up))
 	basis = Basis(basis.z.normalized(), -tilt * level * minf(1.5 * delta, 1.0)) * basis
 	basis = basis.orthonormalized()
 
@@ -41,7 +45,7 @@ func step(delta: float) -> void:
 		# Engines let go: the ship keeps sliding the way it was already going.
 		velocity *= exp(-0.03 * delta)
 	else:
-		var wanted := forward() * throttle * top_speed * boost
+		var wanted := forward() * throttle * top_speed * boost * reach
 		velocity = velocity.lerp(wanted, 1.0 - exp(-grip * delta))
 	position += velocity * delta
 

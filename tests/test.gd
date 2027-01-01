@@ -285,6 +285,7 @@ func _run_all() -> void:
 	await _test_milky_way(main, c)
 	await _test_star_map(main)
 	_test_sway(main, c)
+	_test_landfall(main, c)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -2069,7 +2070,12 @@ func _test_cruise(main: Node, c: Controls) -> void:
 		for i in 600:
 			main._physics_process(1.0 / 60.0)
 		var height: float = main.flight.position.distance_to(system.local(body)) - radius
-		check(height >= system.floor_of(body) - radius * 1.0e-6 - 2.0, "and cannot fly into it")
+		# A solid world can be flown right down to: its ground stops you instead.
+		if Surface.solid(system.places[body]):
+			check(main.space.landfall.active() and main.space.landfall.above_ground() >= Landfall.CLEAR - 1.0,
+				"and can fly on down, but not into the ground")
+		else:
+			check(height >= system.floor_of(body) - radius * 1.0e-6 - 2.0, "and cannot fly into it")
 
 	_home(main)
 	_free_at(main, Vector3(0, 0, -5000), main.docking.picket())
@@ -3567,3 +3573,64 @@ func _test_real_work(main: Node, c: Controls) -> void:
 	check(away.pay_system() == home and away.where() == home, "a far hunt is handed in where it was posted")
 	await main.restart()
 	await process_frame
+
+
+## Down to a world and back: the ship goes round with its ground and cannot fly into it.
+func _test_landfall(main: Node, c: Controls) -> void:
+	check(Surface.solid({"radius": 6.0e6, "kind": "planet", "look": Worlds.EARTHLIKE}), "a rocky world has ground")
+	check(not Surface.solid({"radius": 6.0e7, "kind": "giant", "look": Worlds.GAS}), "a gas giant has none")
+	_home(main)
+	_free_at(main, main.flight.position, main.docking.mouth())
+	var system: StarSystem = main.docking.system
+	var land: Landfall = main.space.landfall
+	var radius := system.radius("planet")
+	var out := system.offset_between("sun", "planet").normalized()
+	main._shift(system.reframe("planet", out * radius * 1.04))
+	main.flight.position = Vector3.ZERO
+	var side := out.cross(Vector3.UP).normalized()
+	main.flight.basis = Basis.looking_at((side - out * 0.8).normalized(), out)
+	main._physics_process(1.0 / 60.0)
+	check(land.active() and land.body == "planet", "close to a world you go round with it")
+	var began := land.altitude()
+	var lowest := INF
+	main.flight.throttle = 1.0
+	for i in 60 * 90:
+		var up := land.up()
+		var ahead: Vector3 = main.flight.forward()
+		var flat := (ahead - up * ahead.dot(up)).normalized()
+		main.flight.basis = Basis.looking_at((flat - up * 0.8).normalized(), up)
+		main._physics_process(1.0 / 60.0)
+		lowest = minf(lowest, land.above_ground())
+	check(began > 200000.0 and land.above_ground() < 100.0, "you can fly down from high above in a minute and a half")
+	check(lowest >= Landfall.CLEAR - 1.0, "the ground stops the ship")
+	check(main.space.on_ground() and main.space.ground.ready_to_show, "and the ground is there to see")
+	check(main.flight.position == Vector3.ZERO and system.anchor == "planet", "positions are measured from the ship")
+	check(c.cruise_blocked().ends_with("CLIMB FIRST"), "the drive will not catch down among the hills")
+	main.flight.throttle = 0.0
+	for i in 120:
+		main._physics_process(1.0 / 60.0)
+	var held := land.fixed.duplicate()
+	var was: float = main.today.call()
+	main.today = func() -> float: return was + 3600.0
+	main._physics_process(1.0 / 60.0)
+	var drifted := Vector3(land.fixed[0] - held[0], land.fixed[1] - held[1], land.fixed[2] - held[2]).length()
+	check(drifted < 5.0, "an hour later you are over the same spot of ground")
+	main.today = func() -> float: return DAY
+	main.flight.throttle = 1.0
+	for i in 60 * 90:
+		if not land.active():
+			break
+		main.flight.basis = Basis.looking_at(land.up(), main.flight.basis.y)
+		main._physics_process(1.0 / 60.0)
+	check(not land.active() and main.flight.reach == 1.0, "and climbing lets go of the world again")
+	main._physics_process(1.0 / 60.0)
+	check(not main.space.on_ground(), "with the planet back in the sky")
+	main._shift(system.reframe("planet", out * radius * 1.01))
+	main.flight.position = Vector3.ZERO
+	main._physics_process(1.0 / 60.0)
+	check(land.active(), "it takes hold again on the way back")
+	main._shift(system.reframe("kestrel", Vector3(0, 0, -3000)))
+	main.flight.position = Vector3.ZERO
+	main._physics_process(1.0 / 60.0)
+	check(not land.active(), "being moved somewhere else lets go")
+	_home(main)

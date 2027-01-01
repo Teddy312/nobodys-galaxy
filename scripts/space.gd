@@ -3,6 +3,7 @@ class_name Space
 extends Node3D
 
 const SEEN := 300000.0     ## stations and gates further off than this are not drawn
+const GROUND_AT := 25000.0  ## below this the ground is built; above, the sky paints the world
 const FIELD := 700.0        ## asteroids wrap around the ship inside a cube this far each way
 const DUST := 90.0
 const ROCKS := 140
@@ -13,6 +14,10 @@ var rocks: Array[MeshInstance3D] = []
 var docking: Docking
 var cruise := Cruise.new()
 var station := StationView.new()
+var landfall := Landfall.new()
+var ground := Ground.new()
+var eye := Vector3.ZERO         ## where the camera is, in the ship's measurements
+var into := Basis.IDENTITY      ## from the system's directions into the scene's
 var bulk: Array[Node3D] = []    ## the station as something that stops shots and pirates
 var ships: Array[Node3D] = []   ## the same for each of the station's ships
 var sky := Sky3D.new()
@@ -26,6 +31,8 @@ var _named := ""                  ## the two names now painted up
 var _owner := ""
 var gate := Node3D.new()         ## the ring you fly through to another system
 var _sun := DirectionalLight3D.new()
+var _env := Environment.new()
+var _underfoot := ""            ## the world whose ground is built
 var _dust_view := MultiMeshInstance3D.new()
 
 var _dust := MultiMesh.new()
@@ -47,7 +54,7 @@ func _ready() -> void:
 	camera.near = 0.5
 	add_child(camera)
 
-	var env := Environment.new()
+	var env := _env
 	env.background_mode = Environment.BG_SKY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -63,6 +70,8 @@ func _ready() -> void:
 	if docking == null:
 		docking = Docking.new()
 	add_child(_picket)
+	ground.visible = false
+	add_child(ground)
 
 	add_child(_belt)
 	add_child(_ring)
@@ -106,9 +115,21 @@ func glow(energy: float) -> void:
 	_sun.light_energy = energy
 
 
+## Where a point of the ship's measurements is in the scene. They differ only over
+## ground, which is drawn in a frame of its own.
+func to_scene(at: Vector3) -> Vector3:
+	return camera.position + into * (at - eye)
+
+
+## Whether the world's own ground is what you see.
+func on_ground() -> bool:
+	return ground.visible
+
+
 ## Makes the view that of another system.
 func dress(look: Dictionary, owner: String) -> void:
 	sky.dress(look)
+	_underfoot = ""
 	_sun.light_color = (look.sun as Color).lerp(Color.WHITE, 0.2)
 	_sun.light_energy = 0.5 if look.get("kind", "") == "BROWN_DWARF" else 1.9
 	_picket_sign.text = look.outpost
@@ -359,15 +380,67 @@ func obstacles() -> Array[Node3D]:
 	return out
 
 
+## Builds and shows the ground when a world is close underneath, and puts the camera
+## in it.
+func _over_ground(flight: Flight, view: Basis) -> void:
+	# Docked, jumped or teleported away: the world is let go of at once.
+	if landfall.active() and landfall.stale(docking.system, flight):
+		landfall.leave(flight)
+	var near := landfall.active() and not cruise.cruising()
+	var low := near and landfall.altitude() < (GROUND_AT * 1.1 if ground.visible else GROUND_AT)
+	if low and _underfoot != landfall.body:
+		_underfoot = landfall.body
+		var world: Dictionary = docking.system.places[landfall.body]
+		var looks := {"kind": world.get("look", Worlds.CRATERED), "hue": world.get("hue", 0.0)}
+		for name: String in ["soil", "pits", "cracks", "craters"]:
+			looks[name] = sky.material.get_shader_parameter(name)
+		if world.has("map"):
+			looks.map = load("res://art/worlds/%s.png" % world.map)
+		ground.begin(landfall.surface, looks)
+	ground.visible = low
+	var sun := docking.system.local("sun") - flight.position
+	if low:
+		ground.follow(landfall.fixed, landfall.above_ground(), not ground.ready_to_show)
+		var from := landfall.turn * ground.frame
+		into = from.inverse()
+		var at := ground.within(landfall.fixed)
+		camera.transform = Transform3D(into * view, at)
+		ground.scatter(at, landfall.above_ground())
+		ground.weather(landfall.altitude(), sun.normalized().dot(landfall.up()))
+		ground.material.set_shader_parameter("sun_body", (landfall.turn.inverse() * sun).normalized())
+		var height := maxf(landfall.above_ground(), 1.0)
+		camera.near = clampf(height * 0.15, 0.5, 200.0)
+		var horizon := sqrt(2.0 * landfall.surface.radius * (maxf(landfall.altitude(), height) + 100.0))
+		camera.far = clampf(horizon * 1.5 + 60000.0, 100000.0, 2.5e6)
+	else:
+		into = Basis.IDENTITY
+		camera.transform = Transform3D(view, flight.position)
+		camera.near = 0.5
+		camera.far = 12000.0
+	eye = flight.position
+	sky.material.set_shader_parameter("sky_turn", into.inverse())
+	_env.ambient_light_color = Color("#8891b8") if low else Color("#2a3152")
+	# Under a sky: thinner the higher you are.
+	if near:
+		var air := landfall.surface.air()
+		var height := maxf(landfall.altitude(), 0.0)
+		var thick: float = air.thick * exp(-height / 25000.0)
+		sky.air(thick if thick > 0.01 else 0.0, landfall.up(),
+			sqrt(maxf(1.0 - pow(landfall.surface.radius / (landfall.surface.radius + height), 2.0), 0.0)),
+			air.low, air.high)
+	else:
+		sky.air(0.0)
+
+
 ## Moves the camera with the ship and returns true if the ship hit a rock.
 func advance(flight: Flight, delta: float) -> bool:
 	var bank := Basis(flight.forward(), flight.stick.x * 0.12)
-	camera.transform = Transform3D(bank * flight.basis, flight.position)
+	_over_ground(flight, bank * flight.basis)
 	place()
-	sky.look_from(flight.position, docking.system)
+	sky.look_from(flight.position, docking.system, landfall.body if ground.visible else "")
 	_show_pods(delta)
 	# The light comes from where the sun really is.
-	var sunward := docking.system.local("sun") - flight.position
+	var sunward := into * (docking.system.local("sun") - flight.position)
 	if absf(sunward.normalized().y) < 0.99:
 		_sun.basis = Basis.looking_at(-sunward.normalized())
 	# Indoors the light is the hangar's own, from overhead.
@@ -377,6 +450,22 @@ func advance(flight: Flight, delta: float) -> bool:
 	RenderingServer.global_shader_parameter_set("indoors", 1.0 if indoors else 0.0)
 	# No space dust indoors.
 	_dust_view.visible = not docking.shape().within(flight.position - docking.mouth())
+	# Down by a world there is no dust, and no loose rocks.
+	if landfall.active():
+		_dust_view.visible = false
+		_belt.show_around(flight.position, false)
+		_ring.show_around(flight.position, {}, 0.0, Color.WHITE)
+		for rock in rocks:
+			rock.visible = false
+		if ground.visible:
+			station.visible = false
+			_picket.visible = false
+			gate.visible = false
+			for ship in ships:
+				ship.visible = false
+			for pod: Node3D in _pods.values():
+				pod.visible = false
+		return false
 	_update_dust(flight, delta)
 
 	var hit := false
