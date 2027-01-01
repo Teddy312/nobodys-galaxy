@@ -16,6 +16,10 @@ uniform float mate_size = 0.0;         // 0 with none
 uniform vec3 mate_hot : source_color = vec3(1.0);
 uniform vec3 mate_cool : source_color = vec3(0.5);
 uniform vec3 mate_halo : source_color = vec3(1.0);
+uniform float pulse_turn = 0.0;        // how far round a pulsar has spun
+uniform float pulse_lean = 1.3;        // how far its beams lie off the spin
+
+const float SPIN_TILT = 0.55;          // the spin axis on the sky, off upright
 
 float h3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 // Value noise from one look at a picture of dice: cheap enough to fill the screen.
@@ -38,7 +42,49 @@ float worley(vec3 p) {
 		+ textureLod(cracks, p.xy / 10.0 + 0.71, 0.0).r * w.z;
 }
 
+vec2 spin(vec2 v, float a) { return vec2(cos(a) * v.x - sin(a) * v.y, sin(a) * v.x + cos(a) * v.y); }
+
 vec3 bands(vec3 c) { return floor(c * 24.0 + 0.5) / 24.0; }
+
+// Storms at the edge: loops of fire that rise off the face, twist, and fall back, each
+// one coming up somewhere new. Some fling a knot of gas clear.
+float storms(vec2 q) {
+	float r = length(q);
+	if (r < 0.97 || r > 2.2) return 0.0;
+	float out_ = 0.0;
+	for (int i = 0; i < 5; i++) {
+		float fi = float(i);
+		float period = 7.0 + 7.0 * h3(vec3(fi, 1.0, 7.0));
+		float t = TIME / period + h3(vec3(fi, 2.0, 9.0));
+		float age = fract(t);
+		float turn = floor(t);
+		float a0 = h3(vec3(fi, turn, 1.0)) * 6.283;
+		vec2 up = vec2(cos(a0), sin(a0));
+		vec2 rel = vec2(dot(q - up, vec2(-up.y, up.x)), dot(q - up, up));
+		float grow = sin(age * 3.14159);
+		float wide = 0.1 + 0.15 * h3(vec3(fi, turn, 2.0));
+		float high = (0.15 + 0.5 * h3(vec3(fi, turn, 3.0))) * pow(grow, 0.7) + 0.005;
+		float rise = clamp(rel.y / high, 0.0, 1.0);
+		float rag = (fbm(vec3(q * 13.0 - up * TIME * 0.6, fi)) - 0.5) * 0.08;
+		float lit = smoothstep(0.0, 0.12, age) * smoothstep(1.0, 0.72, age);
+		// Two strands wound round each other, winding tighter as they climb.
+		for (int k = 0; k < 2; k++) {
+			float side = float(k) * 2.0 - 1.0;
+			float u = rel.x - side * wide * 0.7 * sin(rise * 4.0 + age * 9.0) * age;
+			float d = abs(length(vec2(u, rel.y * wide / high)) - wide) + rag;
+			// Falling back, it breaks into rain.
+			float whole = step(smoothstep(0.65, 1.0, age) * 0.75, fbm(vec3(q * 9.0 + up * TIME * 0.9, 4.0 + side)));
+			out_ = max(out_, smoothstep(0.055, 0.005, d) * whole * lit);
+		}
+		if (h3(vec3(fi, turn, 4.0)) > 0.6 && age > 0.4) {
+			float fly = (age - 0.4) / 0.6;
+			vec2 knot = rel - vec2(wide * 0.6 * sin(fly * 5.0), high + fly * 0.5);
+			float blob = length(knot * vec2(1.0, 0.7)) + rag * 1.5;
+			out_ = max(out_, smoothstep(0.11, 0.02, blob) * (1.0 - fly));
+		}
+	}
+	return out_ * step(0.985, r);
+}
 
 // One ball of gas. q is in star radii from its middle. Returns colour and cover.
 vec4 ball(vec2 q, vec3 hi, vec3 lo, float n_cells, float contrast, float spotty, float limb, float swell, float soft) {
@@ -46,7 +92,11 @@ vec4 ball(vec2 q, vec3 hi, vec3 lo, float n_cells, float contrast, float spotty,
 	float r = length(q) / lump;
 	if (r > 1.0) return vec4(0.0);
 	vec3 n = vec3(q / lump, sqrt(max(1.0 - r * r, 0.0)));
-	vec3 p = n + (vec3(fbm(n * 5.0), fbm(n * 5.0 + 7.0), fbm(n * 5.0 + 13.0)) - 0.5) * 0.5 + vec3(TIME * 0.02, 0.0, 0.0);
+	// The star turns, and its gas boils as it goes.
+	vec3 turned_n = n;
+	turned_n.xz = spin(n.xz, TIME * 0.025);
+	vec3 boil = vec3(0.0, TIME * 0.11, TIME * 0.07);
+	vec3 p = turned_n + (vec3(fbm(turned_n * 5.0 + boil), fbm(turned_n * 5.0 + 7.0 - boil), fbm(turned_n * 5.0 + 13.0 + boil.zxy)) - 0.5) * 0.5;
 	float cell = smoothstep(0.0, 0.55, worley(p * n_cells * 0.5));
 	float fine = fbm(p * n_cells * 1.6);
 	float big = fbm(p * 3.0 + 4.0);
@@ -54,11 +104,16 @@ vec4 ball(vec2 q, vec3 hi, vec3 lo, float n_cells, float contrast, float spotty,
 	vec3 c = mix(lo, hi, clamp(v, 0.0, 1.0));
 	c += hi * smoothstep(0.85, 1.25, v) * 0.35;
 	// Starspots: dark hearts in a paler ring, keeping to two belts.
-	float sp = fbm(n * 4.2 + 21.0) - abs(abs(n.y) - 0.35) * 0.12;
+	float sp = fbm(turned_n * 4.2 + 21.0 + (fbm(turned_n * 9.0 + boil * 0.5) - 0.5) * 0.5) - abs(abs(n.y) - 0.35) * 0.12;
 	float thr = 0.74 - spotty * 0.14;
 	if (spotty > 0.0) {
 		c = mix(c, lo * 0.55, smoothstep(thr - 0.02, thr + 0.01, sp));
 		c = mix(c, lo * 0.15, smoothstep(thr + 0.035, thr + 0.05, sp));
+	}
+	// Flare-ups over the stormy ground, swelling and dying.
+	if (spotty > 0.0) {
+		float burst = fbm(turned_n * 3.4 + vec3(TIME * 0.16, 5.0, -TIME * 0.09));
+		c += hi * smoothstep(0.66, 0.8, burst) * 0.8;
 	}
 	float mu = n.z;
 	c *= 1.0 - limb * (1.0 - mu);
@@ -81,14 +136,18 @@ float spikes(vec2 q, float len) {
 	return a + b;
 }
 
-vec2 spin(vec2 v, float a) { return vec2(cos(a) * v.x - sin(a) * v.y, sin(a) * v.x + cos(a) * v.y); }
 
 vec3 star_view(vec3 ray, vec3 back) {
 	float ahead = dot(ray, sun_dir);
 	vec3 col = back;
 	// The light it throws right across the sky.
 	col += star_halo * (0.22 * pow(max(ahead, 0.0), 40.0) + 0.05 * pow(max(ahead, 0.0), 6.0)) * min(star_glow, 1.0);
-	if (ahead < 0.3) return col;
+	// Its glare thins away to nothing, with no edge anywhere to be seen.
+	float from = max(0.35, star_size * 2.2);
+	float out_to = from + 1.4;
+	float angle = acos(clamp(ahead, -1.0, 1.0));
+	if (angle >= out_to) return col;
+	vec3 sky_only = col;
 	vec3 sx = normalize(cross(sun_dir, vec3(0.0, 1.0, 0.001)));
 	vec3 sy = cross(sx, sun_dir);
 	vec2 flat_at = vec2(dot(ray, sx), dot(ray, sy));
@@ -104,20 +163,16 @@ vec3 star_view(vec3 ray, vec3 back) {
 
 	if (star_kind == 0) {          // an ordinary star, and most giants
 		col += glare(q, star_halo, star_glow);
-		float fringe = fbm(vec3(cos(ang) * 9.0, sin(ang) * 9.0, r * 5.0 - TIME * 0.3));
+		float fringe = fbm(vec3(cos(ang) * 9.0 + TIME * 0.12, sin(ang) * 9.0, r * 5.0 - TIME * 0.6));
 		col += star_halo * step(1.0, r) * exp(-(r - 1.0) * 14.0) * smoothstep(0.35, 0.75, fringe) * min(star_glow, 1.0);
-		if (star_loops > 0.0) {
-			for (int i = 0; i < 4; i++) {
-				float fi = float(i);
-				float a0 = h3(vec3(fi, 3.0, 1.0)) * 6.283;
-				vec2 foot = vec2(cos(a0), sin(a0)) * 1.0;
-				float high = 0.09 + 0.17 * h3(vec3(fi, 5.0, 2.0));
-				float d = abs(length((q - foot)) - high) + (fbm(vec3(q * 14.0, fi)) - 0.5) * 0.07;
-				col += mix(star_halo, star_hot, 0.3) * star_loops * step(0.99, r) * smoothstep(0.035, 0.0, d);
-			}
-		}
 		vec4 s = ball(q, star_hot, star_cool, star_cells, star_rough, star_spots, 0.55, 0.0, 0.015);
 		col = mix(col, bands(s.rgb), s.a);
+		if (star_loops > 0.0) {
+			// Deep red-gold fire with a white-hot thread, so it shows against the glare.
+			float fire = storms(q);
+			vec3 flame = mix(star_cool * vec3(1.0, 0.55, 0.35), star_hot * 1.2, smoothstep(0.7, 1.0, fire));
+			col = mix(col, flame, clamp(fire * 1.5, 0.0, 1.0) * min(star_loops * 1.3, 1.0));
+		}
 	} else if (star_kind == 1) {   // red giant: swollen, soft edged, breathing off its skin
 		col += glare(q, star_halo, star_glow * 0.7);
 		float air = fbm(vec3(q * 2.4, 2.0));
@@ -148,14 +203,29 @@ vec3 star_view(vec3 ray, vec3 back) {
 		col += mix(vec3(0.1, 0.55, 0.5), vec3(0.6, 0.12, 0.25), smoothstep(9.5, 12.5, rr)) * exp(-pow((rr - 10.0 - wisp * 4.0 + 2.0) / 1.5, 2.0)) * smoothstep(0.25, 0.75, wisp) * 0.65;
 		if (r < 1.0) col = mix(vec3(1.0), star_hot, smoothstep(0.55, 1.0, r));
 	} else if (star_kind == 5) {   // pulsar: a city-sized core with two sweeping beams
-		vec2 ax = spin(q, -0.55);
-		float along = abs(ax.y);
-		float wide = 0.6 + along * 0.09;
-		float beam = exp(-pow(ax.x / wide, 2.0)) * exp(-along / 38.0);
-		float core = exp(-pow(ax.x / (wide * 0.3), 2.0)) * exp(-along / 30.0);
-		col += star_halo * beam * (0.45 + 0.55 * fbm(vec3(ax.x * 0.7, along * 0.25 - TIME * 3.0, 1.0))) + vec3(0.8, 0.9, 1.0) * core * 0.8;
-		// Magnetic field lines, star_loops from pole to pole.
-		vec2 m = spin(q, -0.55);
+		// The beams lean off the spin, so they swing round like a lighthouse's: long
+		// when side on, short and wide when one comes round at you.
+		vec2 up = vec2(sin(SPIN_TILT), cos(SPIN_TILT));
+		vec3 axis = vec3(up * cos(pulse_lean) + vec2(up.y, -up.x) * sin(pulse_lean) * sin(pulse_turn), sin(pulse_lean) * cos(pulse_turn));
+		float shown = max(length(axis.xy), 0.2);
+		vec2 way = axis.xy / max(length(axis.xy), 0.001);
+		for (int i = 0; i < 2; i++) {
+			float end = float(i) * 2.0 - 1.0;
+			float near = axis.z * end;          // above 0 for the beam coming this way
+			float along = dot(q, way * end);
+			if (along <= 0.0) continue;
+			float aside = dot(q, vec2(-way.y, way.x));
+			float wide = 0.6 + along * (0.09 + 0.1 * max(near, 0.0));
+			float reach = shown * (1.0 + 0.4 * max(near, 0.0));
+			float beam = exp(-pow(aside / wide, 2.0)) * exp(-along / (38.0 * reach));
+			float core = exp(-pow(aside / (wide * 0.3), 2.0)) * exp(-along / (30.0 * reach));
+			float lit = 0.8 + 0.35 * near;
+			col += (star_halo * beam * (0.45 + 0.55 * fbm(vec3(aside * 0.7, along * 0.25 - TIME * 3.0, 1.0))) + vec3(0.8, 0.9, 1.0) * core * 0.8) * lit;
+		}
+		// Coming right at you, it swamps the star.
+		col += star_halo * smoothstep(0.86, 0.97, abs(axis.z)) * (0.7 * exp(-r / 9.0) + 0.25 * exp(-r / 40.0));
+		// Magnetic field lines, star_loops from pole to pole, wobbling with the spin.
+		vec2 m = spin(q, -SPIN_TILT + 0.18 * sin(pulse_turn));
 		float th = atan(abs(m.x), m.y);
 		float L = length(m) / max(pow(sin(th), 2.0), 0.02);
 		for (int i = 1; i <= 3; i++) {
@@ -251,12 +321,14 @@ vec3 star_view(vec3 ray, vec3 back) {
 		vec4 s2 = ball(b, vec3(1.0, 0.56, 0.3), vec3(0.6, 0.13, 0.05), 14.0, 0.8, 0.5, 0.55, 0.0, 0.03);
 		col = mix(col, bands(s2.rgb), s2.a);
 	}
-	return col;
+	return mix(sky_only, col, 1.0 - smoothstep(from, out_to, angle));
 }
 
 vec3 mate_view(vec3 ray, vec3 back) {
 	float ahead = dot(ray, mate_dir);
-	if (ahead < 0.5) return back;
+	float from = max(0.25, mate_size * 2.2);
+	float angle = acos(clamp(ahead, -1.0, 1.0));
+	if (angle >= from + 1.2) return back;
 	vec3 sx = normalize(cross(mate_dir, vec3(0.0, 1.0, 0.001)));
 	vec3 sy = cross(sx, mate_dir);
 	vec2 flat_at = vec2(dot(ray, sx), dot(ray, sy));
@@ -267,5 +339,6 @@ vec3 mate_view(vec3 ray, vec3 back) {
 	vec2 q = at / max(mate_size, 0.0035);
 	col += glare(q, mate_halo, 0.6);
 	vec4 s = ball(q, mate_hot, mate_cool, 22.0, 0.65, 0.3, 0.55, 0.0, 0.03);
-	return mix(col, bands(s.rgb), s.a);
+	col = mix(col, bands(s.rgb), s.a);
+	return mix(back, col, 1.0 - smoothstep(from, from + 1.2, angle));
 }

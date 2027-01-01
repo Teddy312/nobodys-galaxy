@@ -950,7 +950,8 @@ func _place_wrecks() -> void:
 		StarSystem.NAMES["wreck%d" % i] = "WRECK %d" % (i + 1)
 
 
-## A black hole drags at the ship, tears it apart close in, and can be read and picked over.
+## A black hole drags at the ship, swallows it if it comes too close, and can be read and
+## picked over. It never does any harm.
 func _black_hole(delta: float) -> void:
 	var out := hole_distance()
 	controls.hole_at = out
@@ -965,15 +966,33 @@ func _black_hole(delta: float) -> void:
 			_strip(name, i)
 	if out < BlackHoles.PULL:
 		# Alongside a wreck you are falling with it, so it stays put while you take it.
-		flight.position -= away * size * BlackHoles.PULL_SPEED / (out * out) * delta
+		var dragged := -away * size * BlackHoles.PULL_SPEED / (out * out) * delta
+		flight.position += dragged
+		space.drag(dragged)
 		if combat.message == "" and not cruise.active():
 			combat.say("THE HOLE HAS YOU. CRUISE AWAY" if out < BlackHoles.LOCK else "IT IS PULLING YOU IN", 1.0)
-	if out < BlackHoles.LOST:
-		combat.hurt_player(1.0e6)
+	if out < BlackHoles.LOST and jumping <= 0.0:
+		_jump(false, spat_to(), false, true)
+		return
 	elif out < BlackHoles.TIDES:
-		combat.hurt_player(BlackHoles.TEAR * (BlackHoles.TIDES / out - 1.0) * delta)
 		controls.damage.shake(2.0)
 	_read_hole(delta, out)
+
+
+## Where a hole that has swallowed you spits you out: some star within 300 light years of
+## it, with another in jump reach so you are not left stranded.
+func spat_to() -> int:
+	var here := atlas.at(economy.system)
+	var second := -1
+	for i in 60:
+		var way := Vector3(randfn(0.0, 1.0), randfn(0.0, 1.0), randfn(0.0, 1.0)).normalized()
+		var to := atlas.nearest(here + way * BlackHoles.SPAT_LY * pow(randf(), 1.0 / 3.0))
+		if to < 0 or to == economy.system or BlackHoles.is_hole(to) or atlas.distance(economy.system, to) > BlackHoles.SPAT_LY:
+			continue
+		if atlas.near(atlas.at(to), Atlas.JUMP_MAX).size() > 1:
+			return to
+		second = to
+	return second if second >= 0 else atlas.home()
 
 
 ## Holding the nose on the hole from close in takes its readings, once.
@@ -1308,9 +1327,9 @@ func sling_to() -> int:
 
 
 ## The tunnel plays while the other side is got ready.
-func _jump(by_gate: bool, to: int, slung := false) -> void:
+func _jump(by_gate: bool, to: int, slung := false, swallowed := false) -> void:
 	stop_charging()
-	if not by_gate:
+	if not by_gate and not swallowed:
 		# The hole does the carrying: a slingshot burns no more than the longest jump.
 		var ly := Atlas.JUMP_MAX if slung else atlas.distance(economy.system, to)
 		if ly > economy.fuel:
@@ -1331,7 +1350,7 @@ func _jump(by_gate: bool, to: int, slung := false) -> void:
 		_end_meeting()
 	patrol_due = -1.0
 	_ambush_due = false
-	combat.say("%s TO %s" % ["GATE TRANSIT" if by_gate else "SLINGSHOT" if slung else "JUMPING", atlas.star(jump_to).name.to_upper()], JUMP_TIME)
+	combat.say("SWALLOWED BY THE HOLE" if swallowed else "%s TO %s" % ["GATE TRANSIT" if by_gate else "SLINGSHOT" if slung else "JUMPING", atlas.star(jump_to).name.to_upper()], JUMP_TIME)
 	sound.play("launch")
 	Input.vibrate_handheld(200)
 

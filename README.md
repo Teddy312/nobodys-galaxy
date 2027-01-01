@@ -155,12 +155,14 @@ capital system.
   companion star can be the better part of an hour. `tools/cruise/run.gd` flies 200 of them.
 - Stars come in sixteen kinds at their real size, from city-sized pulsars to red
   supergiants wider than the orbit of Mars, with close and wide double stars.
-  The map gives a star the mark of its kind once you or one of the powers has
+  Their storms churn and throw up loops of fire, and a
+  pulsar's beams sweep round, lighting the cockpit as they pass. The map gives a star the mark of its kind once you or one of the powers has
   been there. `tools/stars/kinds.py` takes the known ones from the HYG catalogue.
 - The real nebulae are in the sky, in their real directions: a faint patch from
   far off, a great soft cloud of colour up close and all round you inside.
 - Real black holes can be visited, quiet ones and feeding ones with glowing
-  discs. They bend the light round them and pull the ship in. Close up you can
+  discs. They bend the light round them and pull the ship in. Come too close and you are
+  swallowed, unharmed, and come out at some star within 300 light years. Close up you can
   read one for data that sells at a station, pick rare finds from the wrecks
   there (listed on NAV), or jump from deep in its pull and be slung up to 300
   light years along your course.
@@ -188,7 +190,7 @@ capital system.
 - MARKET: twelve goods whose prices follow stock, four units a tap. A green price
   is something made here, an orange one something wanted. Medicine spoils,
   crystals crack when hit, stims are illegal at Kestrel.
-- JOB BOARD: hauling, timed medicine runs and pirate hunts, three at most.
+- JOB BOARD: hauling, timed medicine runs and pirate hunts, as many as you like.
 - BAR: a price tip about the other place. YOUR SHIP: upgrades and START OVER.
 - Pirates may lie in wait between the two, more likely the richer the hold. Arm
   and fight, or outrun them.
@@ -239,7 +241,8 @@ through all of them.
 A station's job board lists work by sort: courier, hunting, scanning and retrieval.
 Tap one to read it, then decline it or accept it and set the GPS. Docking pays
 nothing by itself: open the job board and press COMPLETE JOB. Jobs pay credits and
-reputation. Some also pay a named rare find or a few trade goods, shown before you accept. The rules are in
+reputation. There is no limit on how many you take, though a delivery needs room in the
+hold. Some also pay a named rare find or a few trade goods, shown before you accept. The rules are in
 `scripts/economy.gd`.
 
 ## Sound and effects
