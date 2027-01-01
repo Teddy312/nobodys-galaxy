@@ -47,10 +47,16 @@ const SEARCH_TIME := 5.0
 const POD_REACH := 130.0
 const MEET := 2000.0             ## this close, a hauler in trouble becomes real
 const LEFT_BEHIND := 3500.0
+const WAR_MEET := 2800.0          ## this close to a fight, its ships are there
 
 var meeting: Trade.Hauler        ## the hauler the player has come to
 var front := {}                  ## the war fleets in this system, as History tells them
-var fighting_for := {}           ## the front you are in the middle of
+var fighting_for := {}           ## the fight you are in the middle of
+var war_zone: WarZone            ## the war going on all over this system
+var _main_fight := -1            ## the one of its fights the sites call "front"
+var _war_sites := {}             ## site name -> which fight it is
+var _war_grace := 0.0            ## after losing a ship, time to get clear
+var _shelling := 0.0             ## until the next shell is felt in the hangar
 var _war_wait := 0.0
 var _battle_beyond := Vector3.ZERO  ## towards a war front one jump away
 var atlas: Atlas
@@ -254,6 +260,8 @@ func _begin(fresh: Economy) -> void:
 		history.begin(economy.clock)
 	else:
 		history.unpack(economy.history, economy.clock, Time.get_unix_time_from_system())
+	war_zone = WarZone.new(history)
+	war_zone.zones = economy.war_zones
 	if economy.system < 0:
 		economy.settle_in(atlas.home())
 	jumping = 0.0
@@ -645,6 +653,10 @@ func _dress_system() -> void:
 		docking.rock = "picket9"
 	_design_places()
 	front = {}
+	fighting_for = {}
+	war_zone.engaged = -1
+	_main_fight = -1
+	_war_sites = {}
 	_read_war()
 	docking.traffic.use(docking.shape())
 	_build_towns()
@@ -722,19 +734,83 @@ func _read_war() -> void:
 	economy.war = 1.0 if not front.is_empty() else 0.5 if holder >= 0 and not history.sim.factions[holder].wars.is_empty() else 0.0
 
 
-## The fleets gather over one of the worlds, and that is a place you can fly to.
-func _place_front() -> void:
+## Every fight in the system is a place you can fly to: the one that matters most as
+## "front", which war contracts lead to, and the rest beside it.
+func _lay_war() -> void:
 	var system := docking.system
-	if front.is_empty():
-		return
-	var worlds: Array = system.bodies().filter(func(b: String) -> bool: return system.places[b].kind != "star")
-	if worlds.is_empty():
-		return
-	# Half a turn round from any cargo pod that happens to be there.
-	system.set_site("front", worlds[int(front.id) % worlds.size()], int(front.id) * 1237 + 1800, "WAR FLEETS")
+	var wanted := {}      ## name -> [site, label, fight]
+	if war_zone != null and war_zone.system == economy.system:
+		var best := war_zone.main_action()
+		if war_zone.action(_main_fight).is_empty() or (not best.is_empty() and best.kind == "storm"):
+			_main_fight = best.get("id", -1)
+		for a: Dictionary in war_zone.actions():
+			var site := _war_place(a)
+			if not site.is_empty():
+				wanted["front" if a.id == _main_fight else "war:%d" % a.id] = [site, _war_label(a), a.id]
+	# Never move what is being measured from out from under the ship.
+	var at := system.anchor
+	if WarZone.war_site(at) and (not wanted.has(at) or system.sites.get(at, {}) != wanted[at][0]):
+		_shift(system.reframe("sun"))
+	# A course set on a fight stays on it if its name changes.
+	var renamed := func(name: String) -> String:
+		if name == "front" or not WarZone.war_site(name) or wanted.has(name):
+			return name
+		for other: String in wanted:
+			if wanted[other][2] == _war_sites.get(name, -1):
+				return other
+		return name
+	cruise.target = renamed.call(cruise.target)
+	economy.picked = renamed.call(economy.picked)
+	for name: String in system.sites.keys():
+		if WarZone.war_site(name) and not wanted.has(name):
+			system.sites.erase(name)
+	_war_sites = {}
+	for name: String in wanted:
+		system.sites[name] = wanted[name][0]
+		StarSystem.NAMES[name] = wanted[name][1]
+		_war_sites[name] = wanted[name][2]
+	if WarZone.war_site(cruise.target) and not system.sites.has(cruise.target):
+		if cruise.active():
+			cruise.drop(flight)
+		cruise.target = "sun"
+	if WarZone.war_site(economy.picked) and not system.sites.has(economy.picked):
+		economy.picked = ""
 
 
-## Fleets arrive and leave as the months go by: keeps the place, the prices and the
+## Where a fight is: off a station under attack, out by a gate, or over a world.
+func _war_place(a: Dictionary) -> Dictionary:
+	var system := docking.system
+	var by: String = a.place
+	var out := Vector3.ZERO
+	if system.places.has(by) and system.is_station(by):
+		out = Vector3(200, 200, -1900) if StarSystem.hangar(by) else Vector3(400, 250, -1500)
+		if a.kind == "storm":
+			out.z -= 300.0
+	elif system.places.has(by):
+		out = Vector3(800, 300, 600)
+	else:
+		var worlds: Array = system.bodies().filter(func(b: String) -> bool: return system.places[b].kind != "star")
+		if worlds.is_empty():
+			return {}
+		by = worlds[int(a.seed) % worlds.size()]
+		var angle := (int(a.seed) % 360) / 360.0 * TAU
+		var lift := (int(a.seed) % 97) / 97.0 - 0.5
+		out = Vector3(cos(angle), lift, sin(angle)).normalized() * system.radius(by) * 1.12
+	return {"by": by, "offset": PackedFloat64Array([out.x, out.y, out.z])}
+
+
+func _war_label(a: Dictionary) -> String:
+	match a.kind:
+		"assault":
+			return "%s ATTACKED" % str(Economy.PORT_SHORT.get(a.place, "STATION")).to_upper()
+		"storm":
+			return "FLEETS AT %s" % str(Economy.PORT_SHORT.get(a.place, "STATION")).to_upper()
+		"raid":
+			return "CONVOY RAID"
+	return "PATROL CLASH"
+
+
+## Fleets arrive and leave as the months go by: keeps the fighting, the prices and the
 ## contracts true to it.
 func _update_war() -> void:
 	var had: int = front.get("id", -1)
@@ -742,21 +818,85 @@ func _update_war() -> void:
 	var live: Array = []
 	for f: Dictionary in history.fronts(economy.clock):
 		live.append(f.id)
-	_show_fleets()
 	# A fight you are in the middle of is not taken from under you.
 	if combat.battle:
 		live.append(fighting_for.id)
 	else:
+		_watch_war()
 		economy.drop_contracts(live)
 		var now: int = front.get("id", -1)
-		if now != had or (not front.is_empty()) != docking.system.sites.has("front"):
-			if docking.system.anchor == "front":
-				_shift(docking.system.reframe("sun"))
-			docking.system.sites.erase("front")
-			_place_front()
-			if now != -1 and now != had:
-				combat.say("WAR FLEETS IN THIS SYSTEM", 5.0)
+		if now != -1 and now != had:
+			combat.say("WAR FLEETS IN THIS SYSTEM", 5.0)
+	_lay_war()
+	_show_fleets()
 	_offer_contracts()
+
+
+## Tells the fighting here who is at war with whom, and where there is to attack.
+func _watch_war() -> void:
+	var here := economy.system
+	var settled := atlas.settled(here)
+	var stations: Array = ["kestrel", "picket"].filter(func(p: String) -> bool:
+		return docking.system.places.has(p) and docking.system.open(p) and not docking.system.on_ground(p))
+	_war_events(war_zone.update(here, front if settled else {}, atlas.holder(here) if settled else -1,
+		WarZone.foe_of(history, atlas, here) if settled else -1, stations, docking.system.gates()))
+
+
+## What has happened in the war here: told to the pilot, and felt by the port.
+func _war_events(events: Array) -> void:
+	for e: Dictionary in events:
+		match e.what:
+			"start":
+				var a: Dictionary = e.action
+				var port: String = str(Economy.PORT_SHORT.get(a.place, "THE STATION")).to_upper()
+				if combat.battle:
+					continue
+				match a.kind:
+					"clash":
+						combat.say("PATROLS ARE CLASHING", 4.0)
+					"raid":
+						combat.say("A CONVOY IS UNDER ATTACK", 4.0)
+					"assault":
+						combat.say("%s IS UNDER ATTACK" % port, 5.0)
+						sound.play("warning")
+					"storm":
+						combat.say("THE FLEETS ARE STORMING %s" % port, 6.0)
+						sound.play("warning")
+			"over":
+				_war_toll(e.action, e.winner)
+			"decided":
+				var winner: Faction = history.sim.factions[e.winner]
+				var text := "%s HAS TAKEN THE SYSTEM" % side_name(e.winner) if e.taken else "THE SIEGE IS BROKEN"
+				# Paid to those who flew for the winner.
+				if e.side == e.winner:
+					var news := economy.war_won(e.fleet, winner.culture, history.sim.factions[e.loser].culture)
+					text = "%s WINS THE DAY. %s" % [side_name(e.winner), news[0]]
+					Input.vibrate_handheld(200)
+				combat.say(text, 6.0)
+				sound.play("cleared")
+			"peace":
+				combat.say("CEASEFIRE IN THIS SYSTEM", 5.0)
+
+
+## What an action leaves behind it.
+func _war_toll(a: Dictionary, winner: int) -> void:
+	var port: String = str(Economy.PORT_SHORT.get(a.place, "THE STATION")).to_upper()
+	if a.kind == "raid" and winner == 1:
+		if economy.market.raid_here(economy.system):
+			combat.say("A CONVOY WAS LOST", 4.0)
+	elif a.kind == "assault":
+		if winner == 1:
+			economy.market.battered(economy.system, a.place)
+			combat.say("%s IS BURNING" % port, 5.0)
+		else:
+			combat.say("%s BEAT OFF THE ATTACK" % port, 5.0)
+	var zone := war_zone.here()
+	if zone.is_empty() or not zone.siege:
+		return
+	var state := 1 if zone.balance >= 0.75 else -1 if zone.balance <= 0.25 else 0
+	if state != 0 and state != zone.get("told", 0):
+		zone["told"] = state
+		combat.say("THE DEFENCES ARE FAILING" if state > 0 else "THE SIEGE IS BREAKING", 5.0)
 
 
 ## What the war fleets want from a pilot parked here: up to three fights, nearest
@@ -788,7 +928,7 @@ func side_name(power: int) -> String:
 
 ## The two sides to choose between, while you have not.
 func war_sides() -> Array:
-	if not combat.battle or combat.joined != 0 or combat.lost > 0.0 or bool(fighting_for.get("aided", false)) \
+	if not combat.battle or combat.joined != 0 or combat.lost > 0.0 \
 			or cruise.cruising() or docking.phase != Docking.Phase.FREE:
 		return []
 	return [side_name(fighting_for.att), side_name(fighting_for.def)]
@@ -799,24 +939,30 @@ func war_join(side: int) -> void:
 	if war_sides().is_empty():
 		return
 	combat.join(side)
+	# You are in this war now: they will remember which side you flew for.
+	if not war_zone.here().is_empty():
+		war_zone.here()["side"] = fighting_for.att if side == 1 else fighting_for.def
 	combat.say("YOU FLY FOR %s. ARM UP" % side_name(fighting_for.att if side == 1 else fighting_for.def), 4.0)
 	sound.play("warning")
 	save()
 
 
-## Brings the fleets into being when you get there, and settles what happens.
-## A war you are not in still shows in the sky: flashes where the fleets are, or
+## A war you are not in still shows in the sky: flashes where the ships are, or
 ## fainter ones towards a front one jump away.
 func _far_battle() -> void:
 	var toward := _battle_beyond
 	var strength := 0.5 if toward != Vector3.ZERO else 0.0
 	var reach := INF
-	if not front.is_empty() and docking.system.sites.has("front"):
-		var to := docking.system.local("front") - flight.position
+	var nearest := ""
+	for name: String in _war_sites:
+		if nearest == "" or flight.position.distance_to(docking.system.local(name)) < flight.position.distance_to(docking.system.local(nearest)):
+			nearest = name
+	if nearest != "":
+		var to := docking.system.local(nearest) - flight.position
 		toward = to.normalized()
 		reach = to.length()
 		# Close in, the ships themselves are there to see.
-		strength = smoothstep(MEET, MEET * 3.0, to.length())
+		strength = smoothstep(WAR_MEET, WAR_MEET * 3.0, to.length())
 	for body: String in docking.system.bodies():
 		var to := docking.system.local(body) - flight.position
 		var along := to.dot(toward)
@@ -828,8 +974,17 @@ func _far_battle() -> void:
 		space.sky.material.set_shader_parameter("battle_dir", toward)
 
 
+## The name of the site a fight is at, or "".
+func _war_site_of(id: int) -> String:
+	for name: String in _war_sites:
+		if _war_sites[name] == id:
+			return name
+	return ""
+
+
 func _war(delta: float) -> void:
 	_war_wait -= delta
+	_war_grace -= delta
 	if _war_wait <= 0.0:
 		_war_wait = 1.0
 		_update_war()
@@ -837,33 +992,53 @@ func _war(delta: float) -> void:
 	_solid()
 	_salvage()
 	if combat.battle:
-		var far := flight.position.distance_to(docking.system.local("front")) if docking.system.sites.has("front") else INF
-		if cruise.cruising() or far > LEFT_BEHIND:
+		var name := _war_site_of(fighting_for.action)
+		# A fight already decided stays where it is while the ships leave.
+		var far := flight.position.distance_to(combat.war_at)
+		if name != "":
+			far = flight.position.distance_to(docking.system.local(name))
+		if cruise.cruising() or far > LEFT_BEHIND + 600.0:
 			combat.close_battle()
+			war_zone.engaged = -1
 			_update_war()
 		return
-	if front.is_empty() or not docking.system.sites.has("front") or cruise.cruising() or combat.lost > 0.0:
+	if cruise.cruising() or combat.lost > 0.0 or _war_grace > 0.0:
 		return
-	var at := docking.system.local("front")
+	for name: String in _war_sites:
+		if flight.position.distance_to(docking.system.local(name)) < WAR_MEET:
+			_open_war(war_zone.action(_war_sites[name]), docking.system.local(name))
+			return
+
+
+## Flying into one of the system's fights: its ships are there, and it waits for you.
+func _open_war(a: Dictionary, at: Vector3) -> void:
+	var zone := war_zone.here()
+	if a.is_empty() or zone.is_empty():
+		return
+	fighting_for = {"id": zone.fleet, "action": a.id, "kind": a.kind, "att": zone.att, "def": zone.holder}
+	war_zone.engaged = a.id
 	var to := at - flight.position
-	# Not one that has just been fought out.
-	if to.length() > MEET or history._fleet(front.id) == null:
-		return
-	fighting_for = front.duplicate()
-	# Across your path, so that both fleets are in view as you come in.
+	# Across your path, so that both sides are in view as you come in.
 	var across := to.cross(Vector3.UP).normalized() if to.length() > 1.0 else flight.basis.x
 	if across == Vector3.ZERO:
 		across = Vector3.RIGHT
-	history.engage(front.id)
-	combat.open_battle(at, across, [history.sim.factions[front.att].culture, history.sim.factions[front.def].culture],
-		[front.att_ships, front.def_ships], history.reserves(front.id, front.def))
+	combat.open_battle(at, across, [history.sim.factions[zone.att].culture, history.sim.factions[zone.holder].culture],
+		[a.att.duplicate(), a.def.duplicate()], a.reserves.duplicate(true))
+	if (a.kind == "assault" or a.kind == "storm") and docking.system.places.has(a.place):
+		var aim := docking.system.local(a.place)
+		if StarSystem.hangar(a.place):
+			aim += Docking.MOUTH_AT + Vector3(0, 0, 40)
+		combat.fight.besiege(aim)
 	sound.play("warning")
-	# A contract settles which side you are on.
+	# A contract settles which side you are on, and so does having flown here before.
 	for job in economy.jobs:
-		if job.kind == "WAR" and job.serial == front.id:
-			war_join(1 if job.size == front.att else 2)
+		if job.kind == "WAR" and job.serial == zone.fleet:
+			war_join(1 if job.size == zone.att else 2)
 			return
-	combat.say("%s ON %s. PICK A SIDE" % [side_name(front.att), side_name(front.def)], 6.0)
+	if zone.side >= 0:
+		war_join(1 if zone.side == zone.att else 2)
+		return
+	combat.say("%s ON %s. PICK A SIDE" % [side_name(zone.att), side_name(zone.holder)], 6.0)
 
 
 ## Carries what happens in a battle into the galaxy: every ship lost, the reserve
@@ -877,7 +1052,7 @@ func _account() -> void:
 		for row: Array in fight.losses:
 			down[row[0] - 1][row[1]] += 1
 		fight.losses.clear()
-		history.casualties(fighting_for.id, fighting_for.def, down[0], down[1])
+		war_zone.lose(fighting_for.action, down[0], down[1])
 	if fight.arrived[0] != [0, 0, 0] and not fighting_for.has("reinforced"):
 		fighting_for["reinforced"] = true
 		history.reinforce(fighting_for.id, fight.arrived[0])
@@ -887,14 +1062,14 @@ func _account() -> void:
 	var winner: int = fighting_for.att if fight.decided == 1 else fighting_for.def
 	if combat.won:
 		combat.won = false
-		var loser: int = fighting_for.def if fight.decided == 1 else fighting_for.att
-		var news := economy.war_won(fighting_for.id, history.sim.factions[winner].culture, history.sim.factions[loser].culture)
-		combat.say("%s WINS THE DAY. %s" % [side_name(winner), news[0]], 6.0)
-		sound.play("cleared")
-		Input.vibrate_handheld(200)
-	elif combat.joined == 0 and combat.battle:
-		combat.say("%s WINS THE DAY" % side_name(winner), 5.0)
-	history.settle(fighting_for.id, fight.decided == 1)
+		# The storm is paid for when the system is decided.
+		if fighting_for.kind != "storm":
+			var loser: int = fighting_for.def if fight.decided == 1 else fighting_for.att
+			var paid := economy.skirmish_won(history.sim.factions[winner].culture, history.sim.factions[loser].culture)
+			combat.say("%s WINS THE FIGHT. +%d CR" % [side_name(winner), paid], 5.0)
+			sound.play("cleared")
+			Input.vibrate_handheld(200)
+	_war_events(war_zone.finish(fighting_for.action, fight.decided))
 	save()
 
 
@@ -1042,7 +1217,8 @@ func _place_pods() -> void:
 	docking.system.sites = {}
 	docking.system.set_belt(hash("%d belt at %d" % [atlas.star_seed, economy.system]))
 	docking.system.set_rings()
-	_place_front()
+	_war_sites = {}
+	_lay_war()
 	_place_wrecks()
 	for job in economy.jobs:
 		if job.kind == "FETCH" and not job.done and job.system == economy.system:
@@ -1175,6 +1351,12 @@ func _show_fleets() -> void:
 			fleet.merge({"at": docking.mouth() + Vector3(box.get_center().x, box.end.y + GUARD_UP, box.get_center().z),
 				"heading": Vector3.FORWARD, "round": far})
 		rows.append(fleet)
+	# The besiegers stand off where the station can see them, until they come in.
+	if not front.is_empty() and war_zone.system == economy.system and war_zone.besieged() \
+			and not war_zone.actions().any(func(a: Dictionary) -> bool: return a.kind == "storm"):
+		var at := docking.mouth() + Vector3(-2400, 800, -5200)
+		rows.append({"at": at, "heading": docking.mouth() - at,
+			"faction": history.sim.factions[front.att].culture, "force": front.att_ships})
 	combat.set_fleets(rows)
 
 
@@ -1399,6 +1581,8 @@ func _come_out() -> void:
 func _arrived() -> void:
 	_show_course()
 	var fleets := "" if front.is_empty() else ". WAR FLEETS HERE"
+	if front.is_empty() and war_zone.system == economy.system and not war_zone.actions().is_empty():
+		fleets = ". FIGHTING HERE"
 	if docking.system.hole and docking.system.sites.keys().any(func(n: String) -> bool: return n.begins_with("wreck")):
 		fleets += ". WRECKS ON NAV"
 	combat.say("ARRIVED: %s%s" % [atlas.star(economy.system).name.to_upper(), fleets], 5.0)
@@ -1508,7 +1692,7 @@ func _new_gates() -> void:
 
 
 ## The galaxy's months go by; parked, you hear what has arrived.
-func _galaxy_step() -> void:
+func _galaxy_step(delta := 0.0) -> void:
 	history.player_at = economy.system
 	var moved := history.advance(economy.clock)
 	_new_gates()
@@ -1520,6 +1704,8 @@ func _galaxy_step() -> void:
 			_name_places(economy.system)
 			combat.say("%s NOW HOLDS THIS SYSTEM" % atlas.power(economy.system).to_upper(), 6.0)
 			sound.play("warning")
+	if delta > 0.0 and jumping <= 0.0:
+		_war_step(delta)
 	if docked:
 		_war_wait -= get_physics_process_delta_time()
 		if _war_wait <= 0.0:
@@ -1527,6 +1713,30 @@ func _galaxy_step() -> void:
 			_update_war()
 	if docked and history.hear(economy.system if atlas.settled(economy.system) else economy.last_settled, economy.clock) > 0:
 		hangar.news_changed()
+
+
+## The war here goes on whether you are flying, docked or down on a world.
+func _war_step(delta: float) -> void:
+	if not combat.battle:
+		war_zone.engaged = -1
+	if war_zone.system != economy.system:
+		return
+	var events := war_zone.step(delta)
+	if not events.is_empty():
+		_war_events(events)
+		# Who holds the system is only known once the galaxy has caught up with it.
+		if events.any(func(e: Dictionary) -> bool: return e.what == "decided"):
+			_lay_war()
+		else:
+			_update_war()
+	# Parked in a station under attack, you feel it.
+	if docked:
+		_shelling -= delta
+		if _shelling <= 0.0:
+			_shelling = randf_range(2.0, 6.0)
+			if war_zone.actions().any(func(a: Dictionary) -> bool: return a.place == economy.port and (a.kind == "assault" or a.kind == "storm")):
+				sound.play("boom", 0.25, 0.7)
+				controls.damage.shake(1.5)
 
 
 func save() -> void:
@@ -1653,7 +1863,7 @@ func _physics_process(delta: float) -> void:
 	for ship: Market.Ship in economy.market.fallen:
 		combat.say("YOUR %s IS LOST, CAPTAIN %s WITH IT" % [ship.name, ship.captain], 6.0)
 	economy.market.fallen.clear()
-	_galaxy_step()
+	_galaxy_step(delta)
 	_turn_sky(delta)
 	_traffic_news()
 	star_map.fuel = economy.fuel
@@ -2177,6 +2387,7 @@ func _feel() -> void:
 			"shield_down":
 				sound.play("shield_down")
 			"lost":
+				_war_grace = 25.0
 				if meeting != null:
 					_end_meeting()
 				sound.play("lost")

@@ -260,7 +260,9 @@ func _adrift() -> String:
 		return "THE RINGS OF "
 	if to.begins_with("wild:"):
 		return "A SITE ON "
-	return "WAR FLEETS AT " if to == "front" else "CARGO POD OVER "
+	if WarZone.war_site(to):
+		return "FIGHTING BY " if viewing == economy.system else "WAR FLEETS AT "
+	return "CARGO POD OVER "
 
 
 func on_glass(name: String) -> Vector2:
@@ -485,6 +487,15 @@ func _draw() -> void:
 		var wide := Pixel.width(text, 1) + 4.0
 		draw_rect(Rect2(under - Vector2(wide / 2.0, 5), Vector2(wide, 10)), Color(0.015, 0.025, 0.07, 1.0))
 		Pixel.centred(self, under, text, 1, writing)
+	# Where there is fighting just now.
+	if viewing == economy.system:
+		var blink := 0.55 + 0.45 * sin(Time.get_ticks_msec() / 220.0)
+		for site: String in system.sites:
+			var by := _world_of(site)
+			if WarZone.war_site(site) and nodes.has(by):
+				var q: Vector2 = shift + nodes[by].at + Vector2(maxf(nodes[by].size, 8.0) + 5.0, -6)
+				for way in [Vector2(3, 3), Vector2(3, -3)]:
+					draw_line(q - way, q + way, Color(Holo.RED, blink), 2)
 	if nodes.values().any(func(n: Dictionary) -> bool: return n.kind == "gate"):
 		for name: String in nodes:
 			if nodes[name].kind == "gate":
