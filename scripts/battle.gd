@@ -20,15 +20,28 @@ const TURRET_HP := [0.0, 110.0, 180.0]
 const PART_HP := [0.0, 300.0, 700.0]  ## engines and hangar
 
 const FIGHTER_DAMAGE := 5.0
-const FIGHTER_ON_BIG := 3.0
+const FIGHTER_ON_BIG := 7.0
 const TURRET_DAMAGE := [0.0, 14.0, 22.0]   ## against another big ship
-const FLAK_DAMAGE := 6.0                   ## against a fighter
+const FLAK_DAMAGE := 40.0                  ## against a fighter: two or three and it is gone
+const FLAK_ON_YOU := 6.0                   ## each turret that can see you
+const FLAK_REACH := 320.0
+const FLAK_EVERY := [0.0, 1.8, 1.5]
+const MAIN_EVERY := [0.0, 7.0, 6.0]        ## the main gun of a big ship
+const MAIN_DAMAGE := [0.0, 70.0, 140.0]
+const MAIN_ON_YOU := 90.0
+const MAIN_SPEED := 260.0                  ## slow enough to get out of the way of
+const MAIN_REACH := 900.0
+const SOAK := [0.0, 25.0, 32.0]            ## small-arms fire shrugged off each second
+const PART_SHARE := 0.6                    ## of a small gun's hit on a turret, engine or hangar
+const GUNSHIP_EVERY := 5                   ## one fighter in so many is a gunship
+const ENTRY_AT := [7.0, 13.0]              ## when each side's capitals jump into a battle just found
+const ENTRY_HOLD := 6.0                    ## and how long they take to bring their guns up
 const TURRET_EVERY := 2.2
 const TURRET_RANGE := 900.0
 const BOLT_SPEED := 420.0
 const ON_YOU := 2                     ## fighters that have eyes for the pilot alone
+const ON_YOU_PROVOKED := 4            ## once the pilot has hurt a big ship
 const HUNTER_DAMAGE := 4.5            ## a fighter's hit on the pilot
-const FLAK_EVERY := 1.2               ## no more than one turret bolt at the pilot in this long
 const FORGETS := 6.0                  ## how fast a fighter you hit forgets about you, per second
 
 const BREAKS_AT := 0.4                ## share of its strength a side runs at, if outmatched
@@ -53,8 +66,10 @@ var _bombard_wait := 2.0
 var _start := [0.0, 0.0]
 var _calling := [-1.0, -1.0]
 var _over := 0.0                      ## seconds since it was decided
+var _gunner: Combat.Pirate            ## the one big ship whose turrets have the pilot
 var _axis := Vector3.RIGHT
-var _flak_wait := 3.0
+var staged := false                   ## hold the capital ships back, to arrive with a bang
+var due := [0, 0]                     ## capital ships of each side still to jump in
 var _cultures := [0, 0]
 var _number := [0, 0]
 var _rng := RandomNumberGenerator.new()
@@ -80,8 +95,12 @@ func open(at: Vector3, axis: Vector3, cultures: Array, forces: Array, reserves: 
 	_cultures = cultures
 	reserve = reserves.duplicate(true)
 	for side in [1, 2]:
-		_muster(side, at, forces[side - 1], false)
-		_start[side - 1] = strength(side)
+		var force: Array = forces[side - 1].duplicate()
+		if staged:
+			due[side - 1] = int(force[2])
+			force[2] = 0
+		_muster(side, at, force, false)
+		_start[side - 1] = strength(side) + due[side - 1] * WORTH[2]
 
 
 ## Puts a side's ships in the field: big ones in ranks beyond the fighting, and as
@@ -103,6 +122,8 @@ func _muster(side: int, at: Vector3, force: Array, jumping_in: bool) -> void:
 			p.forward = -_axis * toward
 			bigs.append(p)
 			k.add_war(p)
+			if jumping_in and kind == 2:
+				_entrance(p)
 	var fighters := int(force[0])
 	var out := fighters if bigs.is_empty() else ceili(fighters * 0.6)
 	for i in out:
@@ -113,6 +134,9 @@ func _muster(side: int, at: Vector3, force: Array, jumping_in: bool) -> void:
 			p.position += _axis * toward * 300.0
 		p.forward = -_axis * toward
 		p.cooldown = 0.5 + _rng.randf() * 2.0
+		if fighters >= 6 and i % GUNSHIP_EVERY == GUNSHIP_EVERY - 1:
+			Combat.make_gunship(p)
+			p.name = "GUNSHIP " + p.name.get_slice(" ", 1)
 		k.add_war(p)
 	for i in fighters - out:
 		var carrier := bigs[i % bigs.size()]
@@ -183,12 +207,10 @@ static func touches(p: Combat.Pirate, a: Vector3, b: Vector3, spare := 0.0) -> V
 
 ## Damage to a big ship where it lands: the shield first, then whatever is mounted
 ## there, else the plating. Returns what was knocked out, or "".
-func damage(p: Combat.Pirate, amount: float, at: Vector3, kind := -1) -> String:
-	var soaked := minf(p.shield, amount)
-	p.shield -= soaked
-	amount -= soaked
-	if amount <= 0.0:
-		return ""
+## `armour` under 1 means small guns: the hull shrugs most of it off and no one such
+## ship can wear it down, but turrets, engines and hangars stick out past the shield.
+func damage(p: Combat.Pirate, amount: float, at: Vector3, kind := -1, armour := 1.0, small_arms := false) -> String:
+	var small := small_arms or armour < 1.0
 	var hit: Mount = null
 	if kind >= 0:
 		hit = working(p, kind, at)
@@ -199,6 +221,19 @@ func damage(p: Combat.Pirate, amount: float, at: Vector3, kind := -1) -> String:
 			if m.hp > 0.0 and d < reach:
 				hit = m
 				reach = d
+	if small and hit != null:
+		amount *= PART_SHARE
+	elif small:
+		amount *= armour
+		var shrugged := minf(p.soak, amount)
+		p.soak -= shrugged
+		amount -= shrugged
+	if not (small and hit != null):
+		var soaked := minf(p.shield, amount)
+		p.shield -= soaked
+		amount -= soaked
+	if amount <= 0.0:
+		return ""
 	var gone := ""
 	if hit != null:
 		hit.hp = maxf(hit.hp - amount, 0.0)
@@ -206,7 +241,7 @@ func damage(p: Combat.Pirate, amount: float, at: Vector3, kind := -1) -> String:
 			gone = ["TURRET", "ENGINES", "HANGAR"][hit.kind]
 			k.events.append(["blast", mount_at(p, hit)])
 		_tally(p)
-		amount *= 0.5
+		amount *= 0.0 if small else 0.5
 	p.parts["HULL"] = maxf(p.parts["HULL"] - amount, 0.0)
 	return gone
 
@@ -221,6 +256,40 @@ func _tally(p: Combat.Pirate) -> void:
 			engines += m.hp
 	p.parts["GUNS"] = guns
 	p.parts["ENGINES"] = engines
+
+
+## A capital ship has just jumped in: everyone knows it, it takes a moment to bring
+## its guns up, and an outmatched side's small ships start to run.
+func _entrance(p: Combat.Pirate) -> void:
+	p.hold = ENTRY_HOLD
+	k.events.append(["capital", p.position, p])
+	k.say("%s CAPITAL SHIP!" % Law.SHORT[p.faction], 5.0)
+	var other := 3 - p.side
+	if due[other - 1] > 0 or strength(other) >= strength(p.side):
+		return
+	var small: Array[Combat.Pirate] = []
+	for f: Combat.Pirate in k.war_ships():
+		if f.side == other:
+			if f.size == 2:
+				return
+			if f.size == 0:
+				small.append(f)
+	for i in small.size():
+		if i % 3 == 0 and not small[i].fleeing:
+			small[i].fleeing = true
+			small[i].on_you = false
+			small[i].spool = SPOOL + _rng.randf() * 7.0
+			_set_prey(small[i], null)
+
+
+## The capital ships held back at the start arrive.
+func _enter(delta: float) -> void:
+	for i in 2:
+		if due[i] > 0 and time >= ENTRY_AT[i] and decided == 0:
+			var n: int = due[i]
+			due[i] = 0
+			_muster(i + 1, k.war_at, [0, 0, n], true)
+			k.events.append(["arrive", k.war_at + _axis * (-1.0 if i == 0 else 1.0) * 800.0])
 
 
 ## What a side still has to fight with.
@@ -243,10 +312,23 @@ func step(delta: float, flight: Flight) -> void:
 		_judge(delta)
 	else:
 		_over += delta
+	_enter(delta)
 	_reinforce(delta)
 
-	_flak_wait -= delta
+	# Only the nearest enemy hull turns its turrets on the pilot, so that a
+	# line of them is not a wall of fire.
+	_gunner = null
+	var nearest := INF
+	for p: Combat.Pirate in ships:
+		if p.alive() and p.size > 0 and k.joined != 0 and p.side != k.joined:
+			var d := p.position.distance_squared_to(flight.position)
+			if d < nearest:
+				_gunner = p
+				nearest = d
 	var on_you := 0
+	var most := ON_YOU
+	if ships.any(func(p: Combat.Pirate) -> bool: return p.provoked and k.joined != 0 and p.side != k.joined):
+		most = ON_YOU_PROVOKED
 	for p: Combat.Pirate in ships:
 		p.hits = maxf(p.hits - FORGETS * delta, 0.0)
 		if p.on_you and p.size == 0:
@@ -259,7 +341,7 @@ func step(delta: float, flight: Flight) -> void:
 		if p.fleeing:
 			_flee(p, delta)
 		elif p.size == 0:
-			if enemy and on_you < ON_YOU and not p.on_you and decided == 0:
+			if enemy and on_you < most and not p.on_you and decided == 0:
 				p.on_you = true
 				on_you += 1
 			elif not enemy:
@@ -268,7 +350,11 @@ func step(delta: float, flight: Flight) -> void:
 		else:
 			_big(p, delta, foes, side_ships[p.side])
 		if p.size > 0:
-			_turrets(p, delta, flight, enemy)
+			p.soak = minf(p.soak + SOAK[p.size] * delta, SOAK[p.size])
+			p.hold -= delta
+			if p.hold <= 0.0:
+				_turrets(p, delta, flight, enemy)
+				_main_gun(p, delta, flight, enemy)
 			_launch(p, delta)
 	_leave(delta, side_ships)
 	if bombarding and decided == 0:
@@ -367,12 +453,14 @@ func _fighter(p: Combat.Pirate, delta: float, flight: Flight, foes: Array[Combat
 	var to := goal - p.position
 	var distance := to.length()
 	var engines: bool = p.parts["ENGINES"] > 0.0
+	if p.gunship:
+		p.shield = minf(p.shield + Combat.GUNSHIP_RECHARGE * delta, p.full_shield)
 	p.breaking -= delta
 	if distance < [60.0, 110.0, 190.0][size] and p.breaking <= 0.0:
 		p.breaking = [2.0, 3.0, 4.0][size]
 		p.away = (-to.normalized() + Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))).normalized()
-	_turn_to(p, p.away if p.breaking > 0.0 else to.normalized(), TURN[0] * (1.0 if engines else 0.3) * delta)
-	var speed: float = SPEED[0] * (1.0 if engines else 0.15)
+	_turn_to(p, p.away if p.breaking > 0.0 else to.normalized(), TURN[0] * (Combat.GUNSHIP_TURN if p.gunship else 1.0) * (1.0 if engines else 0.3) * delta)
+	var speed: float = SPEED[0] * (Combat.GUNSHIP_SPEED if p.gunship else 1.0) * (1.0 if engines else 0.15)
 	if engines and distance > 700.0:
 		speed *= 2.0
 	p.velocity = p.velocity.lerp(p.forward * speed, 1.0 - exp(-1.5 * delta))
@@ -396,6 +484,11 @@ func _fighter(p: Combat.Pirate, delta: float, flight: Flight, foes: Array[Combat
 	else:
 		s.victim = p.prey
 		s.damage = FIGHTER_DAMAGE if size == 0 else FIGHTER_ON_BIG
+		if size == 0 and p.prey != null:
+			s.damage *= Combat.ARMOUR[Combat.class_of(p)][Combat.class_of(p.prey)]
+	if p.gunship:
+		s.damage *= Combat.GUNSHIP_DAMAGE
+		s.heavy = size == 0
 	k.shots.append(s)
 	k.events.append(["pirate_shot", s.position])
 	p.burst = (p.burst + 1) % 3
@@ -437,9 +530,10 @@ func _big(p: Combat.Pirate, delta: float, foes: Array[Combat.Pirate], friends: A
 	p.position += p.velocity * delta
 
 
-## Each turret still working fires on the big ship its own is after, or on a
-## fighter that comes near.
+## Each turret still working fires on the pilot if it can see them, else on the big
+## ship its own is after, or on a fighter that comes near.
 func _turrets(p: Combat.Pirate, delta: float, flight: Flight, enemy: bool) -> void:
+	var up := basis_of(p).y
 	for m: Mount in p.mounts:
 		if m.kind != TURRET or m.hp <= 0.0:
 			continue
@@ -457,17 +551,19 @@ func _turrets(p: Combat.Pirate, delta: float, flight: Flight, enemy: bool) -> vo
 		var aim := Vector3.ZERO
 		var drift := Vector3.ZERO
 		var spread := 0.02
-		if enemy and _flak_wait <= 0.0 and from.distance_to(flight.position) < 420.0:
-			_flak_wait = FLAK_EVERY
+		if enemy and p == _gunner and sees(from, up * signf(m.at.y), flight.position):
 			aim = flight.position
 			drift = flight.velocity
-			spread = 0.035
-			s.damage = FLAK_DAMAGE
+			# Up close there is no missing.
+			spread = 0.008 if from.distance_to(aim) < 200.0 else 0.03
+			s.damage = FLAK_ON_YOU
+			m.cooldown = FLAK_EVERY[p.size] * _rng.randf_range(0.8, 1.2)
 		else:
 			var victim: Combat.Pirate = p.prey if p.prey != null and p.prey.alive() else null
 			# Every other barrel watches for fighters.
-			if victim == null or _rng.randf() < 0.3:
-				victim = _close_fighter(p, from)
+			if victim == null or _rng.randf() < 0.5:
+				var near := _close_fighter(p, from)
+				victim = near if near != null else victim
 			if victim == null or from.distance_to(victim.position) > TURRET_RANGE:
 				continue
 			s.victim = victim
@@ -480,11 +576,51 @@ func _turrets(p: Combat.Pirate, delta: float, flight: Flight, enemy: bool) -> vo
 			else:
 				spread = 0.03
 				s.damage = FLAK_DAMAGE
+				s.heavy = true
 		var at := Combat.lead(from, aim, drift, BOLT_SPEED)
 		at += Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * from.distance_to(aim) * spread
 		s.velocity = (at - from).normalized() * BOLT_SPEED
 		s.life = TURRET_RANGE * 1.2 / BOLT_SPEED
 		k.shots.append(s)
+
+
+## Whether a turret facing `facing` has the pilot in its sight.
+static func sees(from: Vector3, facing: Vector3, at: Vector3) -> bool:
+	var to := at - from
+	return to.length() < FLAK_REACH and (facing == Vector3.ZERO or to.normalized().dot(facing) > -0.15)
+
+
+## The main gun: slow and heavy, for ships its own size, or for a pilot who has made
+## themselves felt.
+func _main_gun(p: Combat.Pirate, delta: float, flight: Flight, enemy: bool) -> void:
+	p.main_wait -= delta
+	if p.main_wait > 0.0 or p.fleeing or p.parts["GUNS"] <= 0.0:
+		return
+	var from: Vector3 = p.position + p.forward * float(LENGTH[p.size]) * 0.4
+	var s := Combat.Shot.new()
+	s.mine = false
+	s.friendly = k.joined != 0 and p.side == k.joined
+	s.heavy = true
+	s.huge = true
+	s.position = from
+	var aim := Vector3.ZERO
+	var drift := Vector3.ZERO
+	if p.provoked and enemy and from.distance_to(flight.position) < MAIN_REACH:
+		aim = flight.position
+		drift = flight.velocity
+		s.damage = MAIN_ON_YOU
+	elif p.prey != null and p.prey.alive() and p.prey.size > 0 and from.distance_to(p.prey.position) < MAIN_REACH:
+		s.victim = p.prey
+		aim = p.prey.position
+		drift = p.prey.velocity
+		s.damage = MAIN_DAMAGE[p.size]
+	else:
+		return
+	p.main_wait = MAIN_EVERY[p.size] * _rng.randf_range(0.85, 1.15)
+	s.velocity = (Combat.lead(from, aim, drift, MAIN_SPEED) - from).normalized() * MAIN_SPEED
+	s.life = MAIN_REACH * 1.3 / MAIN_SPEED
+	k.shots.append(s)
+	k.events.append(["main_gun", from])
 
 
 func _close_fighter(p: Combat.Pirate, from: Vector3) -> Combat.Pirate:
@@ -522,11 +658,11 @@ func _launch(p: Combat.Pirate, delta: float) -> void:
 
 ## Whether a side has had enough.
 func _judge(delta: float) -> void:
-	var now := [strength(1), strength(2)]
+	var now := [strength(1) + due[0] * WORTH[2], strength(2) + due[1] * WORTH[2]]
 	for i in 2:
 		var share: float = now[i] / maxf(_start[i], 0.01)
 		# Not while there is help still to call.
-		var waiting: bool = _calling[i] >= 0.0 or reserve[i][0] + reserve[i][1] + reserve[i][2] > 0
+		var waiting: bool = due[i] > 0 or _calling[i] >= 0.0 or reserve[i][0] + reserve[i][1] + reserve[i][2] > 0
 		if now[i] <= 0.0 or (not waiting and (share < BROKEN_AT or (share < BREAKS_AT and now[i] < now[1 - i] * 0.75))):
 			decide(2 - i)
 			return

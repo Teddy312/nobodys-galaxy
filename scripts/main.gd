@@ -91,6 +91,7 @@ var _screen := TextureRect.new()
 
 
 func _ready() -> void:
+	combat.grand_entry = true
 	add_child(sound)
 	tuning.apply(flight)
 	_volumes()
@@ -1753,6 +1754,7 @@ func _upgrades() -> void:
 	combat.guns = ship.guns
 	combat.shield_power = ship.shield
 	combat.taken = ship.taken
+	combat.size_class = ship["class"]
 	controls.cockpit(Shipyard.cockpit(economy.yard.own))
 
 
@@ -2360,6 +2362,13 @@ func _feel() -> void:
 				controls.damage.muzzle = 1.0
 			"pirate_shot":
 				sound.play("enemy_gun", near * near, randf_range(0.9, 1.1))
+			"main_gun":
+				sound.play("blast", maxf(near, 0.3), 0.6)
+			"capital":
+				sound.play("warning")
+				sound.play("boom", 0.8, 0.5)
+				controls.damage.shake(Damage.MAX_JOLT)
+				Input.vibrate_handheld(400)
 			"missile":
 				sound.play("missile")
 				controls.damage.shake(2.0)

@@ -78,10 +78,10 @@ func _wave(at: Vector3, size: float, life: float) -> void:
 
 
 ## A raider in a Clans fighter, or a patrol in the local power's, nose towards -Z.
-func _build_ship(patrol := false, war := -1) -> Node3D:
+func _build_ship(patrol := false, war := -1, gunship := false) -> Node3D:
 	var ship := Node3D.new()
 	var faction: int = war if war >= 0 else Law.LAWGIVER if patrol else int(Faction.Culture.CLANS)
-	var baked := Designs.ship(faction, Designs.SMALL, 22.0)
+	var baked := Designs.ship(faction, Designs.MEDIUM, Combat.GUNSHIP_LENGTH) if gunship else Designs.ship(faction, Designs.SMALL, 22.0)
 	var model := MeshInstance3D.new()
 	model.mesh = baked.mesh
 	ship.add_child(model)
@@ -180,6 +180,11 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 			"blast":
 				_burst(event[1], 12, 30.0, 1.5, 0.5)
 				_flash(event[1], Color(1.0, 0.8, 0.5, 1.0), 40.0, 4.0, 0.35)
+			"capital":
+				_flash(event[1], Color(1.0, 1.0, 1.0, 1.0), 900.0, 30.0, 0.9)
+				_flash(event[1], Color(0.5, 0.75, 1.0, 0.9), 500.0, 80.0, 2.2)
+				_wave(event[1], 1400.0, 1.6)
+				_wave(event[1], 800.0, 2.4)
 			"jump", "arrive":
 				var wide: float = 60.0 if event.size() < 3 else 30.0 + 60.0 * event[2].size
 				_flash(event[1], Color(0.6, 0.85, 1.0, 1.0), wide * 2.0, 4.0, 0.45)
@@ -206,7 +211,7 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 			_ships.erase(p)
 	for p in flying:
 		if not _ships.has(p):
-			_ships[p] = _build_big(p.faction, p.size) if p.size > 0 else _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1)
+			_ships[p] = _build_big(p.faction, p.size) if p.size > 0 else _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1, p.gunship)
 		var ship: Node3D = _ships[p]
 		var up := Vector3.UP if absf(p.forward.y) < 0.99 else Vector3.RIGHT
 		ship.transform = Transform3D(Basis.looking_at(p.forward, up), p.position)
@@ -253,7 +258,7 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 
 	var bolts := []
 	for s in combat.shots:
-		bolts.append([s.position, s.velocity, _mine if s.mine else _ally if s.friendly else _theirs, 2.4 if s.heavy else 1.0])
+		bolts.append([s.position, s.velocity, _mine if s.mine else _ally if s.friendly else _theirs, 5.0 if s.huge else 2.4 if s.heavy else 1.0])
 	for m in combat.missiles:
 		bolts.append([m.position, m.velocity, _missile, 1.8])
 		_burst(m.position, 1, 2.0, 0.8, 0.4)
