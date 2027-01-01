@@ -96,6 +96,7 @@ class Shot:
 	var friendly := false       ## fired by someone on your side
 	var damage := PIRATE_SHOT_DAMAGE
 	var heavy := false          ## a big gun
+	var bombard := false        ## meant for a station
 	var power := 1.0         ## of the gun it came from
 
 
@@ -360,6 +361,8 @@ static func nearest_of(list: Array[Pirate], from: Vector3) -> Pirate:
 ## Positions are now measured from somewhere else.
 func shift_war(by: Vector3) -> void:
 	war_at += by
+	if fight != null:
+		fight.target += by
 	for p in allies + neutrals + wing:
 		p.position += by
 	for p in allies + neutrals + pirates + wing:
@@ -945,7 +948,7 @@ func _move_shots(delta: float, flight: Flight, power: Array, rocks: Array) -> vo
 		if not spent:
 			for rock in rocks:
 				if _crosses(from, s.position, rock.position, rock.scale.x * 0.9):
-					events.append(["spark", s.position])
+					events.append(["blast" if s.bombard else "spark", s.position])
 					spent = true
 					break
 		if not spent:

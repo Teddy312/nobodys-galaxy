@@ -414,8 +414,26 @@ func reinforce(id: int, force: Array) -> void:
 ## The fight the pilot came upon is over, and that settles it.
 func settle(id: int, attacker_won: bool) -> void:
 	var fleet := _fleet(id)
-	if fleet != null:
-		sim.settle(fleet, attacker_won)
+	if fleet == null:
+		return
+	var star: int = fleet.target
+	var before: int = sim.map.stars[star].owner
+	var seen := sim.events.size()
+	sim.settle(fleet, attacker_won)
+	# It happens now, and the news sets out from here.
+	for e: Dictionary in sim.events.slice(seen):
+		if e.at >= 0:
+			pending.append({"t": _clock, "at": e.at, "date": now(_clock), "text": e.text, "weight": e.weight})
+	sim.events.resize(seen)
+	if sim.map.stars[star].owner != before:
+		pending.append({"t": _clock, "at": star, "date": now(_clock), "star": star, "owner": sim.map.stars[star].owner})
+
+
+## Warships of a power lost away from any war fleet: out of its navy.
+func losses(power: int, down: Array) -> void:
+	var f := sim.factions[power]
+	for kind in 3:
+		f.ships = maxf(f.ships - sim.strike(f, f.navy, down[kind], kind), 0.0)
 
 
 
