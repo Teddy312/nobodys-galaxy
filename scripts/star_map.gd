@@ -64,6 +64,9 @@ var _sky := Control.new()       ## behind the map: the dark and the painted gala
 var _wild: Array = []          ## the Milky Way's stars round the middle of the view
 var _wild_at := Vector3.INF
 var _wild_of: Atlas
+var _chart := Control.new()    ## the stars and places: drawn anew only when the view moves
+var _on: CanvasItem            ## what the stars are being drawn on
+var _charted: Array = []       ## the view the chart was last drawn for
 
 
 func _ready() -> void:
@@ -74,6 +77,10 @@ func _ready() -> void:
 	_sky.show_behind_parent = true
 	_sky.draw.connect(_draw_sky)
 	add_child(_sky)
+	_chart.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chart.show_behind_parent = true
+	_chart.draw.connect(_draw_chart)
+	add_child(_chart)
 
 
 func art_scale() -> float:
@@ -563,7 +570,11 @@ func can_set() -> bool:
 func _process(delta: float) -> void:
 	if shown:
 		if _fingers.is_empty():
-			focus = focus.lerp(_aim(), 1.0 - exp(-4.0 * delta))
+			var aim := _aim()
+			focus = focus.lerp(aim, 1.0 - exp(-4.0 * delta))
+			# Come to rest once it is a fraction of a dot off, so the stars stay drawn.
+			if focus.distance_to(aim) * zoom < 0.25:
+				focus = aim
 		else:
 			focus = _aim()
 		queue_redraw()
@@ -607,6 +618,12 @@ func _draw() -> void:
 	if atlas == null:
 		return
 	_sky.queue_redraw()
+	# A new view, or something on it that changes by itself: looked at once a second.
+	var view := [shown, page, yaw, pitch, zoom, focus, selected, here, course, target(), size,
+		_top(), atlas, history, Time.get_ticks_msec() / 1000]
+	if view != _charted:
+		_charted = view
+		_chart.queue_redraw()
 	var s := art_scale()
 	draw_set_transform(art_origin(), 0.0, Vector2(s, s))
 	if not shown:
@@ -619,9 +636,6 @@ func _draw() -> void:
 		_draw_marks()
 		return
 	var w := across()
-	_draw_dust(w)
-	_draw_stars(w)
-	_draw_landmarks(w)
 	_draw_ends(w)
 
 	Pixel.centred(self, Vector2(180, _top() + 18), _title(), 2, Holo.LIGHT)
@@ -657,6 +671,19 @@ func _title() -> String:
 	if focus.length() < 100.0:
 		return "NEAR SOL"
 	return "STAR MAP" if focus.length() < 300.0 else "DEEP SPACE"
+
+
+## The stars themselves: thousands of small things, too slow to draw afresh every frame.
+func _draw_chart() -> void:
+	if not shown or page != "" or atlas == null:
+		return
+	_on = _chart
+	var s := art_scale()
+	_chart.draw_set_transform(art_origin(), 0.0, Vector2(s, s))
+	var w := across()
+	_draw_dust(w)
+	_draw_stars(w)
+	_draw_landmarks(w)
 
 
 ## The dark behind the map and, on it, the painted galaxy lying in its plane.
@@ -708,6 +735,13 @@ func _dust_cell(size: float, x: int, z: int) -> Array:
 
 ## Faint stars that come into sight as you come closer, so that there is never nothing.
 func _draw_dust(w: float) -> void:
+	# The same sum as project(), worked out once for thousands of specks.
+	var centre := view_rect().get_center()
+	var across_x := Vector2(cos(yaw), sin(yaw) * sin(pitch)) * zoom
+	var down_z := Vector2(sin(yaw), -cos(yaw) * sin(pitch)) * zoom
+	var rise := Vector2(0, -cos(pitch)) * zoom
+	var start := centre - across_x * focus.x - down_z * focus.z - rise * focus.y
+	var top := _top()
 	for size: float in DUST:
 		var shade := _ramp(w, size * 0.12, size * 0.6) * (1.0 - _ramp(w, size * 1.2, size * 3.0))
 		if shade <= 0.03:
@@ -718,9 +752,10 @@ func _draw_dust(w: float) -> void:
 				var cell := _dust_cell(size, x, z)
 				var places: PackedVector3Array = cell[0]
 				for i in places.size():
-					var p := project(places[i])
-					if p.x >= 0 and p.x < 360 and p.y > _top() and p.y < 700:
-						draw_rect(Rect2(p.floor(), Vector2.ONE), Color(Atlas.SUNS[cell[1][i]][1], 0.55 * shade))
+					var at_ := places[i]
+					var p := start + across_x * at_.x + down_z * at_.z + rise * at_.y
+					if p.x >= 0 and p.x < 360 and p.y > top and p.y < 700:
+						_on.draw_rect(Rect2(p.floor(), Vector2.ONE), Color(Atlas.SUNS[cell[1][i]][1], 0.55 * shade))
 
 
 ## Whether someone has been there, you or one of the powers: only then is it known what
@@ -735,9 +770,9 @@ func _mark(at: Vector2, what: Dictionary, colour: Color) -> void:
 	var kind: String = what.kind
 	var faint := Color(colour, colour.a * 0.55)
 	var square := func(c: Vector2, size: int, tint: Color) -> void:
-		draw_rect(Rect2(c - Vector2.ONE * floorf(size / 2.0), Vector2.ONE * size), tint)
+		_on.draw_rect(Rect2(c - Vector2.ONE * floorf(size / 2.0), Vector2.ONE * size), tint)
 	var box := func(half: int, tint: Color) -> void:
-		draw_rect(Rect2(p - Vector2.ONE * half, Vector2.ONE * (half * 2 + 1)), tint, false, 1.0)
+		_on.draw_rect(Rect2(p - Vector2.ONE * half, Vector2.ONE * (half * 2 + 1)), tint, false, 1.0)
 	if what.close:
 		square.call(p + Vector2(-2, 1), 4, colour)
 		square.call(p + Vector2(2, -1), 3, Color(StarKinds.colour("B"), colour.a))
@@ -761,25 +796,25 @@ func _mark(at: Vector2, what: Dictionary, colour: Color) -> void:
 				square.call(p, 5, colour)
 				box.call(5, faint)
 				for way: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-					draw_line(p + way * 6, p + way * 9, colour, 1.0)
+					_on.draw_line(p + way * 6, p + way * 9, colour, 1.0)
 			"WHITE_DWARF":
 				square.call(p, 1, colour)
 				box.call(3, faint)
 			"PULSAR":
 				square.call(p, 2, colour)
-				draw_line(p + Vector2(-7, -4), p + Vector2(7, 4), faint, 1.0)
+				_on.draw_line(p + Vector2(-7, -4), p + Vector2(7, 4), faint, 1.0)
 			"BROWN_DWARF":
 				box.call(2, colour)
 			"WOLF_RAYET":
 				square.call(p, 3, colour)
 				for corner: Vector2 in [Vector2(-5, -5), Vector2(3, -5), Vector2(-5, 3), Vector2(3, 3)]:
-					draw_rect(Rect2(p + corner, Vector2(2, 2)), faint)
+					_on.draw_rect(Rect2(p + corner, Vector2(2, 2)), faint)
 			"CARBON":
 				square.call(p, 5, colour)
 				square.call(p + Vector2(1, -1), 2, Color(0.1, 0.0, 0.02, colour.a))
 			"YOUNG":
 				square.call(p, 3, colour)
-				draw_line(p + Vector2(-6, 0), p + Vector2(6, 0), faint, 1.0)
+				_on.draw_line(p + Vector2(-6, 0), p + Vector2(6, 0), faint, 1.0)
 	if not what.partner.is_empty():
 		square.call(p + Vector2(5, -4), 2, Color(StarKinds.colour(what.partner.kind), colour.a))
 
@@ -793,7 +828,7 @@ func _draw_stars(w: float) -> void:
 			var ring := PackedVector2Array()
 			for i in 25:
 				ring.append(project(Vector3(cos(TAU * i / 24.0), 0, sin(TAU * i / 24.0)) * GalaxyMap.RADIUS))
-			draw_polyline(ring, Holo.BLUE, 1)
+			_on.draw_polyline(ring, Holo.BLUE, 1)
 		return
 	var view := Rect2(0, _top() + 30, 360, 560 - _top())
 	var places := {}
@@ -807,14 +842,14 @@ func _draw_stars(w: float) -> void:
 	for id: int in places:
 		for other: int in atlas.gates(id):
 			if other > id and places.has(other):
-				draw_line(places[id], places[other], Color(0.35, 0.55, 0.9, 0.22 * shade), 1)
+				_on.draw_line(places[id], places[other], Color(0.35, 0.55, 0.9, 0.22 * shade), 1)
 	for id: int in places:
 		var p: Vector2 = places[id]
 		var at := atlas.at(id)
 		# The Milky Way's own are a faint dust of their suns' colours.
 		if BlackHoles.is_hole(id):
-			draw_circle(p, 3.0, Color.BLACK)
-			draw_arc(p, 4.0, 0, TAU, 12, Holo.ORANGE, 1)
+			_on.draw_circle(p, 3.0, Color.BLACK)
+			_on.draw_arc(p, 4.0, 0, TAU, 12, Holo.ORANGE, 1)
 			continue
 		if id >= atlas.stars.size():
 			if travelled(id):
@@ -822,36 +857,40 @@ func _draw_stars(w: float) -> void:
 				_mark(p, what, StarKinds.colour(what.kind))
 			else:
 				var sun: int = atlas.star(id).sun
-				draw_rect(Rect2((p - Vector2.ONE).round(), Vector2.ONE * 2), Color(Atlas.SUNS[sun][1], 0.55))
+				_on.draw_rect(Rect2((p - Vector2.ONE).round(), Vector2.ONE * 2), Color(Atlas.SUNS[sun][1], 0.55))
 			continue
 		var colour: Color = history.colour(holder(id)) if atlas.settled(id) else DARK
 		colour.a = shade
 		# A square in the old holder's colour marks a system that changed hands lately.
 		var was := history.lately(id)
 		if not was.is_empty() and w < 620.0:
-			draw_rect(Rect2((p - Vector2.ONE * 4.0).round(), Vector2.ONE * 8), history.colour(was.from), false, 1.0)
+			_on.draw_rect(Rect2((p - Vector2.ONE * 4.0).round(), Vector2.ONE * 8), history.colour(was.from), false, 1.0)
 		# A stem down to the plane shows how high or low it sits.
 		if w < 620.0:
 			var foot := project(Vector3(at.x, 0, at.z))
 			if view.has_point(foot):
-				draw_line(p, foot, Color(colour, 0.3 * shade), 1)
-				draw_rect(Rect2(foot - Vector2(1, 0), Vector2(3, 1)), Color(colour, 0.45 * shade))
+				_on.draw_line(p, foot, Color(colour, 0.3 * shade), 1)
+				_on.draw_rect(Rect2(foot - Vector2(1, 0), Vector2(3, 1)), Color(colour, 0.45 * shade))
 		var big := (4.0 if atlas.settled(id) else 2.0) if w < 200.0 else (2.0 if w < 620.0 else 1.0)
 		if w < 200.0 and travelled(id):
 			_mark(p, atlas.kind(id), colour)
 		else:
-			draw_rect(Rect2((p - Vector2.ONE * big / 2.0).round(), Vector2.ONE * big), colour)
+			_on.draw_rect(Rect2((p - Vector2.ONE * big / 2.0).round(), Vector2.ONE * big), colour)
 	if w > 620.0:
 		return
 	# Names, the ones that matter first; one that would cover another is left off.
-	var names: Array = places.keys()
-	names.sort_custom(func(x: int, y: int) -> bool: return _rank(x) < _rank(y))
+	var ranks: Array = [[], [], [], [], [], []]
+	for id: int in places:
+		var of := _rank(id)
+		if of < 3 or (of == 3 and zoom > 2.6) or (of == 4 and zoom > 6.0):
+			ranks[of].append(id)
+	var names: Array = []
+	for group: Array in ranks:
+		names.append_array(group)
 	var taken: Array[Rect2] = []
 	for id: int in names:
 		var star: GalaxyMap.Star = atlas.star(id)
 		var rank := _rank(id)
-		if rank >= 3 and not (rank == 3 and zoom > 2.6) and not (rank == 4 and zoom > 6.0):
-			continue
 		var text := star.name.to_upper()
 		var wide := Pixel.width(text, 1)
 		var at: Vector2 = places[id] + Vector2(0, -14 if rank < 3 else -9)
@@ -860,7 +899,7 @@ func _draw_stars(w: float) -> void:
 			continue
 		taken.append(box)
 		var colour: Color = Holo.CREAM if id == selected else (history.colour(holder(id)) if atlas.settled(id) else DARK)
-		Pixel.centred(self, at, text, 1, colour)
+		Pixel.centred(_on, at, text, 1, colour)
 
 
 func _draw_landmarks(w: float) -> void:
@@ -878,14 +917,14 @@ func _draw_landmarks(w: float) -> void:
 		var colour := Color(Landmarks.COLOURS[r[1]], shade)
 		var foot := project(Vector3(at.x, 0, at.z))
 		if absf(foot.y - p.y) > 3.0:
-			draw_line(p, foot.clamp(p - Vector2(0, 60), p + Vector2(0, 60)), Color(colour, 0.4 * shade), 1)
-		draw_colored_polygon(PackedVector2Array([p + Vector2(0, -4), p + Vector2(4, 0), p + Vector2(0, 4), p + Vector2(-4, 0)]), colour)
+			_on.draw_line(p, foot.clamp(p - Vector2(0, 60), p + Vector2(0, 60)), Color(colour, 0.4 * shade), 1)
+		_on.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -4), p + Vector2(4, 0), p + Vector2(0, 4), p + Vector2(-4, 0)]), colour)
 		var wide := Pixel.width(r[0], 1)
 		var middle := Vector2(clampf(p.x, wide / 2.0 + 4, 356 - wide / 2.0), p.y + 10)
 		var box := Rect2(middle - Vector2(wide / 2.0 + 1, 5), Vector2(wide + 2, 10))
 		if shade > 0.5 and (mark == r[0] or not taken.any(func(o: Rect2) -> bool: return o.intersects(box))):
 			taken.append(box)
-			Pixel.centred(self, middle, r[0], 1, Color(Holo.CREAM, shade))
+			Pixel.centred(_on, middle, r[0], 1, Color(Holo.CREAM, shade))
 
 
 ## You, the centre, the way you have set and what you have picked.
