@@ -1014,7 +1014,7 @@ func _draw_row(r: Rect2, title: String, id: int, landmark: String, room: float) 
 	Pixel.plate(self, r, Holo.INK, Holo.BLUE, Holo.DIM)
 	var line := _place_line(id, landmark)
 	if landmark == "" and id >= 0 and id < atlas.stars.size() and atlas.star(id).given != "":
-		line = ["%s  %s" % [atlas.star(id).title().to_upper(), line[0]], line[1]]
+		line = ["%s  %s" % [atlas.star(id).name.to_upper(), line[0]], line[1]]
 	Pixel.text(self, r.position + Vector2(10, 9), title, 2 if Pixel.width(title, 2) < r.size.x - room else 1, Holo.CREAM)
 	Pixel.text(self, r.position + Vector2(10, 30), line[0], 1, line[1])
 	var far := "%d LY" % roundi(_where(id, landmark))
@@ -1062,7 +1062,7 @@ func _draw_info() -> void:
 	var down := 0.0
 	if mark == "" and atlas.star(selected).given != "":
 		down = 7.0 if scale == 2 else 0.0
-		Pixel.text(self, r.position + Vector2(8, 11 + 7 * scale), atlas.star(selected).title().to_upper(), 1, DARK)
+		Pixel.text(self, r.position + Vector2(8, 11 + 7 * scale), atlas.star(selected).name.to_upper(), 1, DARK)
 	var owner := "UNSETTLED. SUN GIVES %s." % ("FUEL" if atlas.scoopable(selected) else "NO FUEL")
 	if travelled(selected) and not BlackHoles.is_hole(selected):
 		owner = "%s. %s." % [StarKinds.KINDS[atlas.kind(selected).kind].name, "FUEL" if atlas.scoopable(selected) else "NO FUEL"]
