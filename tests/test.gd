@@ -267,6 +267,7 @@ func _run_all() -> void:
 
 	await _test_feel(main, c)
 	_test_combat()
+	_test_size()
 	_test_battle()
 	_test_station_shape()
 	_test_leaving()
@@ -346,6 +347,58 @@ func _watch(k: Combat, seconds: float) -> void:
 		k.events.clear()
 		if not k.battle:
 			return
+
+
+## Size counts: what a lone small ship can and cannot do to bigger ones.
+func _test_size() -> void:
+	var k := Combat.new(8)
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[1, 0, 0], [0, 1, 1]])
+	k.join(1)
+	var bigs := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size > 0)
+	for big: Combat.Pirate in bigs:
+		for i in 3000:
+			if i % 17 == 0:
+				big.soak = Battle.SOAK[big.size]
+			k.hit(big, 5.0 * 2.25, big.position + Vector3(0, 500, 0), "HULL")
+		check(big.parts["HULL"] == big.full_hull and big.shield == big.full_shield,
+			"one small fighter's guns never wear down a %s, however long they fire" % ["", "frigate", "capital ship"][big.size])
+	var ship: Combat.Pirate = bigs[0]
+	var turret := Battle.working(ship, Battle.TURRET, Vector3.ZERO)
+	for i in 100:
+		k.hit(ship, 5.0, Battle.mount_at(ship, turret), "GUNS")
+	check(turret.hp == 0.0 and ship.provoked and ship.parts["HULL"] == ship.full_hull, "but they can shoot off its turrets, and it notices")
+	var shield := ship.shield
+	k.hit(ship, Combat.MISSILE_DAMAGE, ship.position + Vector3(0, 500, 0), "HULL", true)
+	check(ship.shield < shield, "missiles get through to the shield")
+	k.size_class = Combat.Class.CAPITAL
+	var hull_before: float = ship.parts["HULL"]
+	ship.shield = 0.0
+	k.hit(ship, 100.0, ship.position + Vector3(0, 500, 0), "HULL")
+	check(ship.parts["HULL"] == hull_before - 100.0, "a big ship of your own hits with everything")
+
+	var gunship := Combat.Pirate.new()
+	Combat.make_gunship(gunship)
+	k = Combat.new(9)
+	k.hit(gunship, 100.0, Vector3.ZERO, "HULL")
+	check(is_equal_approx(gunship.shield, Combat.GUNSHIP_SHIELD - 100.0 * Combat.ARMOUR[0][1]), "a gunship's armour turns some of a fighter's fire")
+
+	k = Combat.new(10)
+	k.grand_entry = true
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [1, 2], [[12, 1, 2], [4, 1, 0]])
+	check(k.war_ships().all(func(p: Combat.Pirate) -> bool: return p.size < 2) and k.war_ships().any(func(p: Combat.Pirate) -> bool: return p.gunship),
+		"capital ships are not there at first, and some of the fighters are gunships")
+	var f := Flight.new()
+	f.position = Vector3(0, 3000, 0)
+	var seen := false
+	var ran := false
+	for i in int((Battle.ENTRY_AT[0] + 1.0) * 30):
+		k.step(1.0 / 30.0, f, false, [2, 2, 2])
+		seen = seen or k.events.any(func(e: Array) -> bool: return e[0] == "capital")
+		ran = ran or k.war_ships().any(func(p: Combat.Pirate) -> bool: return p.side == 2 and p.size == 0 and p.fleeing)
+		k.events.clear()
+	var capitals := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.size == 2)
+	check(seen and capitals.size() == 2 and capitals[0].hold > 0.0, "then they jump in, and take a moment to bring their guns up")
+	check(ran, "and the weaker side's small ships start to run")
 
 
 func _test_battle() -> void:
@@ -1349,6 +1402,23 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	e.credits = 20000
 	tap.call(StationMenu.button_rect(StationMenu.BUTTONS.find("SHIPYARD")))
 	check(h.page == "SHIPYARD" and page.view == "list", "the station has a shipyard")
+	check(StationMenu.BUTTONS.find("COMPANY") < 0, "the station menu has no COMPANY button")
+	check(row_of.call("crew", null) == Rect2(), "miners and traders are no longer sold apart")
+	# A second station is no hub: it sells ships only if it builds hulls.
+	var hub_port := e.port
+	e.port = "kestrel2"
+	var second: Market.Place = e.market.place(e.system, "kestrel2")
+	if second != null:
+		var works := second.works.duplicate()
+		second.works.clear()
+		check(not h.has_shipyard(), "a plain station has no shipyard")
+		second.works.append(7)
+		check(h.has_shipyard(), "a station with a hull yard has one")
+		second.works = works
+	e.port = "picket"
+	check(not h.has_shipyard(), "an outpost has no shipyard")
+	e.port = hub_port
+	check(h.has_shipyard(), "a hub has one")
 	tap_list.call(row_of.call("hull", 0).get_center())
 	check(page.view == "fit" and page.fit == Shipyard.STANDARD, "a hull opens at the standard fit")
 	tap.call(ShipyardPage.preset_rect(0))
@@ -1417,8 +1487,47 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	await process_frame
 	tap.call(StationMenu.LAUNCH_HIT)
 	check(h.page == "YOUR SHIP", "and BACK returns")
+	_test_captains(main)
 	main.restart()
 	check(main.economy.yard.fleet.is_empty(), "starting over leaves one ship")
+
+
+func _test_captains(main: Node) -> void:
+	var e: Economy = main.economy
+	var market := e.market
+	var yard: Shipyard = e.yard
+	e.credits = 50000
+	var courier := {"id": 90, "hull": 1, "faction": Law.LAWGIVER, "parts": Shipyard.preset(1, 0.0),
+		"system": e.system, "port": e.port, "damage": 100.0, "ammo": Combat.MISSILES, "ferry": 0.0}
+	yard.fleet.append(courier.duplicate(true))
+	var fighter := courier.duplicate(true)
+	fighter.merge({"id": 91, "hull": 0}, true)
+	yard.fleet.append(fighter)
+	check(yard.hire(e, 91).has("no"), "a fighter takes no trading captain")
+	var before := market.own_ships().size()
+	var out := yard.hire(e, 90)
+	check(out.has("ship") and market.own_ships().size() == before + 1 and e.credits == 50000 - Shipyard.CAPTAIN_FEE
+		and not yard.fleet.any(func(s: Dictionary) -> bool: return s.id == 90), "a courier takes a captain and leaves your ships")
+	if not out.has("ship"):
+		return
+	var ship: Market.Ship = out.ship
+	check(ship.hold == Shipyard.hold_of(courier) and ship.order == Market.Order.HOLD and ship.captain != "",
+		"it holds what the hull holds and waits for orders")
+	main.company_list.show_orders(ship.id)
+	check(main.company_list.order_list().size() == 9, "it can be told to mine or trade")
+	market.give(ship, Market.Order.MINE, e.system)
+	check(ship.job == Market.Job.MINER, "told to mine, it is a miner")
+	market.give(ship, Market.Order.AREA, e.system)
+	check(ship.job == Market.Job.FREIGHTER, "told to trade, it is a trader")
+	var kept := Market.new(main.atlas)
+	kept.unpack(market.pack())
+	var again: Market.Ship = kept.ships.get(ship.id)
+	check(again != null and again.hull.get("id", -1) == 90 and again.hold == ship.hold, "its hull is saved with it")
+	market.give(ship, Market.Order.HOLD)
+	var no := yard.lay_off(e, ship)
+	check(no == "" and market.own_ships().size() == before
+		and yard.fleet.any(func(s: Dictionary) -> bool: return s.id == 90), "paid off, it is yours to fly again (%s)" % no)
+	main.company_list.close()
 
 
 func _test_loop(main: Node, c: Controls) -> void:
@@ -3686,6 +3795,8 @@ func _fly_out(main: Node) -> void:
 
 ## War: find the fighting, pick a side, win, get paid.
 func _war_fleets(main: Node) -> void:
+	# Every ship there from the start, so that a fight can be cleared at once.
+	main.combat.grand_entry = false
 	main.restart()
 	await process_frame
 	_home(main)

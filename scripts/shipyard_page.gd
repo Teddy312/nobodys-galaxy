@@ -8,6 +8,7 @@ const BUILD_HIT := Rect2(20, 622, 320, 40)
 const MORE_HIT := Rect2(20, 590, 320, 30)     ## back to the hulls from the slips
 const HULL_ROW := 53.0
 const SHIP_ROW := 54.0
+const HIRE_ROW := 34.0                        ## more, for a cargo ship opened
 const OPEN_ROW := 168.0                       ## a ship of yours, tapped
 
 var menu: StationMenu
@@ -108,7 +109,7 @@ func height(row: Dictionary) -> float:
 	if row.has("heading"):
 		return StationMenu.HEADING
 	if row.has("ship") and not row.flying and row.ship.id == picked:
-		return OPEN_ROW
+		return OPEN_ROW + (HIRE_ROW if Shipyard.carries(row.ship) and row.ship.ferry <= 0.0 else 0.0)
 	return SHIP_ROW
 
 
@@ -167,6 +168,10 @@ static func fly_rect(r: Rect2) -> Rect2:
 
 static func captain_rect(r: Rect2) -> Rect2:
 	return Rect2(r.position + Vector2(8, 101), Vector2(298, 28))
+
+
+static func hire_rect(r: Rect2) -> Rect2:
+	return Rect2(r.position + Vector2(8, 164), Vector2(298, 28))
 
 
 static func gps_rect(r: Rect2) -> Rect2:
@@ -233,6 +238,8 @@ func _draw_ship_row(on: CanvasItem, row: Dictionary, box: Rect2) -> void:
 		_say(on, at.x + 10, at.y + 91, "A CAPTAIN: %d CR, %s" % [yard().ferry_price(gates), minutes(yard().ferry_time(gates))], Holo.GREEN)
 		_button(on, captain_rect(r), "ORDER A CAPTAIN TO FLY IT HERE", Holo.CYAN, Holo.CREAM)
 		_button(on, gps_rect(r), "I'LL GO TO IT  -  SET GPS")
+	if Shipyard.carries(ship) and ship.ferry <= 0.0:
+		_button(on, hire_rect(r), "GIVE IT A CAPTAIN  %d CR" % Shipyard.CAPTAIN_FEE, Holo.ORANGE, Holo.CREAM)
 
 
 ## A tap on a list row. `art` is where, `r` is the row's place.
@@ -257,6 +264,14 @@ func tap_row(row: Dictionary, r: Rect2, art: Vector2) -> void:
 		if ship.id != picked:
 			menu.sound.play("click")
 			picked = ship.id
+		elif Shipyard.carries(ship) and ship.ferry <= 0.0 and hire_rect(box).has_point(art):
+			var out := yard().hire(e, ship.id)
+			menu.note = out.get("no", "SIGNED ON. GIVE YOUR ORDERS.")
+			menu.sound.play("deny" if out.has("no") else "repair")
+			if out.has("ship"):
+				picked = -1
+				menu.changed.emit()
+				menu.orders_asked.emit(out.ship.id)
 		elif yard().here(e, ship) and Shipyard.flyable(ship) and fly_rect(box).has_point(art):
 			var no: String = menu.board.call(ship.id)
 			menu.note = no
@@ -282,7 +297,8 @@ func draw() -> void:
 		return
 	match view:
 		"list":
-			menu._write(22, 270, "%s HULLS" % Faction.NAMES[faction()].to_upper(), Holo.BLUE)
+			menu._write(22, 270, menu.note if menu.note != "" else "%s HULLS" % Faction.NAMES[faction()].to_upper(),
+				Holo.CYAN if menu.note != "" else Holo.BLUE)
 		"fit":
 			_draw_fit(Shipyard.PRESET_NAMES.size())
 		"slot":

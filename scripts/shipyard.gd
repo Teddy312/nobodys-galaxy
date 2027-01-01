@@ -63,6 +63,8 @@ const STANDARD := {"engine": 1, "gun1": 0, "gun2": 0, "shield": 1, "extra": 1}
 const BEST := {"engine": 2, "gun1": 3, "gun2": 3, "shield": 2, "extra": 2}
 const PRESET_NAMES := ["BASIC", "STANDARD", "BEST"]
 
+const CARGO_ROLES := ["COURIER", "FREIGHTER", "HAULER"]   ## these can be given a captain
+const CAPTAIN_FEE := 1000        ## to sign a captain on, who then keeps a share
 const MOST := 6                  ## ships of your own, the one you fly among them
 const SCRAPED_TOGETHER := 900.0  ## a yard this long without the goods builds anyway
 const FERRY_PRICE := 900         ## for a captain to bring a ship, and per gate
@@ -91,6 +93,14 @@ static func list(slot: String) -> Array:
 
 static func name_of(ship: Dictionary) -> String:
 	return "YOUR FIGHTER" if ship.hull < 0 else NAMES[ship.faction][ship.hull]
+
+
+static func hold_of(ship: Dictionary) -> int:
+	return HULLS[ship.hull].hold + EXTRAS[ship.parts.extra].hold
+
+
+static func carries(ship: Dictionary) -> bool:
+	return ship.hull >= 0 and CARGO_ROLES.has(HULLS[ship.hull].role)
 
 
 static func locked_part(slot: String, n: int, standing: float) -> bool:
@@ -142,12 +152,13 @@ static func stats(ship: Dictionary, levels: Dictionary) -> Dictionary:
 		var power: float = Economy.GUN_POWER[levels["GUNS"]]
 		var gun := {"damage": 1.0, "every": 1.0, "reach": 1.0}
 		return {"hold": Economy.HOLD_SIZE[levels["HOLD"]], "speed": Economy.ENGINE_POWER[levels["ENGINE"]],
-			"shield": Economy.SHIELD_POWER[levels["SHIELDS"]], "guns": [gun, gun], "power": power, "taken": 1.0}
+			"shield": Economy.SHIELD_POWER[levels["SHIELDS"]], "guns": [gun, gun], "power": power, "taken": 1.0,
+			"class": Size.SMALL}
 	var hull: Dictionary = HULLS[ship.hull]
 	var fit: Dictionary = ship.parts
 	return {"hold": hull.hold + EXTRAS[fit.extra].hold, "speed": hull.speed * ENGINES[fit.engine].speed,
 		"shield": SHIELDS[fit.shield].power, "guns": [GUNS[fit.gun1], GUNS[fit.gun2]], "power": hull.guns,
-		"taken": hull.taken * EXTRAS[fit.extra].taken}
+		"taken": hull.taken * EXTRAS[fit.extra].taken, "class": hull.size}
 
 
 ## The four bars of the fitting page, out of ten: speed, guns, shield, cargo.
@@ -288,6 +299,39 @@ func board(economy: Economy, id: int, damage: float, ammo: int) -> String:
 		fleet[i] = left
 		return ""
 	return "SHE ISN'T HERE."
+
+
+## Gives a parked cargo ship to a captain, who trades or mines with it. Returns the
+## captain's ship, or null and why not in `note`.
+func hire(economy: Economy, id: int) -> Dictionary:
+	for i in fleet.size():
+		var ship: Dictionary = fleet[i]
+		if ship.id != id:
+			continue
+		if not carries(ship) or ship.ferry > 0.0:
+			return {"no": "IT CAN'T TAKE A CAPTAIN NOW."}
+		if economy.market.own_ships().size() + economy.market.own_builds().size() >= economy.ships_most():
+			return {"no": "%d CAPTAINS IS THE MOST." % economy.ships_most()}
+		if economy.credits < CAPTAIN_FEE:
+			return {"no": "YOU CAN'T AFFORD THAT YET."}
+		economy.credits -= CAPTAIN_FEE
+		fleet.remove_at(i)
+		var out := ship.duplicate(true)
+		return {"ship": economy.market.commission(ship.system, ship.port, out, Law.LAWGIVER)}
+	return {"no": "IT ISN'T YOURS."}
+
+
+## Pays the captain off: the ship is parked where it lies. Returns "" or why not.
+func lay_off(economy: Economy, ship: Market.Ship) -> String:
+	if ship.state != Trade.State.PORT or ship.load > 0:
+		return "TELL IT TO HOLD, AND WAIT TILL IT DOCKS."
+	if count() >= MOST:
+		return "%d SHIPS IS THE MOST." % MOST
+	var back := ship.hull.duplicate(true)
+	back.merge({"system": ship.sys, "port": ship.port, "ferry": 0.0}, true)
+	fleet.append(back)
+	economy.market.withdraw(ship)
+	return ""
 
 
 ## A galaxy laid out anew: every ship you own is brought home with you.

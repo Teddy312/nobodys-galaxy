@@ -1108,7 +1108,7 @@ func _draw_pirates() -> void:
 		var seen: Variant = _project(p.position)
 		if seen != null:
 			var tint := Holo.GREEN if combat.joined != 0 else (Holo.ORANGE if p.side == 1 else Holo.CYAN)
-			var dot: float = 2.0 + 2.0 * p.size
+			var dot: float = 2.0 + 2.0 * p.size + (1.0 if p.gunship else 0.0)
 			draw_rect(Rect2(seen - Vector2(dot, dot) * s, Vector2(dot, dot) * 2.0 * s), Color(tint, 0.8), p.size == 0)
 	# Wrecks with something left to strip.
 	for w: Dictionary in combat.wrecks:

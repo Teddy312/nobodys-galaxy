@@ -28,6 +28,7 @@ var fitting := -1            ## the system whose station's modules are up
 var cell := Vector2i(99, 99) ## and the empty cell chosen on it
 var placing := -1            ## the system a station is being put in
 var spot: Array = []         ## [what it circles, how far out, where round it]
+const LAY_OFF := -3           ## not an order: the ship comes back to YOUR SHIPS
 const PLACE := -2            ## waiting for the system to build in
 
 
@@ -123,6 +124,15 @@ func led(thing: Dictionary) -> bool:
 	if thing.ship >= 0:
 		return game.economy.follow == thing.ship
 	return game.economy.goal_system == thing.system and game.economy.goal_place == thing.place
+
+
+## Opens straight on a ship's orders.
+func show_orders(ship: int) -> void:
+	if not shown:
+		open()
+	telling = ship
+	_choosing_escort = false
+	note = ""
 
 
 ## -- building ---------------------------------------------------------------------
@@ -301,11 +311,16 @@ func ship_told() -> Market.Ship:
 func order_list() -> Array:
 	var ship := ship_told()
 	var out: Array = [[Market.Order.FREE, "WORK FREELY"], [Market.Order.GOTO, "GO TO..."]]
-	if ship.job == Market.Job.MINER:
+	if not ship.hull.is_empty():
+		out.append_array([[Market.Order.MINE, "MINE AT..."], [Market.Order.ROUTE, "RUN A ROUTE..."],
+			[Market.Order.AREA, "TRADE AN AREA..."]])
+	elif ship.job == Market.Job.MINER:
 		out.append([Market.Order.MINE, "MINE AT..."])
 	else:
 		out.append_array([[Market.Order.ROUTE, "RUN A ROUTE..."], [Market.Order.AREA, "TRADE AN AREA..."]])
 	out.append_array([[Market.Order.FOLLOW, "FOLLOW ME"], [Market.Order.ESCORT, "ESCORT..."], [Market.Order.HOLD, "HOLD HERE"]])
+	if not ship.hull.is_empty():
+		out.append([LAY_OFF, "PAY OFF CAPTAIN"])
 	return out
 
 
@@ -353,6 +368,14 @@ func _order_pressed(order: int) -> void:
 	var market := game.economy.market
 	var ship := ship_told()
 	match order:
+		LAY_OFF:
+			var no := game.economy.yard.lay_off(game.economy, ship)
+			note = no
+			if no != "":
+				game.sound.play("deny")
+				return
+			telling = -1
+			game.save()
 		Market.Order.FREE:
 			_give(order)
 		Market.Order.HOLD:
