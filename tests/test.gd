@@ -3132,6 +3132,7 @@ func _test_debug(main: Node, c: Controls) -> void:
 	var e: Economy = main.economy
 	var atlas: Atlas = main.atlas
 	await _war_fleets(main)
+	await _war_work(main)
 	# That played its own game: start another for what follows.
 	await main.restart()
 	await process_frame
@@ -3793,7 +3794,9 @@ func _war_fleets(main: Node) -> void:
 	var money: int = e.credits
 	var first: int = main.fighting_for.action
 	_sink_all(main)
-	check(e.credits == money + Economy.SKIRMISH_PAY and e.jobs.has(job), "winning one fight pays a bounty, not yet the contract")
+	var flown := Economy.BOUNTY[0] * enemy_flying
+	check(e.credits >= money and e.credits <= money + flown * h.sim.factions[enemy].wars.size() + 2000 and e.jobs.has(job),
+		"winning one fight pays bounties, not yet the siege contract")
 	check(main.war_zone.action(first).is_empty() and not main.war_zone.here().is_empty(), "and the war goes on")
 	check(h.navy(enemy)[Warship.Kind.CORVETTE] == maxi(enemy_had - enemy_flying, 0),
 		"the fighters lost are gone from their navy (%d corvettes, %d lost, then %d)" % [enemy_had, enemy_flying, h.navy(enemy)[0]])
@@ -3937,6 +3940,59 @@ func _war_fleets(main: Node) -> void:
 	check(not main.combat.battle and main.economy.contracts.all(func(j: Economy.Job) -> bool: return main.history.fronts(main.economy.clock).any(
 		func(f: Dictionary) -> bool: return f.id == j.serial)) and not main.economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "WAR"),
 		"resetting the galaxy leaves no old war behind")
+
+
+## War contracts pay for the work asked; bounties are paid to anyone.
+func _war_work(main: Node) -> void:
+	main.restart()
+	await process_frame
+	_home(main)
+	var e: Economy = main.economy
+	var h: History = main.history
+	var home: int = e.system
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+	check(h.stage_war(home, e.clock), "a war to hire for")
+	main._update_war()
+	var holder: int = main.atlas.holder(home)
+	var foe: int = h.sim.factions[holder].wars.keys()[0]
+	for kind: String in ["SHIPS", "CONVOY", "STATION"]:
+		check(e.contracts.any(func(j: Economy.Job) -> bool: return j.kind == kind and j.good == foe and j.band == holder),
+			"the station offers a %s contract" % kind)
+
+	var money: int = e.credits
+	var pay: int = Economy.BOUNTY[0] * h.sim.factions[foe].wars.size()
+	main._bounty(foe, 0)
+	check(e.credits == money + pay, "destroying an enemy ship with no contract pays the bounty only")
+	var ships: Economy.Job = e.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "SHIPS" and j.good == foe)[0]
+	check(e.enlist(ships) == "" and ships.size == Economy.SHIPS_WANTED, "take the ship contract")
+	money = e.credits
+	for i in Economy.SHIPS_WANTED - 1:
+		main._bounty(foe, 0)
+	check(e.jobs.has(ships) and ships.size == 1, "it counts them")
+	main._bounty(foe, 0)
+	check(not e.jobs.has(ships) and e.credits == money + pay * Economy.SHIPS_WANTED + ships.pay, "and pays contract and bounties both")
+
+	var convoy: Economy.Job = e.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "CONVOY" and j.good == foe)[0]
+	e.enlist(convoy)
+	e.war_progress("CONVOY", foe, foe)
+	check(convoy.size == Economy.FIGHTS_WANTED, "a fight won for the other side does not count")
+	for i in Economy.FIGHTS_WANTED:
+		e.war_progress("CONVOY", foe, holder)
+	check(not e.jobs.has(convoy), "two convoy fights won finish the contract")
+
+	var station: Economy.Job = e.contracts.filter(func(j: Economy.Job) -> bool: return j.kind == "STATION" and j.good == foe)[0]
+	e.enlist(station)
+	var row := Economy._row(station)
+	var back := Economy._job(row)
+	check(back.kind == "STATION" and back.good == foe and back.band == holder and back.size == station.size, "a war contract survives being saved")
+	h.sim.fleets.clear()
+	for f in h.sim.factions:
+		f.wars.clear()
+	main._update_war()
+	check(not e.jobs.has(station) and e.contracts.is_empty(), "peace ends the contracts")
 
 
 ## Jobs answer real shortages, and pirates are real ships of real bands.

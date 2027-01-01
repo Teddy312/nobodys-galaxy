@@ -156,7 +156,7 @@ func where(job: Economy.Job) -> String:
 				return job.target_name
 			"FETCH":
 				return "POD OVER %s" % job.target_name
-			"WAR":
+			"WAR", "CONVOY", "STATION", "SHIPS":
 				return "THE WAR FLEETS"
 	var to := game.economy.heading(job)
 	for p: Dictionary in game.atlas.ports(job.where()):
@@ -192,6 +192,10 @@ func state(job: Economy.Job) -> String:
 			return "POD NOT PICKED UP"
 		"WAR":
 			return "FIGHT NOT WON"
+		"SHIPS":
+			return "%d SHIPS TO GO" % job.size
+		"CONVOY", "STATION":
+			return "%d FIGHTS TO GO" % job.size
 	return "%d CRATES ABOARD" % job.size
 
 
