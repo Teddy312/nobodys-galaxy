@@ -648,6 +648,11 @@ func _press_tuning(art: Vector2) -> void:
 
 ## Draws in art pixels from here on.
 func _art_space(extra := Transform2D.IDENTITY) -> void:
+	draw_set_transform_matrix(_art_transform(extra))
+
+
+## From art pixels to the canvas, with the cockpit's lean and shake.
+func _art_transform(extra := Transform2D.IDENTITY) -> Transform2D:
 	var s := art_scale()
 	var jolt := Transform2D.IDENTITY
 	if damage.jolt != Vector2.ZERO:
@@ -655,12 +660,12 @@ func _art_space(extra := Transform2D.IDENTITY) -> void:
 		var middle := Cockpit.ART / 2.0
 		jolt = Transform2D(0.0, Vector2.ONE * 1.025, 0.0, middle * -0.025 + damage.jolt)
 	var lean := Transform2D(0.0, sway.offset)
-	draw_set_transform_matrix(Transform2D(0.0, Vector2(s, s), 0.0, art_origin()) * lean * jolt * extra)
+	return Transform2D(0.0, Vector2(s, s), 0.0, art_origin()) * lean * jolt * extra
 
 
 ## The cockpit picture, carried on past its sides and bottom so that leaning
-## never opens a gap at the edge of the screen.
-func _draw_picture() -> void:
+## never opens a gap at the edge of the screen. Drawn on `on`: here, or the sunlight.
+func draw_picture(on: CanvasItem) -> void:
 	var w := Cockpit.ART.x
 	var h := Cockpit.ART.y
 	for x: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(-1, 2.0 * w)]:
@@ -673,9 +678,8 @@ func _draw_picture() -> void:
 			if y.x < 0.0:
 				from.position.y = h - EDGE
 				from.size.y = EDGE
-			_art_space(Transform2D(Vector2(x.x, 0), Vector2(0, y.x), Vector2(x.y, y.y)))
-			draw_texture_rect_region(_art, from, from)
-	_art_space()
+			on.draw_set_transform_matrix(_art_transform(Transform2D(Vector2(x.x, 0), Vector2(0, y.x), Vector2(x.y, y.y))))
+			on.draw_texture_rect_region(_art, from, from)
 
 
 func _draw() -> void:
@@ -685,7 +689,8 @@ func _draw() -> void:
 	# Very tall screens have room above the picture: close the roof.
 	if art_origin().y > 0:
 		draw_rect(Rect2(0, 0, size.x, art_origin().y + EDGE * art_scale()), Holo.HULL)
-	_draw_picture()
+	draw_picture(self)
+	_art_space()
 	_draw_advert()
 	Holo.tint(hull_faction)
 	Screens.hull_size = hull_size
