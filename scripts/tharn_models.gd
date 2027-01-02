@@ -138,6 +138,42 @@ static func nest() -> Node3D:
 const RELIC_OUT := 700.0     ## how far in front of the hive it drifts
 
 
+## A hive in a taken system: a shell of pyramid towers about an open, burning heart.
+## The middle is the model's origin, and there is room to fly in.
+static func hive() -> Node3D:
+	var out := Node3D.new()
+	var big := ship(2)
+	var small := ship(1)
+	# Six great towers, points inward, and twice as many lesser ones between them.
+	var ways: Array = [Vector3.UP, Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]
+	for i in ways.size():
+		_tower(out, big.mesh, ways[i], 480.0, 1.3 if i < 2 else 1.0)
+	for x: float in [-1.0, 1.0]:
+		for y: float in [-1.0, 1.0]:
+			for way: Vector3 in [Vector3(x, y, 0), Vector3(x, 0, y), Vector3(0, x, y)]:
+				_tower(out, small.mesh, way.normalized(), 420.0, 1.1)
+	var core := MeshInstance3D.new()
+	core.mesh = ship(0).mesh
+	core.transform = Transform3D(Basis(Vector3.RIGHT, PI / 2.0).scaled(Vector3.ONE * 3.0), Vector3(0, 10, 0))
+	out.add_child(core)
+	var under := MeshInstance3D.new()
+	under.mesh = ship(0).mesh
+	under.transform = Transform3D(Basis(Vector3.RIGHT, -PI / 2.0).scaled(Vector3.ONE * 3.0), Vector3(0, -10, 0))
+	out.add_child(under)
+	Glow.add(out, Color(0.75, 1.0, 0.35, 0.95), 90.0)
+	Glow.add(out, Color(0.4, 0.8, 0.25, 0.35), 420.0)
+	return out
+
+
+static func _tower(out: Node3D, mesh: Mesh, way: Vector3, far: float, size: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var up := Vector3.UP if absf(way.y) < 0.9 else Vector3.RIGHT
+	# Apex is towards -Z: looking at the middle turns it inward.
+	mi.transform = Transform3D(Basis.looking_at(-way, up).scaled(Vector3.ONE * size), way * far)
+	out.add_child(mi)
+
+
 ## What is left of a ship the Tharn got: pieces with three clean edges.
 static func wreck(number: int) -> Node3D:
 	var out := Node3D.new()
