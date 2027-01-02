@@ -27,7 +27,20 @@ var _ambush_at := AMBUSH_NEAR  ## how far along they are waiting
 var _towing := false
 ## Pirates keep their distance from the two places.
 const PATROLLED := {"kestrel": 3000.0, "picket": 1500.0, "gate": 1500.0}
-const GATE_GUARD := 2             ## guard boats at each gate of a held system
+## How busy a place is goes by what its system amounts to: QUIET (far from its
+## holder's capital), ORDINARY, or BUSY (a capital, a trade hub or a large shipyard).
+enum Tier { QUIET, ORDINARY, BUSY }
+const NEAR := 3                   ## gates from the capital within which a system is ordinary
+const GATE_GUARD := [0, 1, 2]     ## guard boats at each gate, by tier
+const CORVETTES := [0, 2, 3]      ## navy corvettes on watch at the station
+const AT_GATE := [1, 3, 5]        ## local craft about a gate,
+const AT_OUTPOST := [2, 3, 3]     ## an outpost,
+const AT_STATION := [1, 3, 4]     ## a station,
+const ON_PADS := [1, 4, 9]        ## and on the pads of the one you dock at
+const MAIN_BUSY := [9, 16]        ## round a busy system's main station, now less, now more
+const LARGE_YARD := 2             ## hull yards that make a shipyard a large one
+const VISIT := 240.0              ## seconds a patrol spends in a quiet system, one time in VISITS
+const VISITS := 4
 const ALONG_REACH := 9000.0      ## as near a travelling fleet as counts as flying with it
 const GATE_CATCH := 70.0         ## fly this close to the middle of the ring to go through
 const SCOOP_RATE := 4.0          ## light years of fuel a second
@@ -81,6 +94,8 @@ var _port_wait := 0.0
 var port_real := true            ## tests of the station alone turn the market's ships off
 var bustle := Bustle.new()       ## the traffic of the system, out where you fly
 var posted: Array = []           ## the navy's corvettes on watch in this system
+var tier := Tier.ORDINARY        ## how much this system amounts to (see _post)
+var war_here := false
 var _surfaces := {}           ## world -> its land, for the system you are in
 var jumping := 0.0               ## seconds left in the gate tunnel
 var charging := 0.0              ## seconds left before the jump drive fires
@@ -812,6 +827,7 @@ func _dress_system() -> void:
 		combat.say("THEY HAVE LOST YOU", 5.0)
 	_hunt_wait = 8.0
 	_update_war()
+	_post()
 	_sync_port(true)
 	_show_fleets()
 	space.mining.clear()
@@ -1701,12 +1717,15 @@ func _bustle_step(delta: float) -> void:
 			bustle.ups[name] = ((places[name] as Vector3) - under).normalized()
 	var holder := atlas.holder(economy.system)
 	bustle.posts.clear()
+	bustle.counts.clear()
+	for name: String in places:
+		bustle.counts[name] = _locals(name)
 	if holder >= 0:
 		for name: String in places:
 			if name.begins_with("gate:"):
-				bustle.posts[name] = GATE_GUARD
+				bustle.posts[name] = GATE_GUARD[_watched()]
 		if places.has(docking.host):
-			bustle.posts[docking.host] = posted.size()
+			bustle.posts[docking.host] = _patrols()
 	bustle.hangar = docking.host
 	bustle.who = _local_craft
 	bustle.step(delta, places, flight.position, atlas.owner(economy.system), economy.trade.haulers)
@@ -1720,12 +1739,67 @@ func _bustle_gone() -> void:
 	bustle.gone.clear()
 
 
-## Which of the holder's corvettes are posted here. Worked out when the fleets are
-## looked at again, not every tick: it goes through the whole navy.
+## Which of the holder's corvettes are posted here, how much this system amounts to
+## and whether there is war in it. Worked out when the fleets are looked at again, not
+## every tick: it goes through the whole navy.
 func _post() -> void:
 	var holder := atlas.holder(economy.system)
 	posted = [] if holder < 0 else history.garrison(holder, economy.system).filter(
 		func(s: Warship) -> bool: return s.kind == Warship.Kind.CORVETTE)
+	tier = _tier(economy.system)
+	war_here = not front.is_empty() or history.raided().has(economy.system)
+
+
+func _tier(system: int) -> Tier:
+	var holder := atlas.holder(system)
+	for f in history.sim.factions:
+		if f.alive and f.capital == system:
+			return Tier.BUSY
+	if atlas.ports(system).any(func(p: Dictionary) -> bool: return p.hub) or _hull_yards(system) >= LARGE_YARD:
+		return Tier.BUSY
+	if system == atlas.home():
+		return Tier.ORDINARY
+	if holder < 0:
+		return Tier.QUIET
+	var way := atlas.route(history.sim.factions[holder].capital, system)
+	return Tier.ORDINARY if not way.is_empty() and way.size() <= NEAR else Tier.QUIET
+
+
+func _hull_yards(system: int) -> int:
+	var count := 0
+	var here: Market.Sys = economy.market.systems.get(system)
+	if here != null:
+		for place: Market.Place in here.places:
+			for n: int in place.works:
+				if Industry.WORKS[n].name == "HULL YARD":
+					count += 1
+	return count
+
+
+## A quiet system under attack is watched like any other.
+func _watched() -> Tier:
+	return maxi(tier, Tier.ORDINARY) as Tier if war_here else tier
+
+
+## Navy corvettes on watch at the station just now. In a quiet system at peace a
+## patrol only comes by every so often.
+func _patrols() -> int:
+	var most: int = CORVETTES[_watched()]
+	if _watched() == Tier.QUIET and (floori(economy.market.clock / VISIT) + economy.system) % VISITS == 0:
+		most = 1
+	return mini(most, posted.size())
+
+
+## Local craft working round a place.
+func _locals(name: String) -> int:
+	if name.begins_with("gate:"):
+		return AT_GATE[tier]
+	if StarSystem.outpost(name):
+		return AT_OUTPOST[tier]
+	if tier == Tier.BUSY and name == "kestrel":
+		var now := absi(hash("%d %d" % [economy.system, floori(economy.market.clock / 600.0)]))
+		return MAIN_BUSY[0] + now % (MAIN_BUSY[1] - MAIN_BUSY[0] + 1)
+	return AT_STATION[tier]
 
 
 ## Who has place `slot` at an anchor: a local craft, or for the guard at the station
@@ -1733,7 +1807,12 @@ func _post() -> void:
 func _local_craft(anchor: String, slot: int, guard: bool) -> Dictionary:
 	var owner := atlas.owner(economy.system)
 	var row := economy.market.local_ship(economy.system, ("guard " if guard else "") + anchor, slot, owner)
-	if row.is_empty() or not guard:
+	if row.is_empty():
+		return row
+	if not guard:
+		# Away from the busy places it is nearly all freight and mining.
+		if tier != Tier.BUSY or StarSystem.outpost(anchor):
+			row.kind = 2 + int(row.kind) % 2
 		return row
 	row.faction = owner
 	if not anchor.begins_with("gate:"):
@@ -1771,7 +1850,9 @@ func _sync_port(instant := false) -> void:
 	docking.traffic.sync(rows, instant)
 	var owner := atlas.owner(economy.system)
 	docking.traffic.crew(func(i: int) -> Dictionary:
-		return economy.market.local_ship(economy.system, "hangar", i, owner), instant)
+		# Which of the local slots this is: two of every four.
+		var slot := i / Traffic.KINDS * Traffic.LOCAL_KINDS + i % Traffic.KINDS
+		return {} if slot >= ON_PADS[tier] else economy.market.local_ship(economy.system, "hangar", i, owner), instant)
 
 
 ## Warships here that are not fighting: passing through by the gates, or on guard.
@@ -1981,6 +2062,9 @@ func _fire_on_fleet(p: Combat.Pirate) -> void:
 ## been lost leaves a place empty until the market has it replaced.
 func _guard_ships(power: int) -> Array:
 	var out: Array = []
+	# A quiet system at peace has no big ships standing about.
+	if _watched() == Tier.QUIET and power == atlas.holder(economy.system):
+		return out
 	var posted_here := history.garrison(power, economy.system)
 	for kind: int in [Warship.Kind.FRIGATE, Warship.Kind.CAPITAL]:
 		var ships := posted_here.filter(func(s: Warship) -> bool: return s.kind == kind)

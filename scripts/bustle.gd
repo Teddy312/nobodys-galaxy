@@ -10,10 +10,10 @@ enum Run { IN, OUT, ROUND }
 
 const RANGE := 14000.0          ## anchors this close to you have their traffic about
 const DROP := 16000.0           ## and lose it again this far off
-## [ships, how close in they go, how far out they drop in or jump]
-const STATION := [26, 700.0, 2600.0]
-const GATE := [18, 40.0, 2200.0]
-const OUTPOST := [12, 200.0, 1700.0]
+## [ships if nobody says otherwise, how close in they go, how far out they drop in or jump]
+const STATION := [4, 700.0, 2600.0]
+const GATE := [3, 40.0, 2200.0]
+const OUTPOST := [3, 200.0, 1700.0]
 const ENDS := 0.12              ## a market ship this near an end of its run is about there
 
 
@@ -33,12 +33,15 @@ class Craft:
 	var slot := 0                ## which of the anchor's craft this is
 	var guard := false           ## on watch
 	var extra := false           ## a market ship, here only while it comes or goes
+	var joining := false         ## on watch, and still on its way in
+	var leaving := false         ## and going off again
 
 
 var craft: Array[Craft] = []
 var gone: Array = []             ## ships struck off in the last step, for whoever drew them
 var who: Callable                 ## (anchor, slot, guard) -> the local craft there, or {}
 var posts: Dictionary = {}       ## anchor -> how many stand guard there
+var counts: Dictionary = {}      ## anchor -> how many local craft work round it
 var hangar := ""                 ## whose own coming and going is shown from its pads (Traffic)
 var ups: Dictionary = {}         ## anchors on a world's ground -> which way is up there
 var _rng := RandomNumberGenerator.new()
@@ -79,19 +82,54 @@ func step(delta: float, places: Dictionary, at: Vector3, owner: int, rows: Array
 			continue
 		_busy[name] = true
 		var size: Array = _size(name)
-		for i in int(size[0]) + int(posts.get(name, 0)):
+		var locals := int(counts.get(name, size[0]))
+		for i in locals + int(posts.get(name, 0)):
 			var c := Craft.new()
 			c.anchor = name
-			c.guard = i >= int(size[0])
-			c.slot = i - int(size[0]) if c.guard else i
+			c.guard = i >= locals
+			c.slot = i - locals if c.guard else i
 			c.run = Run.ROUND if c.guard else [Run.IN, Run.OUT, Run.IN, Run.OUT, Run.ROUND][i % 5]
 			craft.append(c)
 			_launch(c, places, owner)
 			# The system did not start when you got here.
 			c.time = _rng.randf() * c.duration
+	_watch(places, owner)
 	_market(places, owner, rows)
 	for c in craft.duplicate():
 		_move(c, delta, places, owner)
+
+
+## Patrols come in and go off again as the watch changes while you are there.
+func _watch(places: Dictionary, owner: int) -> void:
+	for name: String in _busy:
+		if not places.has(name):
+			continue
+		var on := craft.filter(func(c: Craft) -> bool: return c.anchor == name and c.guard and not c.leaving)
+		var want := int(posts.get(name, 0))
+		for i in range(on.size(), want):
+			var c := Craft.new()
+			c.anchor = name
+			c.guard = true
+			c.slot = i
+			c.run = Run.ROUND
+			craft.append(c)
+			_launch(c, places, owner)
+			# It drops in from further out, to the place its round starts.
+			c.joining = true
+			c.end = Vector3(cos(c.angle) * c.radius, c.height, sin(c.angle) * c.radius)
+			c.start = c.end + _lane(name, places) * float(_size(name)[2])
+			c.duration = c.start.distance_to(c.end) / 110.0
+			c.run = Run.IN
+		for c: Craft in on:
+			if c.slot < want:
+				continue
+			c.leaving = true
+			c.joining = false
+			c.run = Run.OUT
+			c.start = c.ship.position - (places[name] as Vector3)
+			c.end = c.start + _lane(name, places) * float(_size(name)[2])
+			c.duration = c.start.distance_to(c.end) / 110.0
+			c.time = 0.0
 
 
 ## The market's ships that are just leaving one of these places, or nearly there.
@@ -198,8 +236,14 @@ func _launch(c: Craft, places: Dictionary, owner: int) -> void:
 
 ## A run is over: a local craft turns round, and a market ship goes on its way.
 func _next(c: Craft, places: Dictionary, owner: int) -> void:
-	if c.extra:
+	if c.extra or c.leaving:
 		_strike(c)
+		return
+	if c.joining:
+		c.joining = false
+		c.run = Run.ROUND
+		c.time = 0.0
+		c.duration = _rng.randf_range(90.0, 180.0)
 		return
 	if c.run != Run.ROUND:
 		c.run = Run.OUT if c.run == Run.IN else Run.IN
@@ -214,7 +258,7 @@ func _next(c: Craft, places: Dictionary, owner: int) -> void:
 func _move(c: Craft, delta: float, places: Dictionary, owner: int) -> void:
 	var ship := c.ship
 	if ship.state == Traffic.State.AWAY:
-		if c.extra:
+		if c.extra or c.leaving:
 			_strike(c)
 			return
 		# Just shot down: its place stays empty for a while.
