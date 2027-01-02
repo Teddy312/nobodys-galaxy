@@ -18,7 +18,7 @@ var hits: Array = []           ## [world direction, seconds left, reached the hu
 var sparks: Array = []         ## [position, velocity, life]
 var cracks := 0                ## 0 none, 1 below half hull, 2 nearly gone
 
-var _spark_at: Array = _seams()
+var _spark_at: Array = []
 var _clock := 0.0
 var _alarm := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -26,13 +26,24 @@ var _crack_lines: Array = []   ## two sets of polylines
 
 
 func _init() -> void:
+	fit()
+
+
+## Follows the cockpit, when you get into another.
+func fit() -> void:
+	_spark_at = _seams()
 	_rng.seed = 3
 	# Cracks start at the edges of the windows, away from the gunsight.
-	var aim := Cockpit.AIM
 	_crack_lines = [
-		_crack(aim + Vector2(-92, -215), Vector2(1.0, 0.75), 7) + _crack(aim + Vector2(125, -140), Vector2(-1.0, -0.3), 5),
-		_crack(aim + Vector2(92, -215), Vector2(-0.8, 1.0), 8) + _crack(aim + Vector2(-136, -80), Vector2(1.0, -0.25), 5),
+		_crack(_edge(-92, -215), Vector2(1.0, 0.75), 7) + _crack(_edge(125, -140), Vector2(-1.0, -0.3), 5),
+		_crack(_edge(92, -215), Vector2(-0.8, 1.0), 8) + _crack(_edge(-136, -80), Vector2(1.0, -0.25), 5),
 	]
+
+
+## Where the window ends, that way from the gunsight.
+func _edge(x: float, y: float) -> Vector2:
+	var way := Vector2(x, y)
+	return Cockpit.AIM + (way.normalized() * Cockpit.sight(way) if Cockpit.dressed else way)
 
 
 func _crack(from: Vector2, heading: Vector2, steps: int) -> Array:

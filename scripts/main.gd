@@ -2601,7 +2601,7 @@ func _upgrades() -> void:
 	combat.shield_power = ship.shield
 	combat.taken = ship.taken
 	combat.size_class = ship["class"]
-	controls.cockpit(Shipyard.cockpit(economy.yard.own))
+	controls.cockpit(Shipyard.cockpit(economy.yard.own), Shipyard.name_of(economy.yard.own))
 
 
 func _volumes() -> void:
