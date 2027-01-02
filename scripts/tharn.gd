@@ -75,11 +75,14 @@ var hives := {}               ## system -> {t, core, was, pop, saved, guard, dea
 var dead := {}                ## systems eaten to nothing, their hive since burned out
 var lost := {}                ## system taken -> the culture that had built there
 var grind_due := 0.0
+var alliance: Alliance        ## the factions, drawn together against them
+var aid := {}                 ## in a strike: power -> the ships it has sent to help
 var _rng := RandomNumberGenerator.new()
 
 
 func _init(its_history: History) -> void:
 	history = its_history
+	alliance = Alliance.new(its_history)
 	_rng.randomize()
 
 
@@ -104,6 +107,8 @@ func begin(clock: float) -> void:
 	lost = {}
 	history.atlas.lost = lost
 	grind_due = 0.0
+	aid = {}
+	alliance.begin()
 
 
 ## Found the first time it is asked for; the same all game.
@@ -142,6 +147,7 @@ func frontier() -> int:
 ## has happened: [{"what", "star", "text"}].
 func step(clock: float, engaged := false) -> Array:
 	var events: Array = _tend(clock)
+	events.append_array(alliance.step(clock))
 	match state:
 		"asleep":
 			if hint_due > 0.0 and clock >= hint_due:
@@ -259,6 +265,7 @@ func strike(clock: float, at := -1) -> Array:
 	cells = SWARM
 	strike_at = clock
 	_stand_to()
+	aid = alliance.aid(history.atlas.holder(target))
 	var text := "THE THARN ARE AT %s!" % _name(target)
 	_tell(clock, target, text, 2)
 	return [{"what": "strike", "star": target, "text": text}]
@@ -295,7 +302,38 @@ static func fielded(count: int) -> Array:
 ## The warships of the holder that are in the target: [corvettes, frigates, capitals].
 func defenders() -> Array:
 	var holder := history.atlas.holder(target)
-	return [0, 0, 0] if holder < 0 else Warship.count(history.sim.posted(history.sim.factions[holder], target))
+	var out: Array = [0, 0, 0] if holder < 0 else Warship.count(history.sim.posted(history.sim.factions[holder], target))
+	for sent: Array in aid.values():
+		for kind in 3:
+			out[kind] += sent[kind]
+	return out
+
+
+## Ships lost defending: the allies' come out of what they sent, in turn, and the
+## rest out of the holder's own.
+func bury(down: Array) -> void:
+	var holder := history.atlas.holder(target)
+	var own := allies_lose(down, aid)
+	if holder >= 0:
+		history.losses(holder, own, target)
+
+
+## Takes what it can of the losses out of the ships the allies sent. Returns the rest.
+func allies_lose(down: Array, sent: Dictionary) -> Array:
+	var own := [down[0], down[1], down[2]]
+	for kind in 3:
+		var turn := true
+		while own[kind] > 0 and turn:
+			turn = false
+			for power: int in sent:
+				if own[kind] > 0 and sent[power][kind] > 0:
+					var one := [0, 0, 0]
+					one[kind] = 1
+					sent[power][kind] -= 1
+					own[kind] -= 1
+					history.losses(power, one)
+					turn = true
+	return own
 
 
 ## Nobody was there to see it: the numbers decide.
@@ -309,9 +347,7 @@ func resolve(clock: float) -> Array:
 	var down := [0, 0, 0]
 	for kind in 3:
 		down[kind] = mini(def[kind], int(def[kind] * share + _rng.randf()))
-	var holder := history.atlas.holder(target)
-	if holder >= 0:
-		history.losses(holder, down, target)
+	bury(down)
 	return finish(clock, swarm_wins)
 
 
@@ -324,22 +360,26 @@ func finish(clock: float, swarm_wins: bool) -> Array:
 	next_due = clock + _rng.randf_range(GAP[0], GAP[1])
 	var star: GalaxyMap.Star = history.sim.map.stars[target]
 	var text := ""
+	var fell := -1
 	if swarm_wins:
-		var holder := history.atlas.holder(target)
-		if holder >= 0:
-			history.losses(holder, defenders(), target)
+		bury(defenders())
 		if target == history.atlas.home():
 			# Home holds on, whatever happens: a new pilot has to start somewhere.
 			star.pop *= 0.6
 			text = "%s IS SILENT. THE SWARM CAME AND WENT, AND LEFT THE STATIONS IN RUINS." % _name(target)
 		else:
+			fell = history.atlas.holder(target)
 			_take(clock, target)
 			text = "%s IS LOST. THE THARN ARE BUILDING A HIVE THERE." % _name(target)
 	else:
 		held_off = true
 		text = "%s HOLDS. THE SWARM IS BROKEN, BUT NOBODY HAS SEEN WHAT FLEW IT." % _name(target)
+	aid = {}
 	_tell(clock, target, text, 2)
-	return [{"what": "fell" if swarm_wins else "held", "star": target, "text": text}]
+	var events: Array = [{"what": "fell" if swarm_wins else "held", "star": target, "text": text}]
+	if swarm_wins and hives.has(target):
+		events.append_array(alliance.on_loss(clock, fell))
+	return events
 
 
 ## --- hives ---------------------------------------------------------------------
@@ -405,7 +445,9 @@ func _tend(clock: float) -> Array:
 		if power < 0 or history.sim.factions[power].navy.size() < GRIND_NAVY:
 			continue
 		history.losses(power, [GRIND_COST, 0, 0])
-		hive.core = float(hive.core) - GRIND[old]
+		# A joint fleet wears it down faster, each further member adding a tenth again.
+		var others := maxi(alliance.members.size() - 1, 0) if alliance.stage == Alliance.JOINT else 0
+		hive.core = float(hive.core) - GRIND[old] * (1.0 + 0.1 * others)
 		if hive.core <= 0.0:
 			events.append_array(destroy(clock, at, false))
 	return events
@@ -429,7 +471,11 @@ func help_at(at: int) -> Array:
 	if power < 0:
 		return [0, 0, 0]
 	var have := Warship.count(history.sim.factions[power].navy)
-	return [mini(have[0], HIVE_HELP[0]), mini(have[1], HIVE_HELP[1]), 0]
+	var out := [mini(have[0], HIVE_HELP[0]), mini(have[1], HIVE_HELP[1]), 0]
+	for sent: Array in alliance.aid(power).values():
+		for kind in 3:
+			out[kind] += sent[kind]
+	return out
 
 
 ## The heart of a hive is burned out, by the pilot or by attrition.
@@ -504,12 +550,13 @@ func _name(star: int) -> String:
 
 ## News, which goes out from a settled system like any other.
 func _tell(clock: float, at: int, text: String, weight: int) -> void:
-	history.pending.append({"t": clock, "at": at, "date": history.now(clock), "text": text, "weight": weight})
+	history.pending.append({"t": clock, "at": at, "date": history.now(clock), "text": text, "weight": weight,
+		"shared": alliance.stage != Alliance.NONE})
 
 
 const KEPT := ["state", "nest", "wake_due", "hint_due", "strike_at", "woke_at", "target", "cells",
 	"rumours", "recording", "warned", "shards_left", "relic_taken", "relic_at", "held_off",
-	"next_due", "hives", "dead", "lost", "grind_due"]
+	"next_due", "hives", "dead", "lost", "grind_due", "aid"]
 
 
 func pack() -> Dictionary:
@@ -517,6 +564,7 @@ func pack() -> Dictionary:
 	for key: String in KEPT:
 		var value: Variant = get(key)
 		out[key] = value.duplicate(true) if value is Array or value is Dictionary else value
+	out["alliance"] = alliance.pack()
 	return out
 
 
@@ -534,6 +582,7 @@ func unpack(data: Dictionary, moved: float) -> void:
 	for hive: Dictionary in hives.values():
 		hive.t = float(hive.t) + moved
 	history.atlas.lost = lost
+	alliance.unpack(data.get("alliance", {}), moved)
 	# The map does not save this of itself.
 	for at: int in hives.keys() + dead.keys():
 		history.sim.map.stars[at].consumed = true

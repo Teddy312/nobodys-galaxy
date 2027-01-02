@@ -561,7 +561,9 @@ func hear(here: int, clock: float) -> int:
 	var waiting: Array = []
 	var count := 0
 	for item: Dictionary in pending:
-		if not item.get("done", false) or clock - float(item.t) < hops(here, item.at) * HOP:
+		# What the allies pass on to everyone does not wait at gates.
+		var far := 0 if item.get("shared", false) else hops(here, item.at)
+		if not item.get("done", false) or clock - float(item.t) < far * HOP:
 			waiting.append(item)
 			continue
 		if item.has("star"):

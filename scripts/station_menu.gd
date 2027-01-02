@@ -149,6 +149,11 @@ func news_rows() -> Array:
 	if not _news_rows.is_empty():
 		return _news_rows
 	var rows := _news_rows
+	var alliance := history.tharn.alliance
+	if alliance.stage != Alliance.NONE:
+		rows.append({"heading": "ALLIANCE: " + ("ONE FLEET" if alliance.stage == Alliance.JOINT else "NEWS AND RELIEF")})
+		for power: int in alliance.members:
+			rows.append({"war": history.power_name(power), "colour": history.colour(power)})
 	var pairs := history.war_pairs()
 	if not pairs.is_empty():
 		rows.append({"heading": "AT WAR"})
@@ -558,12 +563,15 @@ func _press_jobs(art: Vector2) -> void:
 				note = _why_not(viewing)
 				sound.play("deny")
 				return
+			if viewing.kind == "ENVOY":
+				for e: Dictionary in history.tharn.alliance.broker(economy.clock, viewing.band):
+					news.append(e.text)
 			viewing = null
 			note = ""
 			_reward = news
 			sound.play("cleared")
 			Input.vibrate_handheld(120)
-		elif Economy.war_job(viewing):
+		elif Economy.war_job(viewing) or viewing.kind == "ENVOY":
 			var no := economy.enlist(viewing)
 			if no != "":
 				note = no
@@ -1031,6 +1039,9 @@ func _describe(job: Economy.Job) -> Array:
 		"STATION":
 			return ["%s AND %s ARE FIGHTING OVER STATIONS." % [history.power_name(job.band).to_upper(), job.target_name],
 				"FLY FOR THEM AND WIN %d FIGHTS AT A STATION, ATTACKING OR DEFENDING." % Economy.FIGHTS_WANTED]
+	if job.kind == "ENVOY":
+		return ["%s STILL STAND ASIDE WHILE THE THARN SPREAD. A PILOT OF NO FLEET MIGHT BE HEARD." % job.target_name,
+			"CARRY THE APPEAL TO %s AND DOCK AT THEIR CAPITAL." % job.place]
 	if job.kind == "WAR":
 		return ["%s IS MASSING ITS FLEET AT %s AND WANTS EXPERIENCED PILOTS." % [job.target_name, job.place],
 			"SET OUT FOR %s AND JOIN THE FIGHTING. THE FLEET PAYS ONCE THE SIEGE IS WON." % job.place]

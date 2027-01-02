@@ -1084,7 +1084,26 @@ func _offer_contracts() -> void:
 					return j.kind == kind and j.good == foe and j.band == holder and j.from == economy.port and j.system == star)
 				offers.append(kept[0] if not kept.is_empty() else economy.war_work(kind, holder, foe, side_name(foe), star,
 					atlas.star(star).title().to_upper(), "front" if best <= 12 else economy.port, best if best <= 12 else 0))
+	_offer_appeal(holder, offers)
 	economy.contracts = offers
+
+
+## A member of the alliance asks a pilot to talk to one who stands aside.
+func _offer_appeal(holder: int, offers: Array[Economy.Job]) -> void:
+	var alliance := history.tharn.alliance
+	if alliance.stage == Alliance.NONE or not alliance.members.has(holder) \
+			or economy.jobs.any(func(j: Economy.Job) -> bool: return j.kind == "ENVOY"):
+		return
+	var holdouts := alliance.holdouts()
+	if holdouts.is_empty():
+		return
+	var power: int = holdouts[0]
+	var capital: int = history.sim.factions[power].capital
+	var docks := atlas.ports(capital)
+	if docks.is_empty() or history.tharn.ruined(capital):
+		return
+	offers.append(economy.appeal(holder, power, side_name(power), capital, atlas.star(capital).title().to_upper(),
+		docks[0].id, Alliance.APPEAL_PAY))
 
 
 ## A power in a word or two.
@@ -1272,7 +1291,7 @@ func _open_hive(at: Vector3) -> void:
 		combat.say("YOU ARE ON YOUR OWN. FLY TO THE HEART", 6.0)
 		sound.play("warning")
 		return
-	fighting_for = {"tharn": true, "site": "hive", "id": -1, "def": power, "att": -1}
+	fighting_for = {"tharn": true, "site": "hive", "id": -1, "def": power, "att": -1, "aid": t.alliance.aid(power)}
 	combat.open_battle(at + axis * 500.0, axis, [Tharn.CULTURE, history.sim.factions[power].culture],
 		[Tharn.fielded(int(hive.guard)), help])
 	combat.fight.exits = [-axis, axis]
@@ -1301,6 +1320,8 @@ func _tharn_events(events: Array) -> void:
 	for e: Dictionary in events:
 		var here: bool = e.get("star", -1) == economy.system
 		match e.what:
+			"alliance":
+				combat.say(e.text, 7.0)
 			"rumour":
 				if here:
 					combat.say("SOMETHING IS ADRIFT HERE. SEE PLACES", 6.0)
@@ -1450,7 +1471,7 @@ func _account_tharn(fight: Battle) -> void:
 			else:
 				down[row[1]] += 1
 		fight.losses.clear()
-		history.losses(fighting_for.def, down, economy.system)
+		t.bury(down)
 	if fight.decided == 0 or fighting_for.has("settled"):
 		return
 	fighting_for["settled"] = true
@@ -1479,7 +1500,7 @@ func _account_hive(fight: Battle) -> void:
 				hive.guard = maxi(int(hive.guard) - 1, 0)
 				hive.core = maxf(float(hive.core) - 0.2, 1.0)
 		fight.losses.clear()
-		history.losses(fighting_for.def, down)
+		history.losses(fighting_for.def, t.allies_lose(down, fighting_for.aid))
 	if fight.decided == 0 or fighting_for.has("settled"):
 		return
 	fighting_for["settled"] = true

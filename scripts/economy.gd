@@ -117,11 +117,13 @@ class Job:
 		return 1 if kind == "FETCH" else 0
 
 	func courier() -> bool:
-		return kind == "HAUL" or kind == "RUSH"
+		return kind == "HAUL" or kind == "RUSH" or kind == "ENVOY"
 
 	## The station that pays: where the goods go, or whoever asked.
 	func turn_in() -> String:
 		return to if courier() else from
+
+	## ENVOY: `band` is the power appealed to, `size` the one who asks.
 
 	## The cargo pod of a retrieval job.
 	func pod() -> String:
@@ -129,6 +131,8 @@ class Job:
 
 	func title() -> String:
 		match kind:
+			"ENVOY":
+				return "APPEAL TO %s AT %s" % [target_name, place]
 			"MINE":
 				return "MINE %d %s" % [size, Economy.GOODS[good][0]]
 			"CHART":
@@ -748,7 +752,8 @@ func _find_shortage(job: Job) -> bool:
 	var far: Array = []
 	for row: Array in _around():
 		var sys: Market.Sys = market.systems.get(row[0])
-		if sys == null:
+		# Nobody answers under a hive, so nothing is sent there.
+		if sys == null or (market.history != null and market.history.tharn.ruined(row[0])):
 			continue
 		for place: Market.Place in sys.places:
 			if row[0] == system and place.id == job.from:
@@ -980,6 +985,24 @@ func contract(fleet_id: int, power: int, side: String, star: int, star_name: Str
 	return job
 
 
+## An appeal to a power that stands aside, to be carried to its capital.
+func appeal(asker: int, power: int, name: String, star: int, star_name: String, dock: String, pay: int) -> Job:
+	var job := Job.new()
+	job.kind = "ENVOY"
+	job.from = port
+	job.to = dock
+	job.size = asker
+	job.band = power
+	job.serial = 900000 + power
+	job.system = star
+	job.posted = system
+	job.place = star_name
+	job.target_name = name
+	job.pay = pay
+	job.rep = REPUTATION["WAR"]
+	return job
+
+
 ## A contract against one enemy: `employer` wants `foe`'s ships destroyed, or fights
 ## against them won. It is best done at `star`.
 func war_work(kind: String, employer: int, foe: int, foe_name: String, star: int, star_name: String, place_in: String, far: int) -> Job:
@@ -1156,7 +1179,7 @@ func complete(job: Job) -> Array[String]:
 		return news
 	jobs.erase(job)
 	credits += job.pay
-	if job.courier():
+	if job.courier() and job.kind != "ENVOY":
 		earn("TRADE", job.pay)
 	if job.kind == "MINE":
 		cargo[job.good] -= job.size

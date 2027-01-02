@@ -319,6 +319,7 @@ func _run_all() -> void:
 	await _test_ranks(main, c)
 	await _test_tharn(main)
 	await _test_hives(main)
+	await _test_alliance(main)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -5068,12 +5069,18 @@ func _test_hives(main: Node) -> void:
 	t.finish(t.strike_at + 10.0, true)
 	check(t.hives.size() == 2, "so they spread")
 
-	check(t.rescue(at) and t.rescue(at) and t.rescue(at) and not t.rescue(at), "survivors can be taken off, party by party")
+	# Relief convoys may have been there already.
+	var waiting := int(t.hives[at].saved)
+	var taken := 0
+	while t.rescue(at):
+		taken += 1
+	check(waiting > 0 and taken == waiting, "survivors can be taken off, party by party")
 	check(Economy.loot_price(Tharn.SURVIVOR) == Tharn.SURVIVOR_PAY, "and are paid for at a station")
 	var core: float = t.hives[at].core
 	t.grind_due = clock
 	t.step(clock + 1.0)
-	var helped := t.helper(at) >= 0
+	# A power down to its last few ships keeps them at home.
+	var helped := t.helper(at) >= 0 and history.sim.factions[t.helper(at)].navy.size() >= Tharn.GRIND_NAVY
 	check(not helped or not t.hives.has(at) or float(t.hives[at].core) < core, "neighbouring fleets wear at a hive")
 	events = t.destroy(clock + 2.0, at, true)
 	check(not t.hives.has(at) and not t.ruined(at) and atlas.holder(at) >= 0 and not events.is_empty(),
@@ -5106,3 +5113,77 @@ func _test_hives(main: Node) -> void:
 	main._burn_fuse(100.0)
 	check(not t.hives.has(third) and e.credits == credits + Tharn.HIVE_BOUNTY and not main.combat.battle, "and the hive burns")
 	main.combat.invulnerable = false
+
+
+func _test_alliance(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var history: History = main.history
+	var atlas: Atlas = main.atlas
+	var t: Tharn = history.tharn
+	var a: Alliance = t.alliance
+	var sim: GalaxySim = history.sim
+	var clock := e.clock
+	check(a.stage == Alliance.NONE and a.members.is_empty() and sim.allied.is_empty(), "nobody is allied before there is a loss")
+	# Two old enemies.
+	sim._declare(sim.factions[0], sim.factions[1], sim.map.stars[sim.factions[1].capital], "for the test")
+	t.wake(clock, "X", atlas.home())
+	t.strike(clock)
+	var first := atlas.holder(t.target)
+	t.finish(clock, true)
+	check(a.stage == Alliance.LOOSE and a.members.has(first) and a.lost == 1, "a lost system brings loose help")
+	check(a.grudge(0, 1), "and old quarrels are remembered")
+	var far := history.pending.filter(func(p: Dictionary) -> bool: return p.get("shared", false))
+	check(not far.is_empty(), "news of the Tharn is passed on to all")
+	var at: int = t.hives.keys()[0]
+	a.rescue_due = clock
+	a.ask_due = clock + 1.0e9
+	a.feud_due = clock + 1.0e9
+	a.step(clock + 1.0)
+	check(t.hives[at].saved == Tharn.SURVIVORS - 1, "and convoys that take survivors off")
+
+	a.join(clock, 0)
+	a.join(clock, 1)
+	check(a.stage == Alliance.LOOSE, "two members are not yet a fleet")
+	a.lost = Alliance.JOINT_AT - 1
+	a.on_loss(clock, 2)
+	check(a.stage == Alliance.JOINT and sim.allied == a.members, "with losses mounting the fleets are joined")
+	check(not sim.factions[0].wars.has(1), "and members end their wars")
+	sim._declare(sim.factions[0], sim.factions[1], sim.map.stars[sim.factions[1].capital], "again")
+	check(not sim.factions[0].wars.has(1), "and start no new ones with each other")
+
+	var holder := a.members[0] as int
+	var sent := a.aid(holder)
+	check(sent.size() == a.members.size() - 1, "each other member sends ships")
+	t.state = "struck"
+	t.strike(clock, sim.factions[holder].capital)
+	var def := t.defenders()
+	var own := Warship.count(sim.posted(sim.factions[atlas.holder(t.target)], t.target))
+	check(def[0] > own[0], "they fight beside the defenders (%d, %d of them the holder's)" % [def[0], own[0]])
+	var ally: int = t.aid.keys()[0]
+	var navy := sim.factions[ally].navy.size()
+	t.bury([1, 0, 0])
+	check(sim.factions[ally].navy.size() == navy - 1, "and their losses are their own")
+	var saved := history.pack(clock, 0.0)
+	var other := History.new(Atlas.new(e.galaxy_seed, e.star_seed))
+	other.unpack(saved, clock + 10.0, 0.0)
+	check(other.tharn.alliance.stage == Alliance.JOINT and other.sim.allied == a.members, "the alliance is saved")
+
+	a.leave(clock, 1, 0)
+	check(not a.members.has(1) and not sim.allied.has(1), "an old grudge can take one out")
+	a.held = {}
+	var offers: Array[Economy.Job] = []
+	main._offer_appeal(a.members[0], offers)
+	check(offers.size() == 1 and offers[0].kind == "ENVOY", "a member asks the pilot to carry an appeal")
+	var job: Economy.Job = offers[0]
+	check(e.enlist(job) == "" and e.jobs.has(job) and job.where() == job.system, "which is taken like any job")
+	e.system = job.system
+	e.port = job.to
+	check(e.can_complete(job) and not e.complete(job).is_empty(), "and handed in at their capital")
+	a.broker(clock, job.band)
+	check(a.members.has(job.band) and a.held.has(job.band), "and then they come in, and stay a while")
+	t.hives = {}
+	a.step(clock + 10.0)
+	a.step(clock + 20.0 + Alliance.QUIET)
+	check(a.stage == Alliance.NONE and sim.allied.is_empty(), "long quiet stands the alliance down")

@@ -110,6 +110,7 @@ var events: Array[Dictionary] = []
 
 var nest := Vector2.ZERO
 var tharn_awake := false
+var allied: Array = []           ## powers sworn together, who open no wars on each other
 var tharn_ships := 0.0
 
 const NAVY_AT_START := 44 * Warship.SCALE   ## warships each of the five starts with
@@ -673,6 +674,8 @@ func _maybe_war(f: Faction, own: Array, rivals: Array[GalaxyMap.Star]) -> void:
 func _declare(a: Faction, b: Faction, over: GalaxyMap.Star, cause: String) -> void:
 	if a.wars.has(b.id) or not a.alive or not b.alive:
 		return
+	if allied.has(a.id) and allied.has(b.id):
+		return
 	# Nobody opens a new war once the news of the Tharn has reached them.
 	if tharn_awake and month >= _tharn_alarm.get(a.id, month + 1):
 		return
@@ -822,7 +825,7 @@ func stage_war(at: int, turns := 8) -> Fleet:
 	var att: Faction = null
 	var best := INF
 	for f in factions:
-		if not f.alive or f.id == def.id:
+		if not f.alive or f.id == def.id or (allied.has(f.id) and allied.has(def.id)):
 			continue
 		var far := map.stars[f.capital].pos.distance_to(s.pos)
 		# An enemy already at war with them is the one that turns up.
