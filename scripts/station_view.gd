@@ -569,7 +569,7 @@ func _build_life() -> void:
 		_drivers.append([x + _rng.randf_range(-1.5, 1.5), _rng.randf() * 1000.0, _rng.randf_range(7, 15) * (1.0 if i % 2 else -1.0)])
 		_trucks.set_instance_color(i, Color("#e8b040") if i % 3 else Color("#d8dce8"))
 func _painted(words: String, color: Color, scale: float, parent: Node3D = null) -> MeshInstance3D:
-	var img := Image.create(int(Pixel.width(words, 1)), 7, false, Image.FORMAT_RGBA8)
+	var img := Image.create(maxi(int(Pixel.width(words, 1)), 1), 7, false, Image.FORMAT_RGBA8)
 	for i in words.length():
 		var rows: Array = Pixel.GLYPHS.get(words[i], [])
 		for y in rows.size():

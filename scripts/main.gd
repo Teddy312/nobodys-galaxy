@@ -1159,7 +1159,7 @@ func _war(delta: float) -> void:
 	_solid()
 	_salvage()
 	if combat.battle:
-		var name := "tharn" if fighting_for.has("tharn") else _war_site_of(fighting_for.action)
+		var name: String = fighting_for.site if fighting_for.has("tharn") else _war_site_of(fighting_for.action)
 		# A fight already decided stays where it is while the ships leave.
 		var far := flight.position.distance_to(combat.war_at)
 		if name != "" and docking.system.sites.has(name):
@@ -1173,6 +1173,10 @@ func _war(delta: float) -> void:
 		return
 	if docking.system.sites.has("tharn") and flight.position.distance_to(docking.system.local("tharn")) < WAR_MEET:
 		_open_tharn(docking.system.local("tharn"))
+		return
+	if docking.system.sites.has("hive") and _fuse <= 0.0 and int(history.tharn.hives[economy.system].guard) >= 5 \
+			and flight.position.distance_to(docking.system.local("hive")) < HIVE_WAKE:
+		_open_hive(docking.system.local("hive"))
 		return
 	for name: String in _war_sites:
 		if flight.position.distance_to(docking.system.local(name)) < WAR_MEET:
@@ -1225,10 +1229,70 @@ func _open_war(a: Dictionary, at: Vector3) -> void:
 
 # --- the Tharn ---
 
+## A charge left in the heart of a hive.
+func _burn_fuse(delta: float) -> void:
+	if _fuse <= 0.0:
+		return
+	var before := ceili(_fuse)
+	_fuse -= delta
+	if _fuse > 0.0:
+		if ceili(_fuse) != before and ceili(_fuse) % 5 == 0:
+			combat.say("%d" % ceili(_fuse), 1.5)
+		return
+	if economy.system == _fuse_at and docking.system.sites.has("hive"):
+		var heart := docking.system.local("hive")
+		if flight.position.distance_to(heart) < BLAST:
+			combat.hurt_player(BLAST_DAMAGE, heart)
+			controls.damage.shake(8.0)
+	if combat.battle and fighting_for.get("site", "") == "hive":
+		combat.close_battle()
+	var events := history.tharn.destroy(economy.clock, _fuse_at, true)
+	if not events.is_empty():
+		economy.credits += Tharn.HIVE_BOUNTY
+		var holder := atlas.holder(_fuse_at)
+		if holder >= 0:
+			economy.law.like(history.sim.factions[holder].culture, 12.0)
+	_tharn_events(events)
+	if not events.is_empty():
+		combat.say("THE HIVE IS BURNING. +%d CR" % Tharn.HIVE_BOUNTY, 7.0)
+		sound.play("cleared")
+
+
+## The guard of a hive comes out, and a neighbour's ships go at it beside you.
+func _open_hive(at: Vector3) -> void:
+	var t := history.tharn
+	var hive: Dictionary = t.hives[economy.system]
+	var power := t.helper(economy.system)
+	var help := t.help_at(economy.system)
+	var axis := (flight.position - at).normalized()
+	if help == [0, 0, 0]:
+		# Nobody to hold them off: they all come for you.
+		combat.spawn_shards(flight, at, mini(int(hive.guard), 12))
+		hive.guard = 0
+		combat.say("YOU ARE ON YOUR OWN. FLY TO THE HEART", 6.0)
+		sound.play("warning")
+		return
+	fighting_for = {"tharn": true, "site": "hive", "id": -1, "def": power, "att": -1}
+	combat.open_battle(at + axis * 500.0, axis, [Tharn.CULTURE, history.sim.factions[power].culture],
+		[Tharn.fielded(int(hive.guard)), help])
+	combat.fight.exits = [-axis, axis]
+	combat.join(2)
+	combat.say("THEY HOLD OFF THE SWARM. FLY TO THE HEART", 7.0)
+	sound.play("warning")
+
 const NEST_WARNING := 1500.0    ## from the relic: the beacons speak
 const NEST_LAST := 350.0        ## and speak again
 const NEST_TAKE := 70.0         ## and this close it is in your hold
 const SILENT_SEE := 450.0       ## close enough to a wreck to see what did it
+const SURVIVORS_NEAR := 250.0   ## close enough to take people off
+const HIVE_WAKE := 2200.0       ## from the heart of a hive, its guard comes out
+const CORE_REACH := 90.0        ## and this close your charge is set
+const FUSE := 25.0              ## seconds to get clear of it
+const BLAST := 700.0            ## how far clear
+const BLAST_DAMAGE := 160.0
+
+var _fuse := 0.0                ## seconds left on a charge in a hive
+var _fuse_at := -1              ## the system it is in
 
 var _nest_warned := 0
 
@@ -1240,14 +1304,17 @@ func _tharn_events(events: Array) -> void:
 			"rumour":
 				if here:
 					combat.say("SOMETHING IS ADRIFT HERE. SEE PLACES", 6.0)
-			"strike":
+			"strike", "massing":
 				if here or history.hops(economy.system, e.star) <= 2:
 					combat.say(e.text, 7.0)
 					sound.play("warning")
 					Input.vibrate_handheld(200)
 			"fell":
-				for port: Dictionary in atlas.ports(e.star):
-					economy.market.battered(e.star, port.id)
+				if history.tharn.ruined(e.star):
+					economy.market.ruin(e.star)
+				else:
+					for port: Dictionary in atlas.ports(e.star):
+						economy.market.battered(e.star, port.id)
 				if here:
 					combat.say("THE STATIONS ARE IN RUINS", 6.0)
 			"held":
@@ -1269,7 +1336,12 @@ func _lay_tharn() -> void:
 		wanted["silent"] = [_adrift("sun", Vector3(-0.6, -0.1, 0.8) * out * 6.0), "WRECKAGE"]
 	if t.state == "strike" and t.target == economy.system and system.places.has("kestrel"):
 		wanted["tharn"] = [_adrift("kestrel", Vector3(900, 350, -2600)), "THARN SWARM"]
-	for name: String in ["nest", "silent", "tharn"]:
+	if t.hives.has(economy.system):
+		wanted["hive"] = [_adrift("sun", Vector3(0.6, 0.2, 0.75) * out * 6.5), "THARN HIVE"]
+		if int(t.hives[economy.system].saved) > 0 and system.places.has("kestrel"):
+			wanted["survivors"] = [_adrift("kestrel", Vector3(-1400, -250, 900)), "SURVIVORS IN HIDING"]
+	docking.dead = t.ruined(economy.system)
+	for name: String in ["nest", "silent", "tharn", "hive", "survivors"]:
 		if wanted.has(name):
 			system.sites[name] = wanted[name][0]
 			StarSystem.NAMES[name] = wanted[name][1]
@@ -1296,6 +1368,19 @@ func _tharn_near() -> void:
 	if cruise.cruising() or combat.lost > 0.0:
 		return
 	var sites := docking.system.sites
+	if sites.has("survivors") and flight.position.distance_to(docking.system.local("survivors")) < SURVIVORS_NEAR \
+			and t.rescue(economy.system):
+		economy.loot.append(Tharn.SURVIVOR)
+		combat.say("SURVIVORS ABOARD. TAKE THEM TO A STATION", 7.0)
+		sound.play("cleared")
+		_lay_tharn()
+		save()
+	if sites.has("hive") and _fuse <= 0.0 and flight.position.distance_to(docking.system.local("hive")) < CORE_REACH:
+		_fuse = FUSE
+		_fuse_at = economy.system
+		combat.say("CHARGE SET. GET CLEAR!", 5.0)
+		sound.play("warning")
+		Input.vibrate_handheld(400)
 	if sites.has("nest") and not t.relic_taken:
 		var far := flight.position.distance_to(docking.system.local("nest"))
 		if far > NEST_WARNING * 1.5:
@@ -1335,11 +1420,11 @@ func _tharn_near() -> void:
 func _open_tharn(at: Vector3) -> void:
 	var t := history.tharn
 	var holder := atlas.holder(economy.system)
-	if holder < 0 or t.cells <= 0:
+	if holder < 0 or t.cells <= 0 or t.ruined(economy.system):
 		return
 	var station := docking.system.local("kestrel")
 	var axis := (station - at).normalized()
-	fighting_for = {"tharn": true, "id": -1, "def": holder, "att": -1}
+	fighting_for = {"tharn": true, "site": "tharn", "id": -1, "def": holder, "att": -1}
 	var culture: int = history.sim.factions[holder].culture
 	combat.open_battle(at, axis, [Tharn.CULTURE, culture], [t.force(), t.defenders()])
 	combat.fight.exits = [-axis, _way_out(holder, -1, at)]
@@ -1354,6 +1439,9 @@ func _open_tharn(at: Vector3) -> void:
 
 func _account_tharn(fight: Battle) -> void:
 	var t := history.tharn
+	if fighting_for.site == "hive":
+		_account_hive(fight)
+		return
 	if not fight.losses.is_empty():
 		var down := [0, 0, 0]
 		for row: Array in fight.losses:
@@ -1374,6 +1462,33 @@ func _account_tharn(fight: Battle) -> void:
 		sound.play("cleared")
 		Input.vibrate_handheld(200)
 	_tharn_events(t.finish(economy.clock, fight.decided == 1))
+	save()
+
+
+## The fight about a hive: what dies of theirs is gone from its guard, and a little
+## from its heart.
+func _account_hive(fight: Battle) -> void:
+	var t := history.tharn
+	var hive: Dictionary = t.hives.get(economy.system, {})
+	if not fight.losses.is_empty():
+		var down := [0, 0, 0]
+		for row: Array in fight.losses:
+			if row[0] != 1:
+				down[row[1]] += 1
+			elif not hive.is_empty():
+				hive.guard = maxi(int(hive.guard) - 1, 0)
+				hive.core = maxf(float(hive.core) - 0.2, 1.0)
+		fight.losses.clear()
+		history.losses(fighting_for.def, down)
+	if fight.decided == 0 or fighting_for.has("settled"):
+		return
+	fighting_for["settled"] = true
+	if combat.won:
+		combat.won = false
+		combat.say("THE GUARD IS BROKEN. FLY TO THE HEART", 6.0)
+		sound.play("cleared")
+	elif not hive.is_empty():
+		combat.say("THE FLEET IS GONE", 6.0)
 	save()
 
 
@@ -2667,6 +2782,7 @@ func _physics_process(delta: float) -> void:
 		_meet()
 		_war(delta)
 		_tharn_near()
+		_burn_fuse(delta)
 		_far_battle()
 		_police(delta)
 		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())

@@ -574,7 +574,7 @@ func _show_pods(delta: float) -> void:
 	for name: String in sites:
 		if WarZone.war_site(name) or name == "belt" or name.begins_with("ring:") or sites[name].has("ground") or name == "tharn":
 			continue
-		if name == "nest" or name == "silent":
+		if name == "nest" or name == "silent" or name == "hive":
 			_show_tharn(name)
 			continue
 		if not _pods.has(name):
@@ -594,7 +594,8 @@ func _show_pods(delta: float) -> void:
 ## The nest and the wreckage stand still, and are far bigger than any pod.
 func _show_tharn(name: String) -> void:
 	if not _pods.has(name):
-		var node: Node3D = TharnModels.nest() if name == "nest" else TharnModels.wreck(wreck_seed)
+		var node: Node3D = TharnModels.nest() if name == "nest" else \
+				(TharnModels.hive() if name == "hive" else TharnModels.wreck(wreck_seed))
 		add_child(node)
 		_pods[name] = node
 	var at := docking.system.local(name)

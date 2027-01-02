@@ -259,6 +259,10 @@ func press(finger: int, at: Vector2) -> void:
 			combat.say("REFUSED: YOU HAVE A BOUNTY")
 			sound.play("deny")
 			return
+		if docking.dead:
+			combat.say("NOBODY ANSWERS")
+			sound.play("deny")
+			return
 		docking.hail(flight)
 		combat.say("CLEARED TO DOCK" if StarSystem.hangar(docking.cleared_for) else "%s: COME ON DOWN" % Economy.PORT_SHORT[docking.cleared_for])
 		sound.play("cleared")

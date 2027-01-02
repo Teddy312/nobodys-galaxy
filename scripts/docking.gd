@@ -35,6 +35,7 @@ var traffic := Traffic.new()
 var phase := Phase.FREE
 var port := "kestrel"           ## where we are docked or docking
 var cleared_for := "kestrel"    ## who gave the clearance
+var dead := false               ## a hive holds the system: nobody answers
 var host := "kestrel"           ## the hangar station that is near enough to matter
 var rock := "picket"            ## and the outpost
 var land: Landfall              ## the world underfoot, for cities and camps
