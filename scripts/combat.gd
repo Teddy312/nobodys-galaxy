@@ -109,6 +109,10 @@ class Pirate:
 	var leaving := false
 	var fled := false
 	var spool := 0.0
+	# And these for the Tharn, who lock together and break apart (see Battle).
+	var cells := 1           ## small pyramids in this ship
+	var locking := false     ## on its way to lock on with others
+	var lock_at := Vector3.ZERO
 
 	func alive() -> bool:
 		return parts["HULL"] > 0.0
@@ -131,6 +135,7 @@ class Shot:
 	var wing := false           ## fired by one of your own ships
 	var huge := false           ## a main gun
 	var power := 1.0         ## of the gun it came from
+	var alien := false       ## fired by the Tharn
 
 
 class Missile:
@@ -735,6 +740,21 @@ func spawn_wave(flight: Flight) -> void:
 	part = 0
 	say("%d PIRATES!" % count)
 	events.append(["wave", flight.position])
+
+
+## A few of the Tharn, lurking by what they have taken apart.
+func spawn_shards(flight: Flight, at: Vector3, count: int) -> void:
+	for i in count:
+		var p := _gunnery().ship_of(Tharn.CULTURE, 0)
+		var spread := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * 160.0
+		p.position = at + spread
+		p.forward = (flight.position - p.position).normalized()
+		p.cooldown = 2.0 + i * 0.7
+		p.name = "SHARD %d" % (i + 1)
+		pirates.append(p)
+	if target == null and not pirates.is_empty():
+		target = pirates[0]
+	events.append(["wave", at])
 
 
 ## Ships a war fleet has sent after you: [their numbers in its power's navy].

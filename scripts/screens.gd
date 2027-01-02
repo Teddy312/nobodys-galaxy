@@ -168,12 +168,14 @@ static func target(on: CanvasItem, size: Vector2, flight: Flight, combat: Combat
 	Pixel.centred(on, Vector2(c.x, 68), "> %s <" % aimed, 1, Holo.ORANGE)
 	var who := "PIRATE"
 	if p.side != 0:
-		who = "%s NAVY" % Law.SHORT[p.faction]
+		who = "%s NAVY" % Law.short(p.faction)
 	elif p.patrol:
 		who = "%s LAW" % Law.SHORT[p.faction]
 	elif p.civil != null:
 		who = "%s %s" % [Law.SHORT[p.faction], Traffic.LABELS[p.civil.kind]]
-	Pixel.centred(on, Vector2(c.x, size.y - 6), who, 1, Holo.BLUE if p.faction >= 0 else Holo.RED)
+	if p.faction == Tharn.CULTURE:
+		who = "THARN"
+	Pixel.centred(on, Vector2(c.x, size.y - 6), who, 1, Holo.BLUE if p.faction >= 0 and p.faction != Tharn.CULTURE else Holo.RED)
 
 
 ## A big ship from above: the hull, every turret, the engines and the hangar.
@@ -202,7 +204,7 @@ static func _big_target(on: CanvasItem, size: Vector2, p: Combat.Pirate, aimed: 
 	if p.shield > 0.0:
 		on.draw_arc(c, 29, 0, TAU, 32, Color(Holo.CYAN, 0.25 + 0.5 * p.shield / p.full_shield), 1)
 	Pixel.centred(on, Vector2(c.x, 68), "> %s <" % ("TURRETS" if aimed == "GUNS" else aimed), 1, Holo.ORANGE)
-	Pixel.centred(on, Vector2(c.x, size.y - 6), "%s %s" % [Law.SHORT[p.faction], ["", "FRIGATE", "CAPITAL"][p.size]], 1, Holo.BLUE)
+	Pixel.centred(on, Vector2(c.x, size.y - 6), "%s %s" % [Law.short(p.faction), ["", "FRIGATE", "CAPITAL"][p.size]], 1, Holo.BLUE)
 
 
 ## A top down drawing of the player's ship.

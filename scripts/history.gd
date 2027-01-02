@@ -37,6 +37,7 @@ var known := PackedInt32Array()   ## who you believe holds each star
 var taken := {}               ## star -> {"from": power, "date": date}, as you heard it
 var wars := {}                ## "a:b" -> true, the wars you have heard of
 var campaign: Campaign        ## the fleets on the move
+var tharn: Tharn              ## and what is asleep out beyond them
 var player_at := -1           ## a system does not open up round the pilot: it waits until they leave
 var opened := Callable()      ## the market's turn to open a newly settled system for business
 var _clock := 0.0             ## the time as last told
@@ -56,6 +57,7 @@ func _init(its_atlas: Atlas) -> void:
 	_take_stock()
 	atlas.held = held
 	campaign = Campaign.new(self)
+	tharn = Tharn.new(self)
 
 
 ## Who holds what at this moment, with nothing still to come.
@@ -75,6 +77,7 @@ func begin(clock: float) -> void:
 	sim.settles = true
 	next = clock + turn_length()
 	next_small = clock + maxf(month_length / SMALL_PER_MONTH, SMALL_SOONEST)
+	tharn.begin(clock)
 
 
 func turn_length() -> float:
@@ -645,7 +648,7 @@ func lately(system: int) -> Dictionary:
 
 func pack(clock: float, unix: float) -> Dictionary:
 	return {"colonised": atlas.colonies.keys(), "names": sim.given_names, "sim": sim.to_state(), "next": next - clock, "small": next_small - clock, "length": month_length,
-		"clock": clock, "pending": pending, "news": news, "held": held, "known": known, "taken": taken, "wars": wars, "at": unix}
+		"clock": clock, "tharn": tharn.pack(), "pending": pending, "news": news, "held": held, "known": known, "taken": taken, "wars": wars, "at": unix}
 
 
 func unpack(data: Dictionary, clock: float, unix: float) -> void:
@@ -680,3 +683,7 @@ func unpack(data: Dictionary, clock: float, unix: float) -> void:
 	set_month_length(wanted, clock)
 	atlas.held = held
 	away(unix - float(data.at), clock)
+	# The Tharn wait while the game is closed. A save from before them starts them asleep.
+	tharn.begin(clock)
+	if data.has("tharn"):
+		tharn.unpack(data.tharn, clock - float(data.get("clock", clock)))

@@ -560,6 +560,10 @@ func _pulse(at: Vector3, delta: float) -> void:
 	pulse = beam
 
 
+var relic_gone := false
+var wreck_seed := 0
+
+
 ## The cargo pods adrift, turning slowly, each with a light to find it by.
 func _show_pods(delta: float) -> void:
 	var sites := docking.system.sites
@@ -568,7 +572,10 @@ func _show_pods(delta: float) -> void:
 			_pods[name].queue_free()
 			_pods.erase(name)
 	for name: String in sites:
-		if WarZone.war_site(name) or name == "belt" or name.begins_with("ring:") or sites[name].has("ground"):
+		if WarZone.war_site(name) or name == "belt" or name.begins_with("ring:") or sites[name].has("ground") or name == "tharn":
+			continue
+		if name == "nest" or name == "silent":
+			_show_tharn(name)
 			continue
 		if not _pods.has(name):
 			var pod := Node3D.new()
@@ -582,6 +589,20 @@ func _show_pods(delta: float) -> void:
 			_pods[name] = pod
 		_pods[name].position = docking.system.local(name)
 		_pods[name].rotate(Vector3(0.3, 1.0, 0.2).normalized(), delta * 0.6)
+
+
+## The nest and the wreckage stand still, and are far bigger than any pod.
+func _show_tharn(name: String) -> void:
+	if not _pods.has(name):
+		var node: Node3D = TharnModels.nest() if name == "nest" else TharnModels.wreck(wreck_seed)
+		add_child(node)
+		_pods[name] = node
+	var at := docking.system.local(name)
+	if name == "nest":
+		at -= Vector3(0, 0, TharnModels.RELIC_OUT)
+		var relic: Node3D = _pods[name].get_node("Relic")
+		relic.visible = not relic_gone
+	_pods[name].position = at
 
 
 func _update_dust(flight: Flight, delta: float) -> void:
