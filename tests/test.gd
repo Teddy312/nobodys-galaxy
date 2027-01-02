@@ -283,6 +283,7 @@ func _run_all() -> void:
 	await _test_taps(main, c)
 	await _test_system_map(main, c)
 	_test_real_ships(main)
+	_test_watch()
 	_test_economy()
 	_test_market()
 	_test_warships()
@@ -2523,6 +2524,27 @@ func _test_real_ships(main: Node) -> void:
 	w.step(1.0 / 60.0, f, false, [2, 2, 2])
 	check(w.guards.size() == 1 and w.wrecks.size() == 1 \
 		and w.events.any(func(e: Array) -> bool: return e[0] == "boom" and e[2] == guard), "and one destroyed leaves a wreck")
+
+
+func _test_watch() -> void:
+	var b := Bustle.new()
+	b.who = func(_anchor: String, slot: int, _guard: bool) -> Dictionary:
+		return {"key": "k%d" % slot, "faction": 0, "kind": 2, "miner": false, "name": "X"}
+	var places := {"kestrel": Vector3.ZERO}
+	b.counts["kestrel"] = 2
+	b.step(0.1, places, Vector3.ZERO, 0, [])
+	check(b.craft.size() == 2, "a place has only the local craft it is given")
+	b.posts["kestrel"] = 1
+	b.step(0.1, places, Vector3.ZERO, 0, [])
+	var patrol: Array = b.craft.filter(func(c: Bustle.Craft) -> bool: return c.guard)
+	check(patrol.size() == 1 and patrol[0].joining, "a patrol comes in when the watch is set")
+	for i in 600:
+		b.step(0.5, places, Vector3.ZERO, 0, [])
+	check(not patrol[0].joining and patrol[0].run == Bustle.Run.ROUND, "and then goes its rounds")
+	b.posts["kestrel"] = 0
+	for i in 600:
+		b.step(0.5, places, Vector3.ZERO, 0, [])
+	check(b.craft.size() == 2, "and goes off again when it is over")
 
 
 ## A ship of Kestrel's traffic, held still out in front of the door.

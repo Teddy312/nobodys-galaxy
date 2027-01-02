@@ -245,6 +245,13 @@ func crew(who: Callable, instant := false) -> void:
 		var newcomer := ship.key == ""
 		ship.key = row.get("key", "")
 		if row.is_empty():
+			# Nobody has this place. As you arrive, its pad is empty.
+			if instant and ship.state != State.AWAY:
+				if ship.pad >= 0:
+					_taken.erase(ship.pad)
+				ship.pad = -1
+				ship.state = State.AWAY
+				ship.wait = 5.0
 			continue
 		ship.name = row.name
 		ship.faction = row.faction
