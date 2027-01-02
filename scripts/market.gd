@@ -391,7 +391,8 @@ func _work(sys: Sys, minutes: float) -> void:
 	var war := owner != null and not owner.wars.is_empty()
 	for p in sys.places:
 		var stock := p.stock
-		if p.damage > 0.0:
+		# Nobody mends anything under a hive.
+		if p.damage > 0.0 and not (history != null and history.tharn.ruined(sys.id)):
 			_repair(p, minutes)
 		for good in Industry.COUNT:
 			var wanted := p.use[good] * minutes
@@ -1165,6 +1166,17 @@ func wreck(system: int) -> void:
 
 
 ## Hull parts from its own shelf rebuild it. With none, the survivors manage in the end.
+## Every station in a system smashed: for the Tharn.
+func ruin(system: int) -> void:
+	var sys: Sys = systems.get(system)
+	if sys == null:
+		return
+	for at: Place in sys.places:
+		at.damage = 1.0
+		for good in Industry.COUNT:
+			at.stock[good] *= 0.1
+
+
 func _repair(at: Place, minutes: float) -> void:
 	var taken := minf(at.stock[Industry.HULL], minutes * 2.0)
 	at.stock[Industry.HULL] -= taken
@@ -1627,6 +1639,9 @@ func _go(ship: Ship, system: int) -> void:
 
 ## Whether a system is one this ship may go to.
 func _allowed(ship: Ship, system: int) -> bool:
+	# No captain, however bold, hauls to a system the Tharn hold.
+	if history != null and history.tharn.ruined(system):
+		return false
 	if ship.risk >= 2:
 		return true
 	var mine := _power_of(ship.faction)

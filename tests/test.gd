@@ -318,6 +318,7 @@ func _run_all() -> void:
 	_test_exploring(main, c)
 	await _test_ranks(main, c)
 	await _test_tharn(main)
+	await _test_hives(main)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -5029,3 +5030,79 @@ func _test_tharn(main: Node) -> void:
 	var paid := e.sell_loot(e.loot.find(Tharn.RELIC))
 	check(paid == Tharn.RELIC_PRICE, "it sells for a fortune")
 	main.combat.leave()
+
+
+func _test_hives(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var history: History = main.history
+	var atlas: Atlas = main.atlas
+	var t: Tharn = history.tharn
+	var clock := e.clock
+	t.wake(clock, "SOMETHING IS AWAKE.", atlas.home())
+	var at := t.target
+	var was := atlas.holder(at)
+	t.strike(clock)
+	t.finish(clock, true)
+	check(t.hives.has(at) and atlas.holder(at) == -1 and t.ruined(at), "a system they win gets a hive, and nobody holds it")
+	main._tharn_events([{"what": "fell", "star": at, "text": ""}])
+	var sys: Market.Sys = e.market.systems.get(at)
+	check(sys != null and sys.places.all(func(p: Market.Place) -> bool: return p.damage >= 1.0), "its stations are wrecked")
+	e.market.step(3600.0)
+	check(sys.places.all(func(p: Market.Place) -> bool: return p.damage >= 1.0), "and nobody mends them")
+	var saved := history.pack(clock, 0.0)
+	var other := History.new(Atlas.new(e.galaxy_seed, e.star_seed))
+	other.unpack(saved, clock + 50.0, 0.0)
+	check(other.tharn.hives.has(at) and other.sim.map.stars[at].consumed and absf(other.tharn.hives[at].t - clock - 50.0) < 0.01,
+		"the hive is saved")
+
+	var events := t.step(t.next_due + 1.0)
+	var massed := t.next_target() >= 0
+	check(massed and t.state == "dread" and t.target != at and t.target != atlas.home()
+		and events.any(func(x: Dictionary) -> bool: return x.what == "massing"), "later they mass for another system, and it is news")
+	check(history.sim.map.stars[at].links.has(t.target), "one gate on from the hive")
+	var second := t.target
+	t.step(t.strike_at + 1.0)
+	check(t.state == "strike" and t.target == second, "and strike it")
+	t.finish(t.strike_at + 10.0, true)
+	check(t.hives.size() == 2, "so they spread")
+
+	check(t.rescue(at) and t.rescue(at) and t.rescue(at) and not t.rescue(at), "survivors can be taken off, party by party")
+	check(Economy.loot_price(Tharn.SURVIVOR) == Tharn.SURVIVOR_PAY, "and are paid for at a station")
+	var core: float = t.hives[at].core
+	t.grind_due = clock
+	t.step(clock + 1.0)
+	var helped := t.helper(at) >= 0
+	check(not helped or not t.hives.has(at) or float(t.hives[at].core) < core, "neighbouring fleets wear at a hive")
+	events = t.destroy(clock + 2.0, at, true)
+	check(not t.hives.has(at) and not t.ruined(at) and atlas.holder(at) >= 0 and not events.is_empty(),
+		"burned out in time, the system is held again (it was %d, now %d)" % [was, atlas.holder(at)])
+	events = t.step(float(t.hives[second].t) + Tharn.CONSUMES + 1.0, true)
+	check(t.hives[second].dead and int(t.hives[second].saved) == 0, "left alone long enough, a hive eats the system")
+	t.destroy(float(t.hives[second].t) + Tharn.CONSUMES + 2.0, second, false)
+	check(t.dead.has(second) and atlas.holder(second) == -1 and t.ruined(second), "and then it stays dead")
+
+	# The pilot's way in: to the heart, and out again.
+	t.state = "struck"
+	t.next_due = 0.0
+	t.strike(e.clock, t.frontier())
+	var third := t.target
+	t.finish(e.clock, true)
+	main.debug.teleport(third)
+	await process_frame
+	main._lay_tharn()
+	check(main.docking.system.sites.has("hive") and main.docking.dead, "the hive is there to fly to, and no dock answers")
+	var heart: Vector3 = main.docking.system.local("hive")
+	main.flight.position = heart + Vector3(0, 0, 1500)
+	main.combat.invulnerable = true
+	main._open_hive(heart)
+	check(not main.combat.battle or main.combat.joined == 2, "its guard comes out, with help beside you")
+	main.flight.position = heart + Vector3(0, 0, 40)
+	main._tharn_near()
+	check(main._fuse > 0.0, "at the heart the charge is set")
+	var credits := e.credits
+	main.flight.position = heart + Vector3(0, 0, 3000)
+	main._burn_fuse(100.0)
+	check(not t.hives.has(third) and e.credits == credits + Tharn.HIVE_BOUNTY and not main.combat.battle, "and the hive burns")
+	main.combat.invulnerable = false

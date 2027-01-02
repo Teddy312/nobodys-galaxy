@@ -45,6 +45,7 @@ var _capitals := {}
 var _home := 0
 ## Who holds each star at this moment, when the galaxy is being lived through; the
 ## sim is always worked out a month ahead.
+var lost := {}                  ## system -> culture that built there, for one nobody holds now
 var held := PackedInt32Array()
 
 
@@ -263,7 +264,10 @@ func settle(id: int) -> void:
 ## The culture that holds a system now, or -1. A breakaway keeps its parent's ways.
 func owner(id: int) -> int:
 	var power := holder(id)
-	return -1 if power < 0 else int(sim.factions[power].culture)
+	if power >= 0:
+		return int(sim.factions[power].culture)
+	# What was built there still stands, in somebody's style.
+	return int(lost.get(id, Faction.Culture.COMBINE)) if settled(id) else -1
 
 
 ## The name of the power that holds it, which may be a breakaway.

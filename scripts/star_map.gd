@@ -228,6 +228,11 @@ func holder(id: int) -> int:
 	return history.known[id] if id < history.known.size() else -1
 
 
+## You have heard that nothing of ours is left there.
+func _theirs(id: int) -> bool:
+	return history.tharn.ruined(id) and holder(id) < 0
+
+
 ## The stars near the middle of the view that the simulation does not know.
 func wild() -> Array:
 	if atlas != _wild_of or focus.distance_to(_wild_at) > 2.0:
@@ -873,7 +878,13 @@ func _draw_stars(w: float) -> void:
 				_on.draw_rect(Rect2((p - Vector2.ONE).round(), Vector2.ONE * 2), Color(Atlas.SUNS[sun][1], 0.55))
 			continue
 		var colour: Color = history.colour(holder(id)) if atlas.settled(id) else DARK
+		if _theirs(id):
+			colour = TharnModels.GREEN
 		colour.a = shade
+		# Theirs are marked by shape too: one power's colour is green as well.
+		if _theirs(id):
+			var tip := PackedVector2Array([p + Vector2(0, -8), p + Vector2(7, 5), p + Vector2(-7, 5), p + Vector2(0, -8)])
+			_on.draw_polyline(tip, colour, 1.0)
 		# A square in the old holder's colour marks a system that changed hands lately.
 		var was := history.lately(id)
 		if not was.is_empty() and w < 620.0:
@@ -916,6 +927,8 @@ func _draw_stars(w: float) -> void:
 			continue
 		taken.append(box)
 		var colour: Color = Holo.CREAM if id == selected else (history.colour(holder(id)) if atlas.settled(id) else DARK)
+		if id != selected and _theirs(id):
+			colour = TharnModels.GREEN
 		Pixel.centred(_on, at, text, 1, colour)
 		if under != "":
 			Pixel.centred(_on, at + Vector2(0, 9), under, 1, DARK)
@@ -1005,6 +1018,8 @@ func _icon_marks(r: Rect2) -> void:
 func _place_line(id: int, landmark: String) -> Array:
 	if landmark != "":
 		return [Landmarks.kind(landmark), Landmarks.COLOURS[Landmarks.kind(landmark)]]
+	if _theirs(id):
+		return ["THARN HIVE" if history.tharn.hives.has(id) else "DEAD SYSTEM", TharnModels.GREEN]
 	if atlas.settled(id) and holder(id) >= 0:
 		return [history.power_name(holder(id)).to_upper(), history.colour(holder(id))]
 	return ["STAR  UNSETTLED", DARK]
