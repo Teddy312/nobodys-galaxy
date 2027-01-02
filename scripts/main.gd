@@ -1862,7 +1862,8 @@ func _post() -> void:
 	posted = [] if holder < 0 else history.garrison(holder, economy.system).filter(
 		func(s: Warship) -> bool: return s.kind == Warship.Kind.CORVETTE)
 	tier = _tier(economy.system)
-	war_here = not front.is_empty() or history.raided().has(economy.system)
+	war_here = not front.is_empty() or history.raided().has(economy.system) \
+		or docking.system.sites.has("tharn") or docking.system.sites.has("hive")
 
 
 func _tier(system: int) -> Tier:
