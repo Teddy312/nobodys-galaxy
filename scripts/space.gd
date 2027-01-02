@@ -560,6 +560,7 @@ func _pulse(at: Vector3, delta: float) -> void:
 	pulse = beam
 
 
+var queen_dead := false          ## and the nest is cold
 var relic_gone := false
 var wreck_seed := 0
 
@@ -573,6 +574,9 @@ func _show_pods(delta: float) -> void:
 			_pods.erase(name)
 	for name: String in sites:
 		if WarZone.war_site(name) or name == "belt" or name.begins_with("ring:") or sites[name].has("ground") or name == "tharn":
+			continue
+		# The queen's heart is part of the nest as drawn.
+		if name == "heart":
 			continue
 		if name == "nest" or name == "silent" or name == "hive":
 			_show_tharn(name)
@@ -601,6 +605,10 @@ func _show_tharn(name: String) -> void:
 	var at := docking.system.local(name)
 	if name == "nest":
 		at -= Vector3(0, 0, TharnModels.RELIC_OUT)
+		for child: Node in _pods[name].get_children():
+			# Her lights go out with her.
+			if child is MeshInstance3D and (child as MeshInstance3D).mesh is QuadMesh:
+				child.visible = not queen_dead
 		var relic: Node3D = _pods[name].get_node("Relic")
 		relic.visible = not relic_gone
 	_pods[name].position = at

@@ -139,15 +139,19 @@ func next_cockpit() -> void:
 
 
 static func wake_rect() -> Rect2:
-	return Rect2(24, 756, 100, 24)
+	return Rect2(24, 756, 72, 24)
 
 
 static func strike_rect() -> Rect2:
-	return Rect2(130, 756, 100, 24)
+	return Rect2(104, 756, 72, 24)
 
 
 static func hive_rect() -> Rect2:
-	return Rect2(236, 756, 100, 24)
+	return Rect2(184, 756, 72, 24)
+
+
+static func nest_rect() -> Rect2:
+	return Rect2(264, 756, 72, 24)
 
 
 static func close_rect() -> Rect2:
@@ -297,6 +301,9 @@ func press(art: Vector2) -> void:
 			game._tharn_events(events)
 			game._update_war()
 			note = "THE THARN ARE HERE. SEE PLACES"
+	elif hit.call(nest_rect()):
+		close()
+		teleport(game.history.tharn.nest_star())
 	elif hit.call(hive_rect()):
 		var t := game.history.tharn
 		var events := t.strike(e.clock, e.system)
@@ -528,6 +535,7 @@ func _draw() -> void:
 	Pixel.text(self, Vector2(24, 504), ahead(), 1, Holo.BLUE)
 	_button(day_rect(), "SKIP ONE DAY")
 	_button(today_rect(), "BACK TO TODAY")
+	Pixel.text(self, Vector2(24, 747), "THARN", 1, Holo.BLUE)
 	_heading(564, "GAME SPEED (EVERYTHING)")
 	for i in GAME_RATES.size():
 		_button(game_rect(i), "%dX" % int(GAME_RATES[i]), Engine.time_scale == GAME_RATES[i])
@@ -538,9 +546,10 @@ func _draw() -> void:
 	_button(war_rect(), "WAR HERE")
 	_button(inbound_rect(), "WAR FLEET INBOUND, %d MIN" % int(INBOUND / 60.0))
 	_button(far_rect(), "TELEPORT FAR: %s" % FAR_OUT[far_next][0])
-	_button(wake_rect(), "THARN: WAKE")
-	_button(strike_rect(), "THARN: ATTACK")
-	_button(hive_rect(), "THARN: HIVE")
+	_button(wake_rect(), "WAKE")
+	_button(strike_rect(), "ATTACK")
+	_button(hive_rect(), "HIVE")
+	_button(nest_rect(), "TO NEST")
 	var tried: String = game.controls.preview.get_file().get_basename().replace("_", " ").to_upper()
 	_button(cockpit_rect(), "LOOK AT COCKPIT: %s" % (tried if tried != "" else "YOURS"), tried != "")
 	Pixel.centred(self, Vector2(180, 715), note, 1, Holo.GREEN)

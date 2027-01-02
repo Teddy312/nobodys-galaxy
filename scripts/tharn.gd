@@ -5,7 +5,9 @@
 ## recording brought back from a wreck gets that system reinforced first. The Tharn
 ## themselves are never seen. Where they win they build a hive, and from their hives
 ## they come on, system by system, until the hives are burned out: slowly by a power's
-## ships from outside, or at once by a pilot who gets to the core. No scene code here.
+## ships from outside, or at once by a pilot who gets to the core. It is over when no
+## hive stands and the queen at the nest is dead. A relic, out of the nest or dug out
+## of some old ruin, draws them to whoever holds it. No scene code here.
 class_name Tharn
 extends RefCounted
 
@@ -45,6 +47,10 @@ const SURVIVORS := 3            ## parties in hiding, waiting to be taken off
 const SURVIVOR := "SURVIVORS"
 const SURVIVOR_PAY := 1200      ## for each party brought to a station
 const HIVE_BOUNTY := 8000       ## for burning out a hive from the inside
+const NEST_GUARD := 100         ## small pyramids about the queen
+const QUEEN_BOUNTY := 25000     ## for killing her
+const VICTORY_PAY := 25000      ## more, to the pilot who was there at the end
+const RUIN_RELIC := 0.2         ## share of old ruins with a relic in them
 
 const RUMOURS := [
 	"A SURVEY SHIP HAS VANISHED OUT BY %s.",
@@ -55,7 +61,7 @@ const RUMOURS := [
 ]
 
 var history: History
-var state := "asleep"         ## "asleep", "dread", "strike" or "struck"
+var state := "asleep"         ## "asleep", "dread", "strike", "struck" or "won"
 var nest := -1                ## the star they sleep at
 var wake_due := 0.0
 var hint_due := 0.0
@@ -77,6 +83,11 @@ var lost := {}                ## system taken -> the culture that had built ther
 var grind_due := 0.0
 var alliance: Alliance        ## the factions, drawn together against them
 var aid := {}                 ## in a strike: power -> the ships it has sent to help
+var queen_dead := false
+var nest_guard := NEST_GUARD
+var fallen := false           ## nothing but home is left: they have all but won
+var pilot_at := -1            ## where the pilot is, and
+var carried := false          ## whether a relic is in their hold; both told by the game
 var _rng := RandomNumberGenerator.new()
 
 
@@ -108,6 +119,9 @@ func begin(clock: float) -> void:
 	history.atlas.lost = lost
 	grind_due = 0.0
 	aid = {}
+	queen_dead = false
+	nest_guard = NEST_GUARD
+	fallen = false
 	alliance.begin()
 
 
@@ -146,6 +160,8 @@ func frontier() -> int:
 ## Time passes. `engaged` is set while the pilot is in the fight itself. Returns what
 ## has happened: [{"what", "star", "text"}].
 func step(clock: float, engaged := false) -> Array:
+	if state == "won":
+		return []
 	var events: Array = _tend(clock)
 	events.append_array(alliance.step(clock))
 	match state:
@@ -206,15 +222,47 @@ func wake(clock: float, text: String, told_at: int) -> Array:
 
 ## Wreckage to be looked at in this system: a rumour told of it.
 func silent_at(system: int) -> bool:
-	return state != "asleep" and rumours.any(func(r: Dictionary) -> bool: return r.out and r.star == system)
+	return state != "asleep" and state != "won" and rumours.any(func(r: Dictionary) -> bool: return r.out and r.star == system)
 
 
 ## The relic is out of the nest, in the pilot's hold.
 func take_relic(clock: float) -> Array:
-	if relic_taken:
+	if relic_taken or state == "won":
 		return []
 	relic_taken = true
 	return wake(clock, "SOMETHING WAS TAKEN FROM THE NEST AT %s." % _name(nest_star()), history.atlas.home())
+
+
+## Whether this old ruin has a relic in it; the same every time it is asked.
+func ruin_holds(system: int, site: String) -> bool:
+	return state != "won" and absi(hash("relic %d %d %s" % [history.atlas.star_seed, system, site])) % 100 < roundi(RUIN_RELIC * 100)
+
+
+## The pilot has dug one out of a ruin.
+func found_relic(clock: float) -> Array:
+	carried = true
+	return wake(clock, "SOMETHING OLD HAS BEEN CARRIED OUT OF A RUIN.", history.atlas.home())
+
+
+## Where a relic draws them: where it was sold, or wherever the pilot carries it.
+## -1 if nothing does.
+func drawn_to() -> int:
+	var at := relic_at if relic_at >= 0 else (pilot_at if carried else -1)
+	return -1 if at < 0 else nearest_held(at)
+
+
+func nearest_held(star: int) -> int:
+	var atlas := history.atlas
+	var best := -1
+	var least := INF
+	for s in history.sim.map.stars:
+		if atlas.holder(s.id) < 0 or not atlas.settled(s.id) or ruined(s.id):
+			continue
+		var d := atlas.distance(star, s.id)
+		if d < least:
+			least = d
+			best = s.id
+	return best
 
 
 ## The pilot hands in a recording at a station: the system in the Tharn's path is
@@ -250,11 +298,11 @@ func _send(f: Faction, number: int) -> void:
 
 ## They arrive. With the relic in the pilot's hold they follow it.
 func strike(clock: float, at := -1) -> Array:
-	if state != "dread" and state != "struck" and at < 0:
+	if state == "won" or (state != "dread" and state != "struck" and at < 0):
 		return []
 	var aim := at if at >= 0 else target
-	if at < 0 and relic_at >= 0:
-		aim = relic_at
+	if at < 0 and drawn_to() >= 0:
+		aim = drawn_to()
 	if aim < 0 or history.atlas.holder(aim) < 0 or ruined(aim):
 		aim = frontier()
 	if aim < 0:
@@ -377,6 +425,8 @@ func finish(clock: float, swarm_wins: bool) -> Array:
 	aid = {}
 	_tell(clock, target, text, 2)
 	var events: Array = [{"what": "fell" if swarm_wins else "held", "star": target, "text": text}]
+	if not swarm_wins and queen_dead:
+		events.append_array(_last_one(clock))
 	if swarm_wins and hives.has(target):
 		events.append_array(alliance.on_loss(clock, fell))
 	return events
@@ -434,7 +484,11 @@ func _tend(clock: float) -> Array:
 			var text := "THE HIVE AT %s HAS CONSUMED THE SYSTEM. NOBODY IS LEFT TO SAVE." % _name(at)
 			_tell(clock, at, text, 2)
 			events.append({"what": "consumed", "star": at, "text": text})
+	if clock >= grind_due and not queen_dead:
+		nest_guard = mini(nest_guard + 10, NEST_GUARD)
 	if hives.is_empty() or clock < grind_due:
+		if clock >= grind_due:
+			grind_due = clock + GRIND_EVERY
 		return events
 	grind_due = clock + GRIND_EVERY
 	for at: int in hives.keys():
@@ -478,6 +532,23 @@ func help_at(at: int) -> Array:
 	return out
 
 
+## Only a joined fleet goes all the way out to the nest: the power that leads it, or -1.
+func nest_helper() -> int:
+	return alliance.members[0] if alliance.stage == Alliance.JOINT else -1
+
+
+func nest_help() -> Array:
+	var power := nest_helper()
+	if power < 0:
+		return [0, 0, 0]
+	var have := Warship.count(history.sim.factions[power].navy)
+	var out := [mini(have[0], HIVE_HELP[0]), mini(have[1], HIVE_HELP[1]), 0]
+	for sent: Array in alliance.aid(power).values():
+		for kind in 3:
+			out[kind] += sent[kind]
+	return out
+
+
 ## The heart of a hive is burned out, by the pilot or by attrition.
 func destroy(clock: float, at: int, by_pilot: bool) -> Array:
 	if not hives.has(at):
@@ -500,7 +571,43 @@ func destroy(clock: float, at: int, by_pilot: bool) -> Array:
 			_hand(clock, at, was)
 			text += " %s RETURN." % history.sim._mid(history.sim.factions[was]).to_upper()
 	_tell(clock, at, text, 2)
-	return [{"what": "burned", "star": at, "text": text, "pilot": by_pilot}]
+	var events: Array = [{"what": "burned", "star": at, "text": text, "pilot": by_pilot}]
+	events.append_array(_last_one(clock))
+	return events
+
+
+## The queen is dead at her nest.
+func kill_queen(clock: float) -> Array:
+	if queen_dead or state == "asleep" or state == "won":
+		return []
+	queen_dead = true
+	nest_guard = 0
+	var text := "THE QUEEN AT %s IS DEAD." % _name(nest_star())
+	if not hives.is_empty():
+		text += " HER HIVES STILL STAND: %d." % hives.size()
+	_tell(clock, history.atlas.home(), text, 2)
+	var events: Array = [{"what": "queen", "star": nest_star(), "text": text}]
+	events.append_array(_last_one(clock))
+	return events
+
+
+## No hive and no queen: nothing of them is left to come back.
+func _last_one(clock: float) -> Array:
+	if not hives.is_empty() or state == "strike":
+		return []
+	if not queen_dead:
+		var warning := "NO HIVE STANDS, BUT THE NEST AT %s STILL DOES. THEY WILL BE BACK." % _name(nest_star())
+		_tell(clock, history.atlas.home(), warning, 2)
+		return [{"what": "alliance", "star": -1, "text": warning}]
+	state = "won"
+	rumours = []
+	shards_left = {}
+	target = -1
+	cells = 0
+	var text := "IT IS OVER. THE LAST OF THE THARN ARE GONE."
+	_tell(clock, history.atlas.home(), text, 3)
+	alliance.begin()
+	return [{"what": "won", "star": -1, "text": text}]
 
 
 ## A party of survivors taken aboard. True if there was one.
@@ -527,7 +634,11 @@ func next_target() -> int:
 
 ## They gather for another system, and this time they are seen doing it.
 func mass(clock: float) -> Array:
-	var aim := relic_at if relic_at >= 0 and history.atlas.holder(relic_at) >= 0 and not ruined(relic_at) else next_target()
+	if not fallen and not history.sim.map.stars.any(func(s: GalaxyMap.Star) -> bool:
+			return s.id != history.atlas.home() and history.atlas.settled(s.id) and history.atlas.holder(s.id) >= 0):
+		fallen = true
+		_tell(clock, history.atlas.home(), "THE LAST LIGHTS HAVE GONE OUT. ONLY HOME IS LEFT.", 3)
+	var aim := drawn_to() if drawn_to() >= 0 else next_target()
 	if aim < 0:
 		next_due = clock + GAP[0]
 		return []
@@ -556,7 +667,8 @@ func _tell(clock: float, at: int, text: String, weight: int) -> void:
 
 const KEPT := ["state", "nest", "wake_due", "hint_due", "strike_at", "woke_at", "target", "cells",
 	"rumours", "recording", "warned", "shards_left", "relic_taken", "relic_at", "held_off",
-	"next_due", "hives", "dead", "lost", "grind_due", "aid"]
+	"next_due", "hives", "dead", "lost", "grind_due", "aid",
+	"queen_dead", "nest_guard", "fallen"]
 
 
 func pack() -> Dictionary:

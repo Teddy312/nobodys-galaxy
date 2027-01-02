@@ -320,6 +320,7 @@ func _run_all() -> void:
 	await _test_tharn(main)
 	await _test_hives(main)
 	await _test_alliance(main)
+	await _test_ending(main)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -5187,3 +5188,67 @@ func _test_alliance(main: Node) -> void:
 	a.step(clock + 10.0)
 	a.step(clock + 20.0 + Alliance.QUIET)
 	check(a.stage == Alliance.NONE and sim.allied.is_empty(), "long quiet stands the alliance down")
+
+
+func _test_ending(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var history: History = main.history
+	var atlas: Atlas = main.atlas
+	var t: Tharn = history.tharn
+	var clock := e.clock
+
+	var ruins := 0
+	for i in 500:
+		ruins += 1 if t.ruin_holds(i, "wild:planet:0") else 0
+	check(ruins > 60 and ruins < 140, "some old ruins hold a relic (%d in 500)" % ruins)
+	t.pilot_at = atlas.home()
+	var events := t.found_relic(clock)
+	check(t.state == "dread" and not events.is_empty(), "carrying one out wakes them")
+	var far: int = history.sim.factions[3].capital
+	t.pilot_at = far
+	t.carried = true
+	t.strike(clock)
+	check(t.target == far, "and they make for whoever holds it")
+	t.finish(clock, true)
+	t.carried = false
+	check(t.drawn_to() == -1, "unless it is let go")
+
+	check(t.nest_help() == [0, 0, 0], "no fleet goes out to the nest unasked")
+	main.debug.teleport(t.nest_star())
+	await process_frame
+	main._lay_tharn()
+	check(main.docking.system.sites.has("heart"), "the queen is there to be found")
+	var heart: Vector3 = main.docking.system.local("heart")
+	main.combat.invulnerable = true
+	main.flight.position = heart + Vector3(0, 0, 40)
+	main._tharn_near()
+	check(main._fuse > 0.0 and main._fuse_site == "heart", "at her heart the charge is set")
+	main.flight.position = heart + Vector3(0, 0, 3000)
+	var credits := e.credits
+	main._burn_fuse(100.0)
+	check(t.queen_dead and e.credits == credits + Tharn.QUEEN_BOUNTY and t.state != "won" and t.hives.size() == 1,
+		"she dies, but her hive still stands")
+	var saved := history.pack(clock, 0.0)
+	var other := History.new(Atlas.new(e.galaxy_seed, e.star_seed))
+	other.unpack(saved, clock, 0.0)
+	check(other.tharn.queen_dead, "and that is saved")
+	events = t.destroy(clock, t.hives.keys()[0], true)
+	check(t.state == "won" and events.any(func(x: Dictionary) -> bool: return x.what == "won"), "with the last hive, the war is won")
+	check(t.step(clock + 1.0e6).is_empty() and t.strike(clock + 1.0e6, atlas.home()).is_empty() and history.sim.allied.is_empty(),
+		"and they never come again")
+	main.combat.invulnerable = false
+
+	# The other way round: hives first, queen last.
+	await main.restart()
+	await process_frame
+	t = main.history.tharn
+	t.wake(clock, "X", main.atlas.home())
+	t.strike(clock)
+	t.finish(clock, true)
+	events = t.destroy(clock, t.hives.keys()[0], true)
+	check(t.state != "won" and events.any(func(x: Dictionary) -> bool: return x.text.begins_with("NO HIVE STANDS")),
+		"with her alive, no hive is not the end")
+	t.kill_queen(clock)
+	check(t.state == "won", "and killing her then ends it")
