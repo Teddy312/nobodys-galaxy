@@ -7,10 +7,81 @@ const PAGES := ["SHIP", "MAP", "COMMS", "TRADE", "FLEET"]
 const SYSTEMS := ["WPN", "SHD", "ENG"]
 const LOCAL_MAP := 2500.0     ## this close to Kestrel the map shows its surroundings
 
+## Half the outline of each power's small ships from above, its fighter and then its courier, taken
+## from their models. "odd" is what only one side has, and "jet" where a drive burns.
+const PLANS := [
+	[
+		{"jet": Vector2(2.5, 21), "parts": [[[0, -24], [1.5, -17], [3, -9], [4, 5], [4, 20], [0, 20]],
+			[[4, 4.5], [11, 11], [11, 17], [4, 17]],
+			[[11, 8], [14, 8], [14, 18], [11, 18]]],
+			"lines": [[[12.5, -10], [12.5, 8]]],
+			"odd": [], "odd_lines": []},
+		{"jet": Vector2(4, 24), "parts": [[[0, -24], [4, -12.5], [4.5, -3.5], [3, -0.5], [3, 11.5], [6, 14], [6, 20], [4, 23.5], [0, 23.5]],
+			[[4, 0.5], [5, -0.5], [7, -0.5], [8.5, 0.5], [8.5, 10], [7, 11], [4, 11]],
+			[[6, 14.5], [8.5, 14.5], [10, 20], [10, 22], [6.5, 22]]],
+			"lines": [],
+			"odd": [], "odd_lines": []},
+	],
+	[
+		{"jet": Vector2(14, 20.5), "parts": [[[0, -23.5], [1, -23.5], [3, -15], [4.5, -3], [4, 6], [2.5, 18], [0, 18]],
+			[[4.5, 0], [11, 6.5], [11, 11], [4, 13]],
+			[[12, 14], [16, 14], [18, 17], [18, 20], [10, 20], [10, 17]],
+			[[0, 19.5], [3.5, 19.5], [3.5, 23], [0, 23]]],
+			"lines": [[[11, 10.5], [13, 14]], [[7.5, -12], [7.5, 2.5]]],
+			"odd": [], "odd_lines": []},
+		{"jet": Vector2(10, 24.5), "parts": [[[0, -24], [2, -24], [5, -19], [5.5, -11.5], [2.5, -7], [2.5, -5], [0, -5]],
+			[[0, -5], [8.5, -5], [8.5, 13], [0, 13]],
+			[[0, 13.5], [2.5, 13.5], [4, 18.5], [2.5, 22.5], [0, 22.5]],
+			[[7.5, 19], [12, 19], [14, 21.5], [14, 24], [5, 24], [5, 21.5]]],
+			"lines": [[[4, 17.5], [9, 19]], [[0, 4], [8.5, 4]]],
+			"odd": [], "odd_lines": []},
+	],
+	[
+		{"jet": Vector2(3, 24.5), "parts": [[[0, -24], [1.5, -24], [3.5, -15], [4.5, -4], [4.5, 12], [3.5, 18], [0, 18]],
+			[[4.5, -4], [14.5, 5], [14.5, 13.5], [4.5, 11.5]],
+			[[1, 18.5], [4.5, 18.5], [5.5, 21], [5.5, 24], [1, 24]]],
+			"lines": [],
+			"odd": [[[-16, 1], [-12, 1], [-12, 6.5], [-16, 6.5]], [[13.5, 2], [16.5, 2], [16.5, 6], [13.5, 6]]], "odd_lines": [[[-14.5, -23], [-14.5, 1]], [[-13.5, -23], [-13.5, 1]], [[15, -11], [15, 2]]]},
+		{"jet": Vector2(2, 24), "parts": [[[0, -24], [1.5, -24], [4, -19], [4, -13.5], [1.5, -9], [0, -9]],
+			[[0, -8], [3, -8], [3, 6.5], [0, 6.5]],
+			[[3.5, -7], [4.5, -8], [5.5, -8], [6.5, -7], [6.5, 4], [5.5, 5], [3.5, 5]],
+			[[0, 7], [3.5, 7], [6, 9.5], [6, 16], [4.5, 18.5], [4.5, 23.5], [0, 23.5]],
+			[[7, 9.5], [19, 11.5], [19, 18], [7, 16]]],
+			"lines": [[[13, 10.5], [13, 17]]],
+			"odd": [], "odd_lines": []},
+	],
+	[
+		{"jet": Vector2(1, 23), "parts": [[[0, -24], [4, 3.5], [1.5, 18], [0, 24]],
+			[[6.5, -4], [10.5, 16.5], [9, 24], [7, 17]]],
+			"lines": [[[3, 7.5], [7.5, 9.5]]],
+			"odd": [], "odd_lines": []},
+		{"jet": Vector2(9, 22.5), "parts": [[[6.5, -24], [11.5, 8], [9, 22], [5, 9.5]],
+			[[0, -4], [4.5, 8], [0, 22]]],
+			"lines": [[[0, -14], [5.5, -14]], [[0, -9.5], [5, -9.5]]],
+			"odd": [], "odd_lines": []},
+	],
+	[
+		{"jet": Vector2(1, 22.5), "parts": [[[0, -19.5], [2.5, -11], [3.5, -2], [3, 9.5], [1.5, 18], [3, 22.5], [0, 21]],
+			[[3.5, 4], [6, 1], [10.5, 2], [15, 6.5], [18, 16.5], [8, 10.5]],
+			[[3, 10.5], [7, 10], [8.5, 15], [8.5, 20], [4.5, 16.5]]],
+			"lines": [[[2.5, -7], [4.5, -11], [5, -15], [4.5, -19], [2.5, -23]]],
+			"odd": [], "odd_lines": []},
+		{"jet": Vector2(1, 10), "parts": [[[0, -24], [5, -19], [6.5, -12], [4.5, -4], [1.5, 6.5], [1.5, 9], [0, 9]],
+			[[5, -7], [10, -3], [12, 6.5], [7, 1]]],
+			"lines": [[[1, 9], [8, 12], [11.5, 17], [11, 23]], [[1, 9.5], [5, 12.5], [6.5, 17], [6, 23]]],
+			"odd": [], "odd_lines": []},
+	],
+]
+
 static var hull_size := 0      ## of the ship you are in, as Shipyard.Size
+static var hull_faction := -1
+static var hull_name := ""
 
 
 static func clear(on: CanvasItem, size: Vector2) -> void:
+	# A faction's own cockpit has the dark of its screens on its picture.
+	if Cockpit.dressed:
+		return
 	on.draw_rect(Rect2(Vector2.ZERO, size), Holo.GLASS)
 	for y in range(1, int(size.y), 3):
 		on.draw_rect(Rect2(0, y, size.x, 1), Color(Holo.BLUE, 0.07))
@@ -30,23 +101,43 @@ static func radar_point(size: Vector2, flight: Flight, world: Vector3) -> Array:
 	if flat.length() > 1.0:
 		flat = flat.normalized()
 	var reach := size.x / 2.0 - 8.0
-	var foot := size / 2.0 + flat * reach
+	# A radar that leans back or stands up is not as high as it is wide.
+	var tall := Vector2(1.0, size.y / size.x)
+	var foot := size / 2.0 + flat * reach * tall
 	var tip := foot - Vector2(0, clampf(local.y / RADAR_RANGE, -0.5, 0.5) * reach)
-	tip = size / 2.0 + (tip - size / 2.0).limit_length(reach)
+	tip = size / 2.0 + ((tip - size / 2.0) / tall).limit_length(reach) * tall
 	return [foot.round(), tip.round()]
+
+
+## The rim of a dressed cockpit's radar at an angle: round, or with flat sides.
+static func _rim(size: Vector2, angle: float, sides: int) -> Vector2:
+	var out := Vector2.from_angle(angle)
+	if sides > 0:
+		out /= cos(wrapf(angle, -PI / sides, PI / sides))
+	return size / 2.0 + out * (size / 2.0 - Vector2.ONE)
 
 
 static func radar(on: CanvasItem, size: Vector2, flight: Flight, space: Space, combat: Combat) -> void:
 	var c := size / 2.0
 	var reach := size.x / 2.0 - 3.0
-	on.draw_circle(c, size.x / 2.0, Holo.GLASS)
-	for ring in [1.0, 0.66, 0.33]:
-		on.draw_arc(c, reach * ring, 0, TAU, 40, Color(Holo.SCOPE, 0.55 if ring == 1.0 else 0.25), 1)
-	for x in [-1.0, 1.0]:
-		on.draw_line(c, c + Vector2(x * 0.45, -0.89) * reach, Color(Holo.SCOPE, 0.25), 1)
 	var sweep := fposmod(Time.get_ticks_msec() / 1000.0 * 1.8, TAU)
-	for i in 14:
-		on.draw_line(c, c + Vector2.from_angle(sweep - i * 0.05) * reach, Color(Holo.SCOPE, 0.3 * (1.0 - i / 14.0)), 2)
+	if Cockpit.dressed:
+		# The rings are on the cockpit's picture.
+		var sides: int = Cockpit.RADAR.sides
+		for i in 16:
+			var turn := sweep - i * 0.05
+			on.draw_colored_polygon(PackedVector2Array([c, _rim(size, turn, sides), _rim(size, turn - 0.05, sides)]), Color(Holo.SCOPE, 0.42 * (1.0 - i / 16.0)))
+		# The floating one has its projector there.
+		if Cockpit.RADAR.h > Cockpit.RADAR.w * 0.95:
+			Pixel.centred(on, c + Vector2(0, size.y * (0.31 if sides > 0 else 0.4)), "%dM" % RADAR_RANGE, 1, Holo.LIGHT)
+	else:
+		on.draw_circle(c, size.x / 2.0, Holo.GLASS)
+		for ring in [1.0, 0.66, 0.33]:
+			on.draw_arc(c, reach * ring, 0, TAU, 40, Color(Holo.SCOPE, 0.55 if ring == 1.0 else 0.25), 1)
+		for x in [-1.0, 1.0]:
+			on.draw_line(c, c + Vector2(x * 0.45, -0.89) * reach, Color(Holo.SCOPE, 0.25), 1)
+		for i in 14:
+			on.draw_line(c, c + Vector2.from_angle(sweep - i * 0.05) * reach, Color(Holo.SCOPE, 0.3 * (1.0 - i / 14.0)), 2)
 	var blips := []
 	for rock in space.rocks:
 		if rock.visible and rock.position.distance_to(flight.position) < RADAR_RANGE:
@@ -94,16 +185,33 @@ static func nav(on: CanvasItem, size: Vector2, flight: Flight, economy: Economy,
 	# A star with only a number has a long one: its worlds keep just their own.
 	if Pixel.width(title, 1) > size.x - 4.0 and title.begins_with("NG "):
 		title = "WORLD %s" % title.get_slice(" ", 2)
+	# For a place on the ground the drive makes for the sky over it: say how far the place is.
+	var at := cruise.system.local(to) if cruise.system.on_ground(to) else cruise.centre(to)
+	var distance := flight.position.distance_to(at) - cruise.system.radius(to)
+	if Cockpit.dressed:
+		_course(on, size, title, Controls.far(distance), "ETA %dS" % ceili(cruise.eta(flight.position)) if cruise.cruising() else "COURSE")
+		return
 	Pixel.centred(on, Vector2(size.x / 2.0, 22), title, 1, Holo.LIGHT)
 	var c := Vector2(size.x / 2.0, 46)
 	on.draw_arc(c, 15, 0, TAU, 24, Holo.ORANGE, 2)
 	on.draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Holo.ORANGE)
-	# For a place on the ground the drive makes for the sky over it: say how far the place is.
-	var at := cruise.system.local(to) if cruise.system.on_ground(to) else cruise.centre(to)
-	var distance := flight.position.distance_to(at) - cruise.system.radius(to)
 	label(on, size.y - 9, "", Controls.far(distance), size, Holo.ORANGE, Holo.CREAM)
 	if cruise.cruising():
 		Pixel.centred(on, Vector2(size.x / 2.0, 67), "ETA %dS" % ceili(cruise.eta(flight.position)), 1, Holo.CYAN)
+
+
+## The same page in a faction's own cockpit.
+static func _course(on: CanvasItem, size: Vector2, title: String, far: String, head: String) -> void:
+	Pixel.centred(on, Vector2(size.x / 2.0, 7), head, 1, Holo.LIGHT)
+	on.draw_rect(Rect2(3, 14, size.x - 6, 1), Holo.DIM)
+	var c := Vector2(size.x / 2.0, size.y / 2.0 - 3.0)
+	on.draw_arc(c, 19, 0, TAU, 32, Holo.DIM, 1)
+	on.draw_arc(c, 14, 0, TAU, 24, Holo.ORANGE, 2)
+	on.draw_rect(Rect2(c - Vector2(3, 3), Vector2(6, 6)), Holo.ORANGE)
+	for way in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		on.draw_line(c + way * 17, c + way * 22, Holo.LIGHT, 1)
+	Pixel.centred(on, Vector2(size.x / 2.0, size.y - 18), title, 1, Holo.LIGHT)
+	Pixel.centred(on, Vector2(size.x / 2.0, size.y - 8), far, 1, Holo.CREAM)
 
 
 ## The way in: the dot is where you are across the entrance; get it in the box.
@@ -243,23 +351,56 @@ static func big_ship_art(on: CanvasItem, c: Vector2, size: int, engine: float) -
 		on.draw_rect(Rect2(c.x - 2, c.y + y - 2, 4, 4), Holo.LIGHT)
 
 
+## The small ship you are in from above, in a faction's own cockpit.
+static func plan_art(on: CanvasItem, c: Vector2, engine: float) -> void:
+	var plans: Array = PLANS[hull_faction]
+	var plan: Dictionary = plans[posmod(Shipyard.NAMES[hull_faction].find(hull_name), plans.size())]
+	var fill := Color(Holo.GLASS.lerp(Holo.ORANGE, 0.28), 1.0)
+	var draw := func(points: Array, side: float, solid: bool) -> void:
+		var out := PackedVector2Array()
+		for p: Array in points:
+			out.append(c + Vector2(p[0] * side, p[1]))
+		if solid:
+			on.draw_colored_polygon(out, fill)
+			out.append(out[0])
+		on.draw_polyline(out, Holo.ORANGE, 1)
+	for side in [1.0, -1.0]:
+		on.draw_rect(Rect2(c + Vector2(plan.jet.x * side - 1.5, plan.jet.y), Vector2(3, 2.0 + engine * 6.0)), Holo.LIGHT)
+		for line: Array in plan.lines:
+			draw.call(line, side, false)
+		for part: Array in plan.parts:
+			draw.call(part, side, true)
+	for line: Array in plan.odd_lines:
+		draw.call(line, 1.0, false)
+	for part: Array in plan.odd:
+		draw.call(part, 1.0, true)
+	on.draw_rect(Rect2(c.x - 1, c.y - 13, 2, 6), Holo.LIGHT)
+
+
 static func page(on: CanvasItem, size: Vector2, index: int, flight: Flight, space: Space, armed: bool, combat: Combat, station: Docking, economy: Economy, gps_far := "") -> void:
 	clear(on, size)
 	var name: String = PAGES[index]
-	Pixel.centred(on, Vector2(size.x / 2.0, 7), "< %s >" % name, 1, Holo.LIGHT)
+	var own_name := Cockpit.dressed and name == "SHIP" and hull_name != ""
+	Pixel.centred(on, Vector2(size.x / 2.0, 7), "< %s >" % (hull_name if own_name else name), 1, Holo.LIGHT)
 	on.draw_rect(Rect2(3, 14, size.x - 6, 1), Holo.DIM)
 	for i in PAGES.size():
 		on.draw_rect(Rect2(size.x / 2.0 - 17 + i * 8, size.y - 5, 3, 3), Holo.LIGHT if i == index else Holo.DIM)
 	match name:
 		"SHIP":
-			if hull_size == 0:
+			var words := Holo.ORANGE
+			var numbers := Holo.BLUE
+			if Cockpit.dressed:
+				plan_art(on, Vector2(30, 47), flight.throttle)
+				words = Holo.LIGHT
+				numbers = Holo.ORANGE
+			elif hull_size == 0:
 				ship_art(on, Vector2(30, 43), flight.throttle)
 			else:
 				big_ship_art(on, Vector2(30, 43), hull_size, flight.throttle)
-			Pixel.text(on, Vector2(58, 20), "HULL", 1, Holo.ORANGE)
-			Pixel.text(on, Vector2(58, 30), "%d%%" % ceili(combat.hull), 1, Holo.BLUE)
-			Pixel.text(on, Vector2(58, 44), "SHLD", 1, Holo.ORANGE)
-			Pixel.text(on, Vector2(58, 54), "%d%%" % ceili(combat.shield), 1, Holo.BLUE)
+			Pixel.text(on, Vector2(58, 20), "HULL", 1, words)
+			Pixel.text(on, Vector2(58, 30), "%d%%" % ceili(combat.hull), 1, numbers)
+			Pixel.text(on, Vector2(58, 44), "SHLD", 1, words)
+			Pixel.text(on, Vector2(58, 54), "%d%%" % ceili(combat.shield), 1, numbers)
 		"MAP":
 			_map(on, Rect2(3, 17, size.x - 6, size.y - 24), flight, space, economy, gps_far)
 		"COMMS":
@@ -430,7 +571,8 @@ static func power_panel(on: CanvasItem, size: Vector2, power: Array) -> void:
 	clear(on, size)
 	Pixel.centred(on, Vector2(size.x / 2.0, 7), "POWER", 1, Holo.LIGHT)
 	on.draw_rect(Rect2(3, 14, size.x - 6, 1), Holo.DIM)
-	var colors := [Holo.RED, Holo.CYAN, Holo.ORANGE]
+	# Each system has the same colour in every ship.
+	var colors := [Holo.RED, Holo.CYAN, Color("#ff8a28") if Cockpit.dressed else Holo.ORANGE]
 	var w := size.x / 3.0
 	for i in 3:
 		for k in 4:

@@ -257,9 +257,11 @@ bands stay out). Hubs sell every size. The models are in
 The cockpit is a pixel art picture (`art/cockpit.png`) rendered from a 3D model;
 `tools/cockpit_art` rebuilds it. `scripts/cockpit.gd` holds where things are on it.
 
-A ship you buy has its power's cockpit for its size, a bridge on a capital ship
-(`art/cockpits`, made by `tools/cockpit_art/hulls.py`), with the instruments in the same
-places and the screens in the power's colours. The debug menu's LOOK AT COCKPIT steps
+A ship you buy has its power's cockpit for its size, a bridge on a capital ship, with the
+screens in the power's colours. The small ships' are all different, each with its own window,
+throttle and dashboard (`tools/faction_cockpits`); where things are on them is in
+`scripts/cockpit_layouts.gd`. The bigger ones (`tools/cockpit_art/hulls.py`) have the
+instruments where the first cockpit has them. The debug menu's LOOK AT COCKPIT steps
 through all of them.
 
 ## Your company

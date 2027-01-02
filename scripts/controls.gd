@@ -87,6 +87,9 @@ var _own_cockpit := ""
 var preview := ""           ## a cockpit the debug menu is showing instead of yours
 var hull_faction := -1      ## whose cockpit this is, or -1 for the first one
 var hull_size := 0
+var crown := 0.0            ## rows of the picture above the 780, seen on tall screens
+var _own_name := ""
+var _fitted := ""
 const ADVERT_FACTION := 1   ## the Combine
 const ADVERTS := [["DRINK NOVA COLA!", "ICE COLD IN EVERY HOLD"],
 	["DRINK NOVA COLA!", "NOW 2 FOR 1 AT ALL HUBS"], ["CHAIRMAN CLASS", "YOU HAVE EARNED IT"]]
@@ -112,9 +115,10 @@ func to_canvas(art: Vector2) -> Vector2:
 	return art_origin() + art * art_scale()
 
 
-## The cockpit of the ship you are in: its own picture if it has one.
-func cockpit(path: String) -> void:
+## The cockpit of the ship you are in: its own picture if it has one. `called` is the ship's name.
+func cockpit(path: String, called := "") -> void:
 	_own_cockpit = path
+	_own_name = called
 	_fit(preview if preview != "" else path)
 
 
@@ -131,11 +135,21 @@ func _fit(path: String) -> void:
 	hull_faction = Designs.FACTIONS.find(name.get_slice("_", 0))
 	var sizes := Shipyard.SIZE_NAMES.map(func(s: String) -> String: return s.to_lower())
 	hull_size = maxi(sizes.find(name.get_slice("_", 1)), 0)
+	crown = _art.get_height() - Cockpit.ART.y
+	Cockpit.use(name)
+	Screens.hull_faction = hull_faction
+	if name != _fitted:
+		_fitted = name
+		damage.fit()
+	# Looking round another's cockpit, it is that power's first ship of the size.
+	Screens.hull_name = Shipyard.NAMES[hull_faction][hull_size * 2] if preview != "" and hull_faction >= 0 else _own_name
 	queue_redraw()
 
 
 ## The Combine sells the space over your head: the boards in its bigger ships.
 func _draw_advert() -> void:
+	if Cockpit.dressed and Cockpit.layout.has("ADVERT"):
+		Pixel.centred(self, Cockpit.layout.ADVERT, ADVERTS[0][0], 1, Color("#ff78c4"))
 	if hull_faction != ADVERT_FACTION or hull_size == 0:
 		return
 	var lines: Array = ADVERTS[hull_size - 1]
@@ -158,6 +172,19 @@ func view_rect() -> Rect2:
 ## Highest art row that is on screen and clear of a notch.
 func top_row() -> float:
 	return clampf(to_art(Vector2(0, top_inset)).y, 0.0, 200.0)
+
+
+## The row the words in the window are set out from: lower where a cockpit has something in the way.
+func word_row() -> float:
+	return top_row() + Cockpit.layout.get("TOP", 0.0)
+
+
+## Words in the window. Round a faction's own cockpit they have a dark edge: its frame can be behind them.
+func _say(at: Vector2, text: String, scale: int, colour: Color) -> void:
+	if Cockpit.dressed:
+		for off in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)]:
+			Pixel.centred(self, at + off, text, scale, Color(Holo.INK, 0.8 * colour.a))
+	Pixel.centred(self, at, text, scale, colour)
 
 
 func tune_rect() -> Rect2:
@@ -364,6 +391,7 @@ func _clear(spot: Vector2i) -> bool:
 	var picture: Image = _pixels[_art]
 	var size_px := picture.get_size()
 	# Above the picture is roof; past its sides and bottom it carries on mirrored.
+	spot.y += int(crown)
 	if spot.y < 0:
 		return false
 	if spot.x < 0:
@@ -512,7 +540,7 @@ func card_shown() -> bool:
 
 
 func pay_rect() -> Rect2:
-	return Rect2(80, top_row() + 152, 200, 34)
+	return Rect2(80, word_row() + 152, 200, 34)
 
 
 func _draw_card() -> void:
@@ -528,7 +556,7 @@ func _draw_card() -> void:
 
 
 func side_rect(side: int) -> Rect2:
-	return Rect2(80, top_row() + 152 + (side - 1) * 38, 200, 34)
+	return Rect2(80, word_row() + 152 + (side - 1) * 38, 200, 34)
 
 
 func _draw_sides() -> void:
@@ -779,19 +807,31 @@ func _art_transform(extra := Transform2D.IDENTITY) -> Transform2D:
 ## never opens a gap at the edge of the screen. Drawn on `on`: here, or the sunlight.
 func draw_picture(on: CanvasItem) -> void:
 	var w := Cockpit.ART.x
-	var h := Cockpit.ART.y
+	var h := Cockpit.ART.y + crown
 	for x: Vector2 in [Vector2(1, 0), Vector2(-1, 0), Vector2(-1, 2.0 * w)]:
 		for y: Vector2 in [Vector2(1, 0), Vector2(-1, 2.0 * h)]:
 			# x and y are each [scale, shift]: as it is, or mirrored about an edge.
-			var from := Rect2(Vector2.ZERO, Cockpit.ART)
+			var from := Rect2(0, 0, w, h)
 			if x.x < 0.0:
 				from.position.x = 0.0 if x.y == 0.0 else w - EDGE
 				from.size.x = EDGE
 			if y.x < 0.0:
 				from.position.y = h - EDGE
 				from.size.y = EDGE
-			on.draw_set_transform_matrix(_art_transform(Transform2D(Vector2(x.x, 0), Vector2(0, y.x), Vector2(x.y, y.y))))
+			on.draw_set_transform_matrix(_art_transform(Transform2D(Vector2(x.x, 0), Vector2(0, y.x), Vector2(x.y, y.y - crown))))
 			on.draw_texture_rect_region(_art, from, from)
+
+
+## Where the throttle handle is in its slot.
+func _lever_at() -> Vector2:
+	return Cockpit.THROTTLE_LOW.lerp(Cockpit.THROTTLE_HIGH, flight.throttle)
+
+
+## The handle that belongs to a faction's own cockpit, on the same as its picture.
+func draw_handle(on: CanvasItem) -> void:
+	if Cockpit.lever != null and flight != null:
+		on.draw_set_transform_matrix(_art_transform())
+		on.draw_texture(Cockpit.lever, (_lever_at() + Cockpit.layout.LEVER).round())
 
 
 func _draw() -> void:
@@ -799,8 +839,9 @@ func _draw() -> void:
 		return
 	_draw_window_marks()
 	# Very tall screens have room above the picture: close the roof.
-	if art_origin().y > 0:
-		draw_rect(Rect2(0, 0, size.x, art_origin().y + EDGE * art_scale()), Holo.HULL)
+	var roof := art_origin().y - crown * art_scale()
+	if roof > 0:
+		draw_rect(Rect2(0, 0, size.x, roof + EDGE * art_scale()), Holo.HULL)
 	draw_picture(self)
 	_art_space()
 	_draw_advert()
@@ -871,8 +912,16 @@ func _round_button(c: Vector2, radius: float, text: String, held: bool) -> void:
 
 
 func _draw_controls() -> void:
-	# Throttle lever, riding in its slot.
-	var lever := Cockpit.THROTTLE_LOW.lerp(Cockpit.THROTTLE_HIGH, flight.throttle)
+	if Cockpit.dressed:
+		_draw_dressed()
+	else:
+		_draw_lever()
+	_draw_buttons()
+
+
+## Throttle lever, riding in its slot, and the readout of the first cockpit.
+func _draw_lever() -> void:
+	var lever := _lever_at()
 	draw_line(Cockpit.THROTTLE_LOW, Cockpit.THROTTLE_HIGH, Holo.INK, 7)
 	draw_line(Cockpit.THROTTLE_LOW, lever, Holo.ORANGE, 3)
 	Pixel.plate(self, Rect2(lever - Vector2(17, 9), Vector2(34, 17)), Color("#2b3346"), Color("#8fa6c8"), Holo.INK)
@@ -889,14 +938,63 @@ func _draw_controls() -> void:
 		var mark := readout.position + Vector2(25 + Cruise.SWEET * 60.0, 1)
 		draw_rect(Rect2(mark, Vector2(2, 15)), Holo.ORANGE)
 
+
+## The same in a faction's own cockpit. Its lights come on up to the handle.
+func _draw_dressed() -> void:
+	var own := Cockpit.layout
+	if own.has("TRACK"):
+		draw_line(Cockpit.THROTTLE_LOW, _lever_at(), Holo.ORANGE, own.TRACK)
+	if own.has("NOTCHES"):
+		var steps: Array = own.NOTCHES
+		var wide: Vector2 = own.NOTCH[0]
+		for i in steps.size():
+			if flight.throttle > 0.01 and flight.throttle > float(i) / (steps.size() - 1) - 0.01:
+				for spot: Vector2 in steps[i]:
+					draw_rect(Rect2((spot - wide / 2.0).round(), wide), own.NOTCH[1])
+	draw_handle(self)
+	if own.has("PLATE"):
+		Pixel.centred(self, own.PLATE + Vector2(0, 1), Screens.hull_name, 1, Color("#ffe296"))
+		Pixel.centred(self, own.PLATE, Screens.hull_name, 1, Color("#462208"))
+
+	var bar := Cockpit.THROTTLE_READOUT
+	var y := bar.position.y + floorf((bar.size.y - 7.0) / 2.0)
+	var value := str(roundi(flight.throttle * 100.0))
+	Pixel.text(self, Vector2(bar.position.x + 3, y), "THR", 1, Holo.LIGHT)
+	Pixel.text(self, Vector2(bar.end.x - 3 - Pixel.width(value, 1), y), value, 1, Holo.CREAM)
+	var from := bar.position.x + 24
+	var dots := own.has("DOTS")
+	var step := 7.0 if dots else 5.0
+	var count := floori((bar.end.x - 23 - from) / step)
+	for k in count:
+		var at := Vector2(from + k * step, y)
+		var lit := flight.throttle > (k + 0.5) / count
+		if dots:
+			var colour := Holo.LIGHT if lit else Holo.GLASS.lerp(Holo.LIGHT, 0.28)
+			draw_rect(Rect2(at + Vector2(0, 2), Vector2(5, 3)), colour)
+			draw_rect(Rect2(at + Vector2(1, 1), Vector2(3, 5)), colour)
+			if lit:
+				draw_rect(Rect2(at + Vector2(1, 2), Vector2(1, 1)), Holo.CREAM)
+		else:
+			draw_rect(Rect2(at + Vector2(0, -1), Vector2(4, 9)), Holo.ORANGE if lit else Holo.GLASS.lerp(Holo.ORANGE, 0.22))
+	# In cruise, the mark to hold coming in.
+	if cruise.cruising():
+		draw_rect(Rect2(roundf(from + Cruise.SWEET * count * step) - 1, y - 2, 2, 11), Holo.CREAM)
+
+
+func _draw_buttons() -> void:
+	var drift := Color("#ff8a28") if Cockpit.dressed else Holo.ORANGE
 	if flight.drifting:
 		draw_colored_polygon(PackedVector2Array(Cockpit.DRIFT_CAP), Color(1, 1, 1, 0.45))
-	_cap_label(Vector2(301, 751), "DRIFT", 2, Holo.ORANGE)
-	if drift_locked:
-		Pixel.centred(self, Vector2(301, 764), "LOCKED", 1, Holo.LIGHT)
+	if drift_locked and Cockpit.dressed:
+		Pixel.centred(self, Cockpit.DRIFT_AT - Vector2(0, 5), "DRIFT", 1, drift.darkened(0.8))
+		Pixel.centred(self, Cockpit.DRIFT_AT + Vector2(0, 5), "LOCKED", 1, drift.darkened(0.8))
+	else:
+		_cap_label(Cockpit.DRIFT_AT, "DRIFT", 2, drift)
+		if drift_locked:
+			Pixel.centred(self, Vector2(301, 764), "LOCKED", 1, Holo.LIGHT)
 	if armed:
 		draw_colored_polygon(PackedVector2Array(Cockpit.ARM_CAP), Color(1, 1, 1, 0.25))
-		_cap_label(Vector2(301, 706), "DISARM", 1, Holo.RED)
+		_cap_label(Cockpit.ARM_AT, "DISARM", 1, Holo.RED)
 		_round_button(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS, "FIRE", firing)
 		_round_button(Cockpit.MISSILE_AT, Cockpit.MISSILE_RADIUS, "MSL", missile_held)
 		Pixel.centred(self, Cockpit.MISSILE_AT + Vector2(0, 11), str(combat.ammo), 1, Holo.CREAM)
@@ -904,7 +1002,7 @@ func _draw_controls() -> void:
 		draw_arc(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS + 6, -PI / 2.0, -PI / 2.0 + TAU * combat.energy / 100.0,
 			40, Holo.CYAN, 3)
 	else:
-		_cap_label(Vector2(301, 706), "ARM", 2, Holo.RED)
+		_cap_label(Cockpit.ARM_AT, "ARM", 2, Holo.RED)
 	if mine_shown() and space.mining.can_cut():
 		var hot: bool = space.mining.overheated
 		_round_button(Cockpit.FIRE_AT, Cockpit.FIRE_RADIUS, "HOT" if hot else "LASER", lasing and not hot)
@@ -919,36 +1017,36 @@ func _draw_hud() -> void:
 		if docking.phase != Docking.Phase.PARKED:
 			var landing := "LANDING AT %s" % Economy.PORT_NAMES[docking.port] if StarSystem.outpost(docking.port) else "LANDING ON PAD %02d" % (docking.pad + 1)
 			var doing := "LIFTING OFF" if docking.phase == Docking.Phase.LIFTING else landing
-			Pixel.centred(self, Vector2(180, top_row() + 110), doing, 1, Holo.CREAM)
+			_say(Vector2(180, word_row() + 110), doing, 1, Holo.CREAM)
 		return
 	if jumping > 0.0:
-		Pixel.centred(self, Vector2(180, top_row() + 110), combat.message, 1, Holo.CREAM)
+		_say(Vector2(180, word_row() + 110), combat.message, 1, Holo.CREAM)
 		return
 	_draw_cruise()
 	if not combat.fighting() and (not cruise.active() or jump_shown()):
 		if jump_ly > 0.0 and course_text != "":
-			Pixel.centred(self, Vector2(180, top_row() + 174), course_text, 1, Holo.CYAN)
+			_say(Vector2(180, word_row() + 174), course_text, 1, Holo.CYAN)
 		if economy.wild or jump_ly > 0.0:
-			draw_rect(Rect2(144, top_row() + 179, 72, 13), Color(Holo.INK, 0.75))
-			Pixel.centred(self, Vector2(180, top_row() + 186), "FUEL %d/%d" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
+			draw_rect(Rect2(144, word_row() + 179, 72, 13), Color(Holo.INK, 0.75))
+			_say(Vector2(180, word_row() + 186), "FUEL %d/%d" % [floori(fuel), roundi(Economy.TANK)], 1, Holo.ORANGE)
 	if jump_shown():
 		if charging > 0.0:
 			# Under the cruise lines, when the drive is running.
 			var low := 22.0 if cruise.active() else 0.0
-			Pixel.centred(self, Vector2(180, top_row() + 132 + low), "JUMP DRIVE CHARGING %d" % ceili(charging), 1, Holo.GREEN)
-			draw_rect(Rect2(120, top_row() + 139 + low, 120, 5), Color(Holo.GREEN, 0.18))
-			draw_rect(Rect2(120, top_row() + 139 + low, roundf(120.0 * (1.0 - charging / Main.CHARGE_TIME)), 5), Holo.GREEN)
+			_say(Vector2(180, word_row() + 132 + low), "JUMP DRIVE CHARGING %d" % ceili(charging), 1, Holo.GREEN)
+			draw_rect(Rect2(120, word_row() + 139 + low, 120, 5), Color(Holo.GREEN, 0.18))
+			draw_rect(Rect2(120, word_row() + 139 + low, roundf(120.0 * (1.0 - charging / Main.CHARGE_TIME)), 5), Holo.GREEN)
 			_button(jump_hit(), "STOP DRIVE", Holo.ORANGE)
 		else:
 			if jump_blocked() == "LINE UP WITH THE STAR":
-				Pixel.centred(self, Vector2(180, top_row() + 162), "LINE UP WITH THE STAR", 1, Holo.CYAN)
+				_say(Vector2(180, word_row() + 162), "LINE UP WITH THE STAR", 1, Holo.CYAN)
 			var text := "SLING %d LY" % ceili(sling_ly) if slinging() else "JUMP %d LY" % ceili(jump_ly)
 			_button(jump_hit(), text, Holo.DIM if jump_blocked() != "" else Holo.ORANGE if slinging() else Holo.CYAN)
 	var h := economy.trade.mayday()
 	if h != null and docking.system.marked and combat.convoy == null:
-		Pixel.centred(self, Vector2(180, top_row() + 158), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
+		_say(Vector2(180, word_row() + 158), "MAYDAY: %s  %dS" % [h.name, ceili(h.wait)], 1, Holo.RED)
 	if combat.message != "":
-		Pixel.centred(self, Vector2(180, top_row() + 110), combat.message, 2 if combat.message.length() < 18 else 1, Holo.CREAM)
+		_say(Vector2(180, word_row() + 110), combat.message, 2 if combat.message.length() < 18 else 1, Holo.CREAM)
 	if armed or combat.fighting() or combat.shield < 100.0 or combat.hull < 100.0:
 		_bar(Vector2(96, 470), "SHD", combat.shield / 100.0, Holo.CYAN)
 		_bar(Vector2(188, 470), "HUL", combat.hull / 100.0, Holo.GREEN if combat.hull > 35.0 else Holo.RED)
@@ -978,13 +1076,17 @@ func _draw_hud() -> void:
 			set_to = "ACC"
 		elif flight.throttle < Cruise.HOLD_LOW:
 			set_to = "BRK"
+	var least := 42.0 if Cockpit.dressed else 50.0
 	var readouts := [[88.0, "M/S", speed_text(flight.velocity.length())]]
 	if cruise.cruising():
 		readouts.append([222.0, "SET", set_to])
 	elif space.landfall.active():
 		readouts.append([222.0, "ALT", far(maxf(space.landfall.above_ground(), 0.0))])
 	for r in readouts:
-		var box := Rect2(r[0], Cockpit.AIM.y - 7, maxf(50.0, Pixel.width(r[1], 1) + Pixel.width(r[2], 1) + 10.0), 13)
+		var box := Rect2(r[0], Cockpit.AIM.y - 7, maxf(least, Pixel.width(r[1], 1) + Pixel.width(r[2], 1) + 10.0), 13)
+		if Cockpit.dressed:
+			# Close by the crosshair, which leaves room for the arrows at the edge of a narrow window.
+			box.position.x = 224.0 if box.position.x > 180.0 else 136.0 - box.size.x
 		Pixel.plate(self, box, Color(Holo.GLASS, 0.85), Holo.BLUE, Holo.DIM)
 		Pixel.text(self, box.position + Vector2(3, 3), r[1], 1, Holo.BLUE)
 		var value: String = r[2]
@@ -1004,13 +1106,13 @@ func _draw_cruise() -> void:
 		return
 	if hop_open():
 		_button(Cockpit.CRUISE_HIT, "HOP", Holo.GREEN)
-		Pixel.centred(self, Vector2(180, top_row() + 128), "HOP TO %s" % StarSystem.NAMES[hop_to.call()], 1, Holo.GREEN)
+		_say(Vector2(180, word_row() + 128), "HOP TO %s" % StarSystem.NAMES[hop_to.call()], 1, Holo.GREEN)
 		return
 	if cruise.active():
 		_button(Cockpit.CRUISE_HIT, "DROP OUT" if cruise.cruising() else "CANCEL", Holo.ORANGE)
 		_button(Cockpit.DOCK_HIT, "AUTOPILOT ON" if cruise.autopilot else "AUTOPILOT", Holo.GREEN if cruise.autopilot else Holo.CYAN)
 		var title := "CRUISE TO %s" % StarSystem.NAMES[cruise.target] if cruise.cruising() else "CRUISE IN %d" % ceili(cruise.charge)
-		Pixel.centred(self, Vector2(180, top_row() + 128), title, 1, Holo.CYAN)
+		_say(Vector2(180, word_row() + 128), title, 1, Holo.CYAN)
 		if cruise.cruising():
 			var doing := "SLOWING FOR WHAT'S AHEAD" if cruise.doing == "SLOWING" else cruise.doing
 			if cruise.threading:
@@ -1030,7 +1132,7 @@ func _draw_cruise() -> void:
 					else:
 						doing = "%dS: ON THE MARK" % roundi(seconds)
 						colour = Holo.GREEN
-			Pixel.centred(self, Vector2(180, top_row() + 140), doing, 1, colour)
+			_say(Vector2(180, word_row() + 140), doing, 1, colour)
 	else:
 		var free := cruise_blocked() == ""
 		_button(Cockpit.CRUISE_HIT, "CRUISE", Holo.CYAN if free else Holo.DIM)
@@ -1076,7 +1178,7 @@ func _draw_star_mark() -> void:
 	var color := Holo.GREEN if off_star() <= (HOLD if charging > 0.0 else LINE_UP) else Holo.CYAN
 	var far := flight.position + jump_aim * 10000.0
 	var seen: Variant = _project(far)
-	if seen == null or not sight_rect().has_point(seen):
+	if seen == null or not in_sight(seen):
 		_pointer(far, color)
 		return
 	_art_space()
@@ -1106,7 +1208,7 @@ func _draw_study() -> void:
 	var s := art_scale()
 	for name: String in to_study.call():
 		var seen: Variant = _project(cruise.centre(name))
-		if seen == null or not sight_rect().has_point(seen):
+		if seen == null or not in_sight(seen):
 			continue
 		for x in [-1.0, 1.0]:
 			for y in [-1.0, 1.0]:
@@ -1130,7 +1232,7 @@ func _draw_mining() -> void:
 		var colour := Mining.colour(rock.good)
 		var spot := m.vein_at(rock)
 		var seen: Variant = _project(spot if gap < m.reach else rock.at)
-		if seen == null or not sight_rect().has_point(seen):
+		if seen == null or not in_sight(seen):
 			continue
 		shown = true
 		if gap < m.reach and rock.vein.dot((flight.position - spot).normalized()) > 0.15:
@@ -1166,7 +1268,7 @@ func _draw_course_mark(place: String, color := Holo.ORANGE) -> void:
 	var distance := flight.position.distance_to(at)
 	distance -= docking.system.radius(place)
 	var seen: Variant = _project(at)
-	if distance < _mark_range(place) or seen == null or not sight_rect().has_point(seen):
+	if distance < _mark_range(place) or seen == null or not in_sight(seen):
 		return
 	_art_space()
 	var p := (to_art(seen) - sway.offset).round()
@@ -1293,11 +1395,25 @@ func sight_rect() -> Rect2:
 	return Rect2(top, to_canvas(Vector2(280, 470)) - top)
 
 
+## Whether a point of the screen is in the front window. A faction's own has its own shape.
+func in_sight(at: Vector2) -> bool:
+	if not Cockpit.dressed:
+		return sight_rect().has_point(at)
+	var off := to_art(at) - Cockpit.AIM
+	return off.length() < _sight(off)
+
+
+## How far a faction's own window goes that way, as far as it is on the screen.
+func _sight(way: Vector2) -> float:
+	var up := -way.normalized().y
+	return minf(Cockpit.sight(way), (Cockpit.AIM.y - top_row()) / up) if up > 0.01 else Cockpit.sight(way)
+
+
 ## Arrow at the edge of the window pointing to something that is out of view.
 func _pointer(world: Vector3, color: Color) -> void:
 	var w := sight_rect()
 	var at: Variant = _project(world)
-	if at != null and w.has_point(at):
+	if at != null and in_sight(at):
 		return
 	var local := space.camera.global_transform.affine_inverse() * space.to_scene(world)
 	var dir := Vector2(local.x, -local.y).normalized()
@@ -1309,6 +1425,8 @@ func _pointer(world: Vector3, color: Color) -> void:
 		if absf(dir[axis]) > 0.001:
 			var edge: float = w.end[axis] if dir[axis] > 0 else w.position[axis]
 			reach = minf(reach, (edge - from[axis]) / dir[axis])
+	if Cockpit.dressed:
+		reach = (_sight(dir) - 12.0) * art_scale()
 	var tip := from + dir * reach
 	var side := dir.orthogonal() * 26
 	draw_colored_polygon(PackedVector2Array([tip + dir * 30, tip - dir * 20 + side, tip - dir * 20 - side]), color)
@@ -1332,17 +1450,23 @@ func _draw_window_marks() -> void:
 		return
 	var c := to_canvas(Cockpit.AIM)
 	# Where the nose points: a crosshair, or a gunsight once the weapons are armed.
-	var mark := Holo.RED if armed else Holo.LIGHT
+	var mark := Holo.LIGHT
+	var ring := Color(Holo.BLUE, 0.6)
+	if Cockpit.dressed:
+		mark = Color(Holo.TINTS[hull_faction][1])
+		ring = Color(Color(Holo.TINTS[hull_faction][0]), 0.75)
+	if armed:
+		mark = Holo.RED
+		ring = Color(Holo.RED, 0.85)
 	for dir in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 		draw_line(c + dir * 18, c + dir * 46, mark, 6)
-	var ring_color := Color(Holo.RED, 0.85) if armed else Color(Holo.BLUE, 0.6)
 	for quarter in 4:
-		draw_arc(c, 110, PI / 2.0 * quarter + 0.35, PI / 2.0 * quarter + 1.2, 10, ring_color, 6)
+		draw_arc(c, 110, PI / 2.0 * quarter + 0.35, PI / 2.0 * quarter + 1.2, 10, ring, 6)
 	# Where the ship is really going. It separates from the crosshair when drifting.
 	if flight.velocity.length() > 2.0:
 		var ahead := flight.position + flight.velocity.normalized() * 100.0
 		var going: Variant = _project(ahead)
-		if going != null and sight_rect().has_point(going):
+		if going != null and in_sight(going):
 			draw_arc(going, 24, 0, TAU, 20, Holo.GREEN, 6)
 		else:
 			_pointer(ahead, Color(Holo.GREEN, 0.7))

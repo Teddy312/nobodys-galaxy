@@ -292,6 +292,7 @@ func _run_all() -> void:
 	_test_star_kinds()
 	await _test_loop(main, c)
 	await _test_shipyard(main, c)
+	await _test_cockpits(main, c)
 	await _test_jobs(main, c)
 	await _test_job_list(main, c)
 	await _test_many_jobs(main)
@@ -1530,7 +1531,9 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	check(main.board_ship(old) == "" and c.hull_faction == -1, "and the fighter has the first cockpit")
 	big = e.yard.fleet.filter(func(s: Dictionary) -> bool: return s.hull == 2)[0]
 	var drawn := DebugMenu.cockpits().slice(1).all(func(p: String) -> bool:
-		return ResourceLoader.exists(p) and (load(p) as Texture2D).get_size() == Cockpit.ART)
+		# A taller one has more roof, for tall screens.
+		var size := (load(p) as Texture2D).get_size() if ResourceLoader.exists(p) else Vector2.ZERO
+		return size.x == Cockpit.ART.x and size.y >= Cockpit.ART.y)
 	check(drawn and DebugMenu.cockpits().size() == 21, "every power has a cockpit of every size")
 	c.try_cockpit("res://art/cockpits/meridian_capital.png")
 	await process_frame
@@ -1558,6 +1561,69 @@ func _test_shipyard(main: Node, c: Controls) -> void:
 	_test_captains(main)
 	main.restart()
 	check(main.economy.yard.fleet.is_empty(), "starting over leaves one ship")
+
+
+## Every power's small ships have a cockpit of their own, where things sit elsewhere.
+func _test_cockpits(main: Node, c: Controls) -> void:
+	var places := func() -> Array:
+		return [Cockpit.LEFT, Cockpit.RADAR, Cockpit.RIGHT, Cockpit.ARM_AT, Cockpit.THROTTLE_LOW, Cockpit.THROTTLE_HIT, Cockpit.THROTTLE_READOUT]
+	var own: Dictionary = main.economy.yard.own
+	var throttle: float = main.flight.throttle
+	var before: Array = places.call()
+	for f in Designs.FACTIONS.size():
+		for hull in [1, 0]:
+			main.economy.yard.own = {"id": 900, "hull": hull, "faction": f, "parts": Shipyard.BASIC.duplicate()}
+			main._upgrades()
+			check(Cockpit.dressed and c.hull_faction == f and Screens.hull_name == Shipyard.NAMES[f][hull],
+				"the %s has her power's own cockpit" % Shipyard.NAMES[f][hull])
+			c.page = 0
+			c.queue_redraw()
+			await process_frame
+		var who: String = Shipyard.NAMES[f][0]
+		# Every page lies on the console, and none reaches over another.
+		var corners := []
+		for screen: Dictionary in [Cockpit.LEFT, Cockpit.RIGHT]:
+			for corner: Vector2 in [Vector2.ZERO, Vector2(screen.w, 0), Vector2(screen.w, screen.h), Vector2(0, screen.h)]:
+				corners.append(Cockpit.on_screen(screen) * corner)
+		check(corners.all(func(p: Vector2) -> bool: return Rect2(4, 560, 352, 130).has_point(p) and not c.through_window(c.to_canvas(p))),
+			"the %s's pages are on her console" % who)
+		check(Cockpit.LEFT.x + Cockpit.LEFT.w < Cockpit.RADAR.x and Cockpit.RADAR.x + Cockpit.RADAR.w < Cockpit.RIGHT.x, "with the radar between them")
+		# The handle goes from one end of its slot to the other under the same thumb as ever.
+		c.press(2, c.to_canvas(Vector2(57, 768)))
+		var low: bool = main.flight.throttle == 0.0 and c._lever_at() == Cockpit.THROTTLE_LOW
+		c.drag(2, c.to_canvas(Vector2(57, 696)))
+		check(low and main.flight.throttle == 1.0 and c._lever_at() == Cockpit.THROTTLE_HIGH and Cockpit.lever != null, "her throttle handle follows the thumb")
+		c.release(2)
+		check(Cockpit.THROTTLE_HIT.has_point(Cockpit.THROTTLE_LOW) and Cockpit.THROTTLE_HIT.has_point(Cockpit.THROTTLE_HIGH)
+			and not Cockpit.THROTTLE_HIT.has_point(Cockpit.on_screen(Cockpit.LEFT) * Vector2(0, Cockpit.LEFT.h)), "and a thumb on the page leaves it alone")
+		for cap: Array in [[Cockpit.ARM_CAP, Cockpit.ARM_HIT], [Cockpit.DRIFT_CAP, Cockpit.DRIFT_HIT]]:
+			check(cap[0].size() > 3 and cap[0].all(func(p: Vector2) -> bool: return cap[1].grow(1).has_point(p)), "her buttons are where the thumb goes")
+		# Marks and arrows keep to the front window; what is thinner than four pixels does not stop them.
+		var clear := true
+		for i in 48:
+			var way := Vector2.from_angle(TAU * i / 48)
+			clear = clear and range(2, 6).any(func(back: int) -> bool: return c.through_window(c.to_canvas(Cockpit.AIM + way * (Cockpit.sight(way) - back))))
+			clear = clear and c.in_sight(c.to_canvas(Cockpit.AIM + way * 30.0)) and not c.in_sight(c.to_canvas(Cockpit.AIM + way * 300.0))
+		check(clear, "the edge of her window is known all round")
+		check(not c.in_sight(c.to_canvas(Vector2(180, c.top_row() - 1.0))), "what is off the top of a short screen is out of sight")
+		for page in Screens.PAGES.size():
+			c.page = page
+			c.queue_redraw()
+			await process_frame
+	c.page = 0
+	# A glass roof goes on above the picture; a metal one does not turn to glass.
+	c.try_cockpit("res://art/cockpits/meridian_small.png")
+	var glass := c.through_window(c.to_canvas(Vector2(180, -40)))
+	c.try_cockpit("res://art/cockpits/mandate_small.png")
+	check(glass and not c.through_window(c.to_canvas(Vector2(180, -40))), "tall screens see more of the roof")
+	check(Screens.hull_name == Shipyard.NAMES[0][0], "looking round one shows the ship it is for")
+	c.try_cockpit("res://art/cockpits/mandate_large.png")
+	check(not Cockpit.dressed and places.call() == before, "bigger ships are laid out as they were")
+	c.try_cockpit("")
+	main.economy.yard.own = own
+	main._upgrades()
+	main.flight.throttle = throttle
+	check(not Cockpit.dressed and places.call() == before and c.crown == 0.0, "and so is the fighter")
 
 
 func _test_captains(main: Node) -> void:

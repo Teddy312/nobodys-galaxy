@@ -28,3 +28,4 @@ func shine(at: Vector2, tint: Color, strength: float) -> void:
 
 func _draw() -> void:
 	controls.draw_picture(self)
+	controls.draw_handle(self)
