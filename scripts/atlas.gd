@@ -666,7 +666,7 @@ func layout(id: int) -> Array:
 	for other: int in gates(id):
 		var way := at(other) - at(id)
 		out.append(StarSystem.place("gate:%d" % other, "gate", "sun", mild * rng.randf_range(1.15, 1.7),
-			atan2(way.z, way.x), 0.0, "%s GATE" % star(other).name.to_upper(), asin(way.y / way.length()) * 0.3))
+			atan2(way.z, way.x), 0.0, "%s GATE" % star(other).title().to_upper(), asin(way.y / way.length()) * 0.3))
 	return out
 
 

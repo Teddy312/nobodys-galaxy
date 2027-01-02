@@ -174,7 +174,7 @@ func far(job: Economy.Job) -> String:
 	var e := game.economy
 	if job.where() == e.system:
 		return "IN THIS SYSTEM"
-	var star: String = game.atlas.star(job.where()).name.to_upper()
+	var star: String = game.atlas.star(job.where()).title().to_upper()
 	var path := game.atlas.plot(e.system, job.where())
 	if path.is_empty():
 		return "IN %s, OUT OF REACH" % star

@@ -125,10 +125,18 @@ func _happen(clock: float) -> bool:
 ## Settlers have finished their station: gates, ports and trade come to the system.
 func _open(star: int) -> void:
 	atlas.held = held
+	_christen(star)
 	atlas.settle(star)
 	_from = -1
 	if opened.is_valid():
 		opened.call(star)
+
+
+## Puts the settlers' name for a system on the map.
+func _christen(star: int) -> void:
+	var s := sim.map.stars[star]
+	var culture: int = Faction.Culture.COMBINE if s.owner < 0 else sim.factions[s.owner].culture
+	s.given = sim.name_colony(star, culture)
 
 
 ## The goods got there and the station is built (see Market).
@@ -262,29 +270,29 @@ func _small(s: GalaxyMap.Star, f: Faction) -> String:
 			truce = o
 	if foe >= 0:
 		var them: String = sim._mid(sim.factions[foe])
-		lines = ["PATROLS OF %s AND %s TRADE FIRE NEAR %s." % [sim._mid(f), them, s.name],
-			"FAMILIES LEAVE %s AS THE WAR COMES CLOSE." % s.name,
-			"CONVOYS THROUGH %s NOW TRAVEL UNDER ESCORT." % s.name,
-			"RAIDERS FROM %s ARE SEEN PROBING THE DEFENCES AT %s." % [them, s.name]]
+		lines = ["PATROLS OF %s AND %s TRADE FIRE NEAR %s." % [sim._mid(f), them, s.title()],
+			"FAMILIES LEAVE %s AS THE WAR COMES CLOSE." % s.title(),
+			"CONVOYS THROUGH %s NOW TRAVEL UNDER ESCORT." % s.title(),
+			"RAIDERS FROM %s ARE SEEN PROBING THE DEFENCES AT %s." % [them, s.title()]]
 	else:
 		for fleet in sim.fleets:
 			if fleet.target == s.id:
-				lines.append("A WAR FLEET OF %s IS SAID TO BE HEADING FOR %s." % [sim._mid(sim.factions[fleet.faction]), s.name])
+				lines.append("A WAR FLEET OF %s IS SAID TO BE HEADING FOR %s." % [sim._mid(sim.factions[fleet.faction]), s.title()])
 		if truce >= 0:
-			lines.append("ENVOYS OF %s AND %s MEET AT %s TO KEEP THE TRUCE." % [sim._mid(f), sim._mid(sim.factions[truce]), s.name])
+			lines.append("ENVOYS OF %s AND %s MEET AT %s TO KEEP THE TRUCE." % [sim._mid(f), sim._mid(sim.factions[truce]), s.title()])
 		if s.loyalty < 0.5:
-			lines.append("PROTESTS AT %s AGAINST %s." % [s.name, sim._mid(f)])
+			lines.append("PROTESTS AT %s AGAINST %s." % [s.title(), sim._mid(f)])
 		if f.hunger > 0.15:
-			lines.append("FOOD IS SHORT. %s STARTS RATIONING." % s.name)
+			lines.append("FOOD IS SHORT. %s STARTS RATIONING." % s.title())
 		if s.food > 2.2:
-			lines.append("A RICH HARVEST AT %s. FOOD SHIPS ARE QUEUING." % s.name)
+			lines.append("A RICH HARVEST AT %s. FOOD SHIPS ARE QUEUING." % s.title())
 		if s.ore > 2.2:
-			lines.append("THE MINERS OF %s REPORT A NEW SEAM." % s.name)
+			lines.append("THE MINERS OF %s REPORT A NEW SEAM." % s.title())
 		if s.pop > 6.0:
-			lines.append("%s IS CROWDED. NEW ARRIVALS SLEEP IN THE DOCKS." % s.name)
+			lines.append("%s IS CROWDED. NEW ARRIVALS SLEEP IN THE DOCKS." % s.title())
 		if not f.wars.is_empty() and s.id == f.capital:
-			lines.append("THE SHIPS OF %s ARE MUSTERING AT %s." % [sim._mid(f), s.name])
-		lines.append("A PIRATE CREW IS WORKING THE LANES NEAR %s." % s.name)
+			lines.append("THE SHIPS OF %s ARE MUSTERING AT %s." % [sim._mid(f), s.title()])
+		lines.append("A PIRATE CREW IS WORKING THE LANES NEAR %s." % s.title())
 	return lines[_rng.randi() % lines.size()]
 
 
@@ -334,7 +342,7 @@ func _attacks(clock: float) -> Array:
 func warn_of(fleet: GalaxySim.Fleet) -> void:
 	var t := fleet.out
 	pending.append({"t": t, "at": fleet.from, "date": now(t), "weight": 2,
-		"text": "A WAR FLEET OF %s HAS SET OUT FOR %s." % [sim._mid(sim.factions[fleet.faction]), sim.map.stars[fleet.target].name]})
+		"text": "A WAR FLEET OF %s HAS SET OUT FOR %s." % [sim._mid(sim.factions[fleet.faction]), sim.map.stars[fleet.target].title()]})
 
 
 func _fleet(id: int) -> GalaxySim.Fleet:
@@ -523,7 +531,7 @@ func stage_war(at: int, clock: float, inbound := 0.0) -> bool:
 	# One still on its way is reported as it sets out (see warn_of).
 	if inbound <= 0.0:
 		pending.append({"t": clock - LONG_AGO, "at": at, "date": now(clock), "weight": 2,
-			"text": "A WAR FLEET OF %s IS SAID TO BE HEADING FOR %s." % [sim._mid(sim.factions[fleet.faction]), sim.map.stars[at].name]})
+			"text": "A WAR FLEET OF %s IS SAID TO BE HEADING FOR %s." % [sim._mid(sim.factions[fleet.faction]), sim.map.stars[at].title()]})
 	sim.events.clear()
 	_happen(clock)
 	return true
@@ -636,7 +644,7 @@ func lately(system: int) -> Dictionary:
 # --- saving ---
 
 func pack(clock: float, unix: float) -> Dictionary:
-	return {"colonised": atlas.colonies.keys(), "sim": sim.to_state(), "next": next - clock, "small": next_small - clock, "length": month_length,
+	return {"colonised": atlas.colonies.keys(), "names": sim.given_names, "sim": sim.to_state(), "next": next - clock, "small": next_small - clock, "length": month_length,
 		"clock": clock, "pending": pending, "news": news, "held": held, "known": known, "taken": taken, "wars": wars, "at": unix}
 
 
@@ -646,7 +654,10 @@ func unpack(data: Dictionary, clock: float, unix: float) -> void:
 	# Fleet clocks go by the game's.
 	campaign.shift(clock - float(data.get("clock", clock)))
 	# In the order they were settled, so that the gates come out the same.
+	# Colonies from before they were named get theirs now.
+	sim.given_names = data.get("names", {}).duplicate()
 	for star: int in data.get("colonised", []):
+		_christen(star)
 		atlas.settle(star)
 	pending = data.pending.duplicate(true)
 	news = data.news.duplicate(true)

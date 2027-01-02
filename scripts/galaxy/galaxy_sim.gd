@@ -73,6 +73,7 @@ class War:
 var seed_value: int
 var rng := RandomNumberGenerator.new()
 var map := GalaxyMap.new()
+var given_names := {}    ## star -> what its settlers call it
 var factions: Array[Faction] = []
 var fleets: Array[Fleet] = []
 var fleet_no := 0
@@ -539,7 +540,18 @@ func colony_done(star: int) -> void:
 		return
 	_claim(s, f.id, 1.0)
 	changed_hands += 1
-	_log(2, "settled", "%s settle%s %s." % [_the(f), _s(f), s.name], s.id)
+	_log(2, "settled", "%s settle%s %s and name%s it %s." % [_the(f), _s(f), s.name, _s(f),
+		name_colony(star, f.culture)], s.id)
+
+
+## What the settlers of a system call it, chosen the first time this is asked. It is
+## for whoever opens the system to put it on the map.
+func name_colony(star: int, culture: int) -> String:
+	if not given_names.has(star):
+		var taken := given_names.values()
+		taken.append_array(map.stars.map(func(s: GalaxyMap.Star) -> String: return s.name))
+		given_names[star] = SettlerNames.pick(seed_value, star, culture, taken)
+	return given_names[star]
 
 
 ## The Combine's way: pay the owner. A poor or unhappy system sells.
@@ -563,7 +575,7 @@ func _buy(f: Faction, rivals: Array[GalaxyMap.Star]) -> void:
 	s.owner = f.id
 	s.loyalty = 0.7
 	changed_hands += 1
-	_log(1, "buy", "%s buys %s from %s." % [_the(f), s.name, _mid(seller)], s.id)
+	_log(1, "buy", "%s buys %s from %s." % [_the(f), s.title(), _mid(seller)], s.id)
 
 
 func _price(s: GalaxyMap.Star) -> float:
@@ -614,9 +626,9 @@ func _absorb(f: Faction, rivals: Array[GalaxyMap.Star]) -> void:
 	s.owner = f.id
 	s.loyalty = 0.75
 	changed_hands += 1
-	_log(1, "absorb", "%s goes quiet. It now answers to %s." % [s.name, _mid(f)], s.id)
+	_log(1, "absorb", "%s goes quiet. It now answers to %s." % [s.title(), _mid(f)], s.id)
 	if rng.randf() < 0.3 and not victim.truce.has(f.id):
-		_declare(victim, f, s, "after finding the Choir inside %s" % s.name)
+		_declare(victim, f, s, "after finding the Choir inside %s" % s.title())
 
 
 ## The Accord makes dead worlds bloom, which everyone then wants.
@@ -631,7 +643,7 @@ func _bloom(f: Faction, own: Array, frontier: Array[GalaxyMap.Star]) -> void:
 		return
 	f.money -= 30.0
 	if poorest.food < 0.4:
-		_log(1, "bloom", "A dead world at %s blooms under %s." % [poorest.name, _mid(f)], poorest.id)
+		_log(1, "bloom", "A dead world at %s blooms under %s." % [poorest.title(), _mid(f)], poorest.id)
 	poorest.food = minf(3.0, poorest.food + 1.2)
 
 
@@ -654,7 +666,7 @@ func _maybe_war(f: Faction, own: Array, rivals: Array[GalaxyMap.Star]) -> void:
 		theirs *= 0.7
 	if f.strength() < theirs * 1.05:
 		return
-	var cause := "for the farms of %s" % s.name if f.hunger > 0.15 else "over %s" % s.name
+	var cause := "for the farms of %s" % s.title() if f.hunger > 0.15 else "over %s" % s.title()
 	_declare(f, target, s, cause)
 
 
@@ -669,7 +681,7 @@ func _declare(a: Faction, b: Faction, over: GalaxyMap.Star, cause: String) -> vo
 	w.b = b.id
 	w.since = month
 	w.cause = cause
-	w.prize = over.name
+	w.prize = over.title()
 	a.wars[b.id] = w
 	b.wars[a.id] = w
 	_log(2, "war", "%s go%s to war with %s %s." % [_the(a), "" if _s(a) == "" else "es", _mid(b), cause], over.id)
@@ -823,7 +835,7 @@ func stage_war(at: int, turns := 8) -> Fleet:
 		return null
 	att.truce.erase(def.id)
 	def.truce.erase(att.id)
-	_declare(att, def, s, "over %s" % s.name)
+	_declare(att, def, s, "over %s" % s.title())
 	var fleet := Fleet.new()
 	fleet.faction = att.id
 	fleet.target = at
@@ -904,7 +916,7 @@ func _battle(fleet: Fleet) -> void:
 	_disband(fleet, s.id, won)
 	if not won:
 		if fleet.aid_att > 0.0 or fleet.aid_def > 0.0:
-			_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.name, _mid(att)], s.id)
+			_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.title(), _mid(att)], s.id)
 		return
 	_seize(att, def, s)
 
@@ -914,7 +926,7 @@ func _seize(att: Faction, def: Faction, s: GalaxyMap.Star) -> void:
 	var w: War = att.wars[def.id]
 	if yards_outside and rng.randf() < 0.35:
 		damaged.append(s.id)
-		_log(1, "wreck", "A station at %s is wrecked in the fighting." % s.name, s.id)
+		_log(1, "wreck", "A station at %s is wrecked in the fighting." % s.title(), s.id)
 	# What is left of the defenders gets out, back to their capital.
 	var beaten: Array[Warship] = []
 	if marches:
@@ -929,10 +941,10 @@ func _seize(att: Faction, def: Faction, s: GalaxyMap.Star) -> void:
 		w.taken_by_b += 1
 	if s.id == def.capital:
 		if def.id < 5:
-			_log(4, "capital", "%s take%s %s, the capital of %s." % [_the(att), _s(att), s.name, _mid(def)], s.id)
+			_log(4, "capital", "%s take%s %s, the capital of %s." % [_the(att), _s(att), s.title(), _mid(def)], s.id)
 		_new_capital(def)
 	else:
-		_log(1, "taken", "%s take%s %s from %s." % [_the(att), _s(att), s.name, _mid(def)], s.id)
+		_log(1, "taken", "%s take%s %s from %s." % [_the(att), _s(att), s.title(), _mid(def)], s.id)
 	if not beaten.is_empty():
 		_retreat(def, beaten, s.id)
 
@@ -959,7 +971,7 @@ func settle(fleet: Fleet, attacker_won: bool) -> void:
 	if attacker_won:
 		_seize(att, def, s)
 	else:
-		_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.name, _mid(att)], s.id)
+		_log(2, "held", "%s hold%s %s against %s." % [_the(def), _s(def), s.title(), _mid(att)], s.id)
 
 
 ## A fleet's business at `at` is over. Where fleets march, the winners stay where
@@ -1123,7 +1135,7 @@ func _raiding() -> void:
 			continue
 		if rng.randf() < 0.04:
 			damaged.append(s.id)
-			_log(2, "wreck", "Raiders of %s wreck a station at %s." % [_mid(att), s.name], s.id)
+			_log(2, "wreck", "Raiders of %s wreck a station at %s." % [_mid(att), s.title()], s.id)
 		still.append(raid)
 	raids = still
 	for f in factions:
@@ -1152,7 +1164,7 @@ func _raiding() -> void:
 			fleet_no += 1
 			raid.id = fleet_no
 			raids.append(raid)
-			_log(1, "raid", "Raiders of %s prey on shipping at %s." % [_mid(f), target.name], target.id)
+			_log(1, "raid", "Raiders of %s prey on shipping at %s." % [_mid(f), target.title()], target.id)
 			break
 
 
@@ -1229,13 +1241,13 @@ func _revolt(f: Faction, angry: Array[GalaxyMap.Star]) -> void:
 	n.peak = group.size()
 	changed_hands += group.size()
 	_log(4 if group.size() >= 8 else 3, "split", "%s breaks away from %s, taking %d systems. They call themselves %s." % [
-		lead.name, _mid(f), group.size(), _mid(n)], lead.id)
-	_declare(f, n, lead, "to bring %s back" % lead.name)
+		lead.title(), _mid(f), group.size(), _mid(n)], lead.id)
+	_declare(f, n, lead, "to bring %s back" % lead.title())
 
 
 func _state_name(s: GalaxyMap.Star) -> String:
 	var forms := ["%s League", "Free %s", "%s Republic", "%s Compact", "Kingdom of %s", "%s Union"]
-	var n: String = forms[rng.randi() % forms.size()] % s.name
+	var n: String = forms[rng.randi() % forms.size()] % s.title()
 	for o in factions:
 		if o.name == n:
 			return "New " + n
@@ -1293,16 +1305,16 @@ func _near_nest(f: Faction, s: GalaxyMap.Star) -> void:
 	elif d < THARN_WARNING and not _warned.has(f.id):
 		if rng.randf() < f.trait_of("heed"):
 			_warned[f.id] = true
-			_log(3, "warning", "A crew from %s finds old warnings near %s. They turn back and mark the region closed." % [_mid(f), s.name], s.id)
+			_log(3, "warning", "A crew from %s finds old warnings near %s. They turn back and mark the region closed." % [_mid(f), s.title()], s.id)
 		else:
-			_log(2, "ignored", "A crew from %s finds strange carvings near %s and thinks nothing of them." % [_mid(f), s.name], s.id)
+			_log(2, "ignored", "A crew from %s finds strange carvings near %s and thinks nothing of them." % [_mid(f), s.title()], s.id)
 
 
 func _wake(f: Faction, s: GalaxyMap.Star) -> void:
 	tharn_awake = true
 	tharn_woken += 1
 	tharn_ships = 60.0
-	_log(5, "tharn", "A crew from %s disturbs something at %s. THE THARN ARE AWAKE." % [_mid(f), s.name], s.id)
+	_log(5, "tharn", "A crew from %s disturbs something at %s. THE THARN ARE AWAKE." % [_mid(f), s.title()], s.id)
 	_tharn_take(s)
 	_tharn_alarm.clear()
 	# News travels: those far away hear later.
@@ -1355,7 +1367,7 @@ func _tharn_turn() -> void:
 			var push := tharn_ships * 0.6
 			if rng.randf() < pow(push, 2) / maxf(1.0, pow(push, 2) + pow(hold, 2)):
 				_lose(def, hold * 0.12)
-				_log(2 if Atlas.REAL_SUNS.has(s.name) else 1, "consumed", "The Tharn consume %s. %d million people are gone." % [s.name, maxi(1, roundi(s.pop * 40))], s.id)
+				_log(2 if Atlas.REAL_SUNS.has(s.name) else 1, "consumed", "The Tharn consume %s. %d million people are gone." % [s.title(), maxi(1, roundi(s.pop * 40))], s.id)
 				_tharn_take(s)
 			else:
 				tharn_ships = maxf(5.0, tharn_ships - hold * 0.12)
@@ -1428,7 +1440,7 @@ func _queen_returns() -> void:
 	tharn_awake = true
 	tharn_woken += 1
 	tharn_ships = 50.0 + 20.0 * tharn_woken
-	_log(5, "tharn", "A queen survived. THE THARN RISE AGAIN at %s." % s.name, s.id)
+	_log(5, "tharn", "A queen survived. THE THARN RISE AGAIN at %s." % s.title(), s.id)
 	_tharn_take(s)
 	_tharn_alarm.clear()
 	for o in factions:

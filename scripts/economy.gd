@@ -802,7 +802,7 @@ func _find_band(job: Job) -> bool:
 	job.band = band.id
 	job.gates = pick[1]
 	job.system = band.at
-	job.place = PORT_SHORT.get(job.from, "") if job.gates == 0 else market.atlas.star(band.at).name.to_upper()
+	job.place = PORT_SHORT.get(job.from, "") if job.gates == 0 else market.atlas.star(band.at).title().to_upper()
 	job.size = band.ships.size()
 	job.pay = job.size * _rng.randi_range(75, 112)
 	return true
@@ -829,7 +829,7 @@ func _find_rocks(job: Job) -> bool:
 			job.size = mini(4 + 2 * job.tier, 12)
 			if GOODS[job.good][0] == "CRYSTALS":
 				job.size = mini(3 + job.tier, 12)
-			job.place = atlas.star(at).name.to_upper()
+			job.place = atlas.star(at).title().to_upper()
 			job.pay = MINE_PAY + job.size * int(GOODS[job.good][1]) * 2
 			job.pay = roundi(job.pay * (1.0 + 0.25 * job.tier))
 			return true
@@ -856,7 +856,7 @@ func _find_uncharted(job: Job) -> bool:
 	var pick: int = open[_rng.randi() % mini(open.size(), 8)]
 	job.system = pick
 	job.target = "sun"
-	job.place = atlas.star(pick).name.to_upper()
+	job.place = atlas.star(pick).title().to_upper()
 	job.pay = CHART_PAY + CHART_STEP * job.tier + roundi(atlas.distance(system, pick) * 4.0)
 	return true
 
