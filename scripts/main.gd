@@ -1305,7 +1305,7 @@ func _tharn_near() -> void:
 			_tharn_events(t.take_relic(economy.clock))
 			_lay_tharn()
 			combat.spawn_shards(flight, docking.system.local("nest") - Vector3(0, 0, 300), 7)
-			combat.say("YOU HAVE THE RELIC. SOMETHING BEHIND IT IS AWAKE", 7.0)
+			combat.say("YOU HAVE IT. SOMETHING STIRS", 7.0)
 			sound.play("warning")
 			Input.vibrate_handheld(300)
 			save()
@@ -1315,7 +1315,7 @@ func _tharn_near() -> void:
 			sound.play("warning")
 		elif far < NEST_WARNING and _nest_warned < 1:
 			_nest_warned = 1
-			combat.say("BEACONS: DO NOT CUT. DO NOT TAKE. TURN BACK", 6.0)
+			combat.say("BEACONS: TURN BACK. TAKE NOTHING", 6.0)
 			sound.play("warning")
 	if sites.has("silent") and t.shards_left.has(economy.system) and not combat.battle \
 			and flight.position.distance_to(docking.system.local("silent")) < SILENT_SEE:
@@ -1323,9 +1323,9 @@ func _tharn_near() -> void:
 		t.shards_left.erase(economy.system)
 		if t.state == "dread" and not t.warned and not t.recording:
 			t.recording = true
-			combat.say("CUT INTO PERFECT TRIANGLES. RECORDED. SHOW A STATION", 7.0)
+			combat.say("RECORDED. SHOW IT AT A STATION", 7.0)
 		else:
-			combat.say("THE HULL IS CUT INTO PERFECT TRIANGLES", 6.0)
+			combat.say("CUT INTO PERFECT TRIANGLES", 6.0)
 		combat.spawn_shards(flight, docking.system.local("silent"), lurking)
 		sound.play("warning")
 		save()
@@ -1348,7 +1348,7 @@ func _open_tharn(at: Vector3) -> void:
 		aim += Docking.MOUTH_AT + Vector3(0, 0, 40)
 	combat.fight.besiege(aim)
 	combat.join(2)
-	combat.say("THE THARN. KEEP THEM OFF THE STATION. ARM UP", 6.0)
+	combat.say("THE THARN! ARM AND HOLD THEM OFF", 6.0)
 	sound.play("warning")
 
 

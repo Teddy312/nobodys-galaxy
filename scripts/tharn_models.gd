@@ -5,9 +5,9 @@ extends RefCounted
 
 const Kit := preload("res://scripts/models/ship_kit.gd")
 
-const HULL := Color("#707684")
-const BASE := Color("#343a32")
-const TRIM := Color("#747c7c")
+const HULL := Color("#8c94a8")
+const BASE := Color("#4c5548")
+const TRIM := Color("#a4aeae")
 const SEAM := Color("#60a034")
 const GREEN := Color("#aaff5a")
 
@@ -144,10 +144,12 @@ static func wreck(number: int) -> Node3D:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = number
 	var kit := Kit.new()
-	var hull := Color("#8a8f9c")
+	# Lit on all sides, so that it reads whichever way the sun is.
+	kit.sunlit = false
+	var hull := Color("#c4c9d6")
 	for i in 34:
-		var at := Vector3(rng.randfn(0, 1.0), rng.randfn(0, 0.5), rng.randfn(0, 1.4)) * (9.0 if i < 12 else 34.0)
-		var size := rng.randf_range(9.0, 20.0) if i < 12 else rng.randf_range(2.0, 7.0)
+		var at := Vector3(rng.randfn(0, 1.0), rng.randfn(0, 0.5), rng.randfn(0, 1.4)) * (14.0 if i < 12 else 44.0)
+		var size := rng.randf_range(18.0, 34.0) if i < 12 else rng.randf_range(4.0, 11.0)
 		var turn := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
 		var a := at + turn * Vector3(0, size, 0)
 		var b := at + turn * Vector3(-size * 0.87, -size * 0.5, 0)
@@ -158,9 +160,10 @@ static func wreck(number: int) -> Node3D:
 		kit.tri(a, b, d, tint.darkened(0.2), c)
 		kit.tri(b, c, d, tint.darkened(0.3), a)
 		kit.tri(c, a, d, tint.darkened(0.1), b)
-		if i % 6 == 0:
-			kit._beam(a, b, 0.5, Color("#ff8a30"), "glow")
+		if i % 3 == 0:
+			kit._beam(a, b, 1.2, Color("#ff8a30"), "glow")
 	var pieces: Node3D = kit.assemble([])
 	out.add_child(pieces)
-	Glow.add(out, Color(1.0, 0.3, 0.2, 0.9), 16.0, Vector3(0, 14, 0))
+	Glow.add(out, Color(1.0, 0.3, 0.2, 0.9), 26.0, Vector3(0, 40, 0))
+	Glow.add(out, Color(1.0, 0.55, 0.2, 0.35), 110.0)
 	return out
