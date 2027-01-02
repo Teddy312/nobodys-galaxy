@@ -1185,6 +1185,8 @@ func complete(job: Job) -> Array[String]:
 
 
 static func loot_price(thing: String) -> int:
+	if thing == Tharn.RELIC:
+		return Tharn.RELIC_PRICE
 	if thing.ends_with(" DATA"):
 		return BlackHoles.worth(thing.trim_suffix(" DATA"))
 	if thing.ends_with(" SURVEY"):

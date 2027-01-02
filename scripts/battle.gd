@@ -58,6 +58,17 @@ const FIELD := 50                     ## most ships of one side in a fight at on
 const WAVE := 5                       ## places that open up before more of them jump in,
 const WAVE_EVERY := 4.0               ## and the least time between one lot and the next
 
+## The Tharn. A small pyramid is weaker than a fighter, and comes in numbers.
+const SHARD_SHIELD := 20.0
+const SHARD_HULL := 70.0
+const CELL_SHIELD := 12.0             ## what each small pyramid adds to a locked ship
+const CELL_HULL := 70.0
+const SHATTERS_AT := 0.6              ## a locked ship hit this hard breaks apart
+const LOCK_EVERY := 12.0              ## seconds between one locking together and the next
+const LOCK_TAKES := 6.0
+const LOCKED_MOST := [0, 3, 1]        ## locked ships of each size at once
+const FAR_OFF := 900.0                ## they are seen coming from this much further out
+
 var k: Combat
 var time := 0.0
 var decided := 0                      ## the winning side, once there is one
@@ -82,6 +93,10 @@ var due := [0, 0]                     ## capital ships of each side still to jum
 var _cultures := [0, 0]
 var _number := [0, 0]
 var _rng := RandomNumberGenerator.new()
+var _lock_wait := LOCK_EVERY
+var _locking: Array[Combat.Pirate] = []
+var _lock_left := 0.0
+var _lock_size := 1
 
 
 class Mount:
@@ -185,6 +200,9 @@ func _refill(delta: float) -> void:
 ## many fighters out as not, the rest waiting in the hangars.
 func _muster(side: int, at: Vector3, force: Array, jumping_in: bool, replacing := false) -> void:
 	var toward := -1.0 if side == 1 else 1.0
+	var alien: bool = _cultures[side - 1] == Tharn.CULTURE
+	if alien and not replacing:
+		at += _axis * toward * FAR_OFF
 	var near := _axis.cross(Vector3.UP).normalized()
 	# Those coming up from the rear start well behind their own line and fly in.
 	var back := at + _axis * toward * (1100.0 if replacing else 650.0 if jumping_in else 330.0) - near * 340.0
@@ -207,7 +225,7 @@ func _muster(side: int, at: Vector3, force: Array, jumping_in: bool, replacing :
 			if jumping_in and kind == 2:
 				_entrance(p)
 	var fighters := int(force[0])
-	var out := fighters if bigs.is_empty() else ceili(fighters * 0.6)
+	var out := fighters if bigs.is_empty() or alien else ceili(fighters * 0.6)
 	for i in out:
 		var p := ship(side, 0)
 		p.position = at + _axis * toward * (300.0 + (i / 6) * 60.0 + (i % 6) * 14.0) \
@@ -218,7 +236,7 @@ func _muster(side: int, at: Vector3, force: Array, jumping_in: bool, replacing :
 			p.position += _axis * toward * 600.0
 		p.forward = -_axis * toward
 		p.cooldown = 0.5 + _rng.randf() * 2.0
-		if fighters >= 6 and i % GUNSHIP_EVERY == GUNSHIP_EVERY - 1:
+		if not alien and fighters >= 6 and i % GUNSHIP_EVERY == GUNSHIP_EVERY - 1:
 			Combat.make_gunship(p)
 			p.name = "GUNSHIP " + p.name.get_slice(" ", 1)
 		k.add_war(p)
@@ -240,8 +258,17 @@ func ship(side: int, kind: int) -> Combat.Pirate:
 	p.parts["HULL"] = p.full_hull
 	p.radius = GIRTH[kind]
 	p.think = _rng.randf()
+	var alien := p.faction == Tharn.CULTURE
+	if alien:
+		p.cells = Tharn.LOCKED[kind]
+		p.name = "%s %d" % [["SHARD", "LOCKED", "HIVESHIP"][kind], _number[side - 1]]
+		p.full_shield = SHARD_SHIELD if kind == 0 else CELL_SHIELD * p.cells
+		p.full_hull = SHARD_HULL if kind == 0 else CELL_HULL * p.cells
+		p.shield = p.full_shield
+		p.parts["HULL"] = p.full_hull
 	if kind > 0:
-		var places := Designs.mounts(p.faction, kind, LENGTH[kind], TURRETS[kind])
+		var places := TharnModels.mounts(kind, TURRETS[kind]) if alien \
+			else Designs.mounts(p.faction, kind, LENGTH[kind], TURRETS[kind])
 		for i in places.size():
 			var m := Mount.new()
 			m.kind = TURRET if i < TURRETS[kind] else ENGINE if i == TURRETS[kind] else HANGAR
@@ -252,6 +279,14 @@ func ship(side: int, kind: int) -> Combat.Pirate:
 			p.mounts.append(m)
 		_tally(p)
 		p.launch_in = 3.0 + _rng.randf() * 3.0
+	return p
+
+
+## One ship outside any battle.
+func ship_of(culture: int, kind: int) -> Combat.Pirate:
+	_cultures[0] = culture
+	var p := ship(1, kind)
+	p.side = 0
 	return p
 
 
@@ -367,7 +402,7 @@ func _tally(p: Combat.Pirate) -> void:
 func _entrance(p: Combat.Pirate) -> void:
 	p.hold = ENTRY_HOLD
 	k.events.append(["capital", p.position, p])
-	k.say("%s CAPITAL SHIP!" % Law.SHORT[p.faction], 5.0)
+	k.say("%s CAPITAL SHIP!" % Law.short(p.faction), 5.0)
 	var other := 3 - p.side
 	if due[other - 1] > 0 or strength(other) >= strength(p.side):
 		return
@@ -401,7 +436,8 @@ func strength(side: int) -> float:
 	var out := 0.0
 	for p: Combat.Pirate in k.war_ships():
 		if p.side == side and p.alive():
-			out += WORTH[p.size] * (0.25 + 0.75 * p.parts["HULL"] / p.full_hull) + p.aboard
+			var worth: float = p.cells if p.faction == Tharn.CULTURE else WORTH[p.size]
+			out += worth * (0.25 + 0.75 * p.parts["HULL"] / p.full_hull) + p.aboard
 	for kind in 3:
 		out += queue[side - 1][kind] * WORTH[kind]
 	return out
@@ -421,6 +457,8 @@ func step(delta: float, flight: Flight) -> void:
 	_enter(delta)
 	_reinforce(delta)
 	_refill(delta)
+	if _cultures.has(Tharn.CULTURE):
+		_swarm(delta)
 	var bigs: Array[Combat.Pirate] = []
 	for p: Combat.Pirate in ships:
 		if p.size > 0 and p.alive():
@@ -564,6 +602,12 @@ func _fighter(p: Combat.Pirate, delta: float, flight: Flight, foes: Array[Combat
 	var to := goal - p.position
 	var distance := to.length()
 	var engines: bool = p.parts["ENGINES"] > 0.0
+	if p.locking:
+		to = p.lock_at - p.position
+		_turn_to(p, to.normalized(), TURN[0] * 4.0 * delta)
+		p.velocity = p.forward * minf(SPEED[0] * 2.0, to.length())
+		p.position += p.velocity * delta
+		return
 	if p.gunship:
 		p.shield = minf(p.shield + Combat.GUNSHIP_RECHARGE * delta, p.full_shield)
 	p.breaking -= delta
@@ -600,6 +644,7 @@ func _fighter(p: Combat.Pirate, delta: float, flight: Flight, foes: Array[Combat
 	if p.gunship:
 		s.damage *= Combat.GUNSHIP_DAMAGE
 		s.heavy = size == 0
+	s.alien = p.faction == Tharn.CULTURE
 	k.shots.append(s)
 	k.events.append(["pirate_shot", s.position])
 	p.burst = (p.burst + 1) % 3
@@ -692,6 +737,7 @@ func _turrets(p: Combat.Pirate, delta: float, flight: Flight, enemy: bool) -> vo
 		at += Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * from.distance_to(aim) * spread
 		s.velocity = (at - from).normalized() * BOLT_SPEED
 		s.life = TURRET_RANGE * 1.2 / BOLT_SPEED
+		s.alien = p.faction == Tharn.CULTURE
 		k.shots.append(s)
 
 
@@ -730,6 +776,7 @@ func _main_gun(p: Combat.Pirate, delta: float, flight: Flight, enemy: bool) -> v
 	p.main_wait = MAIN_EVERY[p.size] * _rng.randf_range(0.85, 1.15)
 	s.velocity = (Combat.lead(from, aim, drift, MAIN_SPEED) - from).normalized() * MAIN_SPEED
 	s.life = MAIN_REACH * 1.3 / MAIN_SPEED
+	s.alien = p.faction == Tharn.CULTURE
 	k.shots.append(s)
 	k.events.append(["main_gun", from])
 
@@ -774,7 +821,8 @@ func _judge(delta: float) -> void:
 		var share: float = now[i] / maxf(_start[i], 0.01)
 		# Not while there is help still to call.
 		var waiting: bool = due[i] > 0 or _calling[i] >= 0.0 or reserve[i][0] + reserve[i][1] + reserve[i][2] > 0
-		if now[i] <= 0.0 or (not waiting and (share < BROKEN_AT or (share < BREAKS_AT and now[i] < now[1 - i] * 0.75))):
+		# The Tharn never run, and against them there is nowhere to run to.
+		if now[i] <= 0.0 or (not waiting and not _cultures.has(Tharn.CULTURE) and (share < BROKEN_AT or (share < BREAKS_AT and now[i] < now[1 - i] * 0.75))):
 			decide(2 - i)
 			return
 	if time > LONGEST:
@@ -872,9 +920,116 @@ func _reinforce(delta: float) -> void:
 ## A ship of the fleets has been destroyed, with whatever was still aboard.
 func died(p: Combat.Pirate) -> void:
 	_set_prey(p, null)
+	if p.faction == Tharn.CULTURE:
+		# Every small pyramid in it is lost with it, and nothing is left to strip.
+		for i in p.cells:
+			losses.append([p.side, 0])
+		return
 	losses.append([p.side, p.size])
 	for i in p.aboard:
 		losses.append([p.side, 0])
 	p.aboard = 0
 	if p.size > 0:
 		k.wrecks.append(wreck(p))
+
+
+# --- the Tharn ---
+
+## Small pyramids lock into big ships, and a big ship hit hard breaks apart into the
+## swarm again. Every one of them is counted, whichever shape it is part of.
+func _swarm(delta: float) -> void:
+	var side := _cultures.find(Tharn.CULTURE) + 1
+	var swarm: Array[Combat.Pirate] = []
+	var locked := [0, 0, 0]
+	for p: Combat.Pirate in k.war_ships():
+		if p.side != side or not p.alive() or p.fleeing:
+			continue
+		if p.size > 0 and p.parts["HULL"] < p.full_hull * SHATTERS_AT:
+			_shatter(p)
+			continue
+		locked[p.size] += 1
+		if p.size == 0:
+			swarm.append(p)
+	if decided != 0:
+		for p in _locking:
+			p.locking = false
+		_locking.clear()
+		return
+	if not _locking.is_empty():
+		_lock_left -= delta
+		if _lock_left <= 0.0:
+			_lock(side)
+		return
+	_lock_wait -= delta
+	if _lock_wait > 0.0:
+		return
+	_lock_wait = LOCK_EVERY
+	var size := 0
+	for s: int in [2, 1]:
+		if locked[s] < LOCKED_MOST[s] and swarm.size() >= Tharn.LOCKED[s] + 4:
+			size = s
+			break
+	if size == 0:
+		return
+	# Round one that is not under fire, the nearest to it come together.
+	var calm := swarm.filter(func(p: Combat.Pirate) -> bool: return p.hits <= 0.0)
+	if calm.is_empty():
+		return
+	var heart: Combat.Pirate = calm[_rng.randi() % calm.size()]
+	swarm.sort_custom(func(a: Combat.Pirate, b: Combat.Pirate) -> bool:
+		return a.position.distance_squared_to(heart.position) < b.position.distance_squared_to(heart.position))
+	var at := Vector3.ZERO
+	for i in Tharn.LOCKED[size]:
+		_locking.append(swarm[i])
+		at += swarm[i].position
+	at /= Tharn.LOCKED[size]
+	for p in _locking:
+		p.locking = true
+		p.lock_at = at
+		_set_prey(p, null)
+	_lock_size = size
+	_lock_left = LOCK_TAKES
+
+
+## Those that got there become one ship, if enough of them did.
+func _lock(side: int) -> void:
+	var there: Array[Combat.Pirate] = []
+	for p in _locking:
+		p.locking = false
+		if p.alive() and not p.fled and p.position.distance_to(p.lock_at) < 150.0:
+			there.append(p)
+	var wanted: int = Tharn.LOCKED[_lock_size]
+	_locking.clear()
+	if there.size() < ceili(wanted * 0.6):
+		return
+	var big := ship(side, _lock_size)
+	big.cells = there.size()
+	big.full_hull = CELL_HULL * big.cells
+	big.full_shield = CELL_SHIELD * big.cells
+	big.shield = big.full_shield
+	big.parts["HULL"] = big.full_hull
+	big.position = there[0].lock_at
+	big.forward = -_axis * (-1.0 if side == 1 else 1.0)
+	for p in there:
+		k.remove_war(p)
+	k.add_war(big)
+	k.events.append(["arrive", big.position, big])
+
+
+func _shatter(p: Combat.Pirate) -> void:
+	var left := clampi(ceili(p.cells * p.parts["HULL"] / p.full_hull), 1, p.cells)
+	for i in p.cells - left:
+		losses.append([p.side, 0])
+	_set_prey(p, null)
+	k.remove_war(p)
+	k.events.append(["boom", p.position, p])
+	var room := maxi(FIELD * 2 - k.war_ships().size(), 0)
+	queue[p.side - 1][0] += maxi(left - room, 0)
+	for i in mini(left, room):
+		var f := ship(p.side, 0)
+		var out := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)).normalized()
+		f.position = p.position + out * LENGTH[p.size] * 0.25
+		f.forward = out
+		f.velocity = out * SPEED[0] * 1.5
+		f.cooldown = 1.5 + _rng.randf() * 2.0
+		k.add_war(f)

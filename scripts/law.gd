@@ -4,6 +4,11 @@ class_name Law
 extends RefCounted
 
 const SHORT := ["MANDATE", "COMBINE", "CLANS", "CHOIR", "ACCORD"]
+## A culture's name, and the one that belongs to no human.
+static func short(culture: int) -> String:
+	return "THARN" if culture >= SHORT.size() else SHORT[culture]
+
+
 ## Who runs the station and the outpost of the system you are in, and whose law holds.
 static var OWNERS := {"kestrel": Faction.Culture.COMBINE, "picket": Faction.Culture.CLANS}
 static var LAWGIVER: int = Faction.Culture.COMBINE

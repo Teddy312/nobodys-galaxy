@@ -18,6 +18,7 @@ var _ally := _flat(Color("#8dffa0"))
 var _ring := TorusMesh.new()
 var _shock := _flat(Color("#ffb060"))
 var _mine := _flat(Color("#8ff0ff"))
+var _alien := _flat(Color("#aaff5a"))
 var _theirs := _flat(Color("#ff7a30"))
 var _missile := _flat(Color("#ffffff"))
 var _spark := _flat(Color("#ffd070"))
@@ -264,7 +265,11 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 			_ships.erase(p)
 	for p in flying:
 		if not _ships.has(p):
-			_ships[p] = _build_big(p.faction, p.size) if p.size > 0 else _build_miner(p.look) if p.miner else _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1, p.gunship)
+			if p.faction == Tharn.CULTURE:
+				_ships[p] = TharnModels.node(p.size)
+				add_child(_ships[p])
+			else:
+				_ships[p] = _build_big(p.faction, p.size) if p.size > 0 else _build_miner(p.look) if p.miner else _build_ship(p.patrol, p.faction if p.side != 0 or p.wing_id >= 0 else -1, p.gunship)
 		var ship: Node3D = _ships[p]
 		var up := Vector3.UP if absf(p.forward.y) < 0.99 else Vector3.RIGHT
 		ship.transform = Transform3D(Basis.looking_at(p.forward, up), p.position)
@@ -316,7 +321,7 @@ func advance(combat: Combat, delta: float, camera_at := Vector3.ZERO) -> void:
 
 	var bolts := []
 	for s in combat.shots:
-		bolts.append([s.position, s.velocity, _mine if s.mine else _ally if s.friendly else _theirs, 5.0 if s.huge else 2.4 if s.heavy else 1.0])
+		bolts.append([s.position, s.velocity, _mine if s.mine else _alien if s.alien else _ally if s.friendly else _theirs, 5.0 if s.huge else 2.4 if s.heavy else 1.0])
 	for m in combat.missiles:
 		bolts.append([m.position, m.velocity, _missile, 1.8])
 		_burst(m.position, 1, 2.0, 0.8, 0.4)

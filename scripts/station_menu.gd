@@ -510,6 +510,9 @@ func _press_market(art: Vector2) -> void:
 		if loot_rect(i + from).grow(1).has_point(art):
 			var thing: String = economy.loot[i]
 			note = "SOLD %s FOR %d CR" % [thing, economy.sell_loot(i)]
+			if thing == Tharn.RELIC and history != null:
+				# They follow it.
+				history.tharn.relic_at = economy.system
 			sound.play("click")
 			changed.emit()
 			return

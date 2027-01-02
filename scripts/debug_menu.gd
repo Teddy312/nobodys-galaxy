@@ -138,6 +138,14 @@ func next_cockpit() -> void:
 	note = ""
 
 
+static func wake_rect() -> Rect2:
+	return Rect2(24, 756, 153, 24)
+
+
+static func strike_rect() -> Rect2:
+	return Rect2(183, 756, 153, 24)
+
+
 static func close_rect() -> Rect2:
 	return Rect2(24, 668, 153, 36)
 
@@ -270,6 +278,21 @@ func press(art: Vector2) -> void:
 			note = "A WAR FLEET IS ON ITS WAY"
 		else:
 			note = "NOBODY HOLDS THIS SYSTEM"
+	elif hit.call(wake_rect()):
+		var t := game.history.tharn
+		if t.state == "asleep":
+			game._tharn_events(t.wake(e.clock, "SOMETHING HAS BEEN CUT OPEN FAR OUT, PAST THE OLD WARNINGS.", game.atlas.home()))
+			note = "THE THARN ARE AWAKE. NEST: %s" % game.atlas.star(t.nest_star()).title().to_upper()
+		else:
+			note = "THEY ARE ALREADY AWAKE"
+	elif hit.call(strike_rect()):
+		var events := game.history.tharn.strike(e.clock, e.system)
+		if events.is_empty():
+			note = "NOBODY HOLDS THIS SYSTEM"
+		else:
+			game._tharn_events(events)
+			game._update_war()
+			note = "THE THARN ARE HERE. SEE PLACES"
 	elif hit.call(far_rect()):
 		close()
 		teleport(far_star(FAR_OUT[far_next][1]))
@@ -500,6 +523,8 @@ func _draw() -> void:
 	_button(war_rect(), "WAR HERE")
 	_button(inbound_rect(), "WAR FLEET INBOUND, %d MIN" % int(INBOUND / 60.0))
 	_button(far_rect(), "TELEPORT FAR: %s" % FAR_OUT[far_next][0])
+	_button(wake_rect(), "THARN: WAKE")
+	_button(strike_rect(), "THARN: ATTACK HERE")
 	var tried: String = game.controls.preview.get_file().get_basename().replace("_", " ").to_upper()
 	_button(cockpit_rect(), "LOOK AT COCKPIT: %s" % (tried if tried != "" else "YOURS"), tried != "")
 	Pixel.centred(self, Vector2(180, 715), note, 1, Holo.GREEN)

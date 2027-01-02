@@ -956,7 +956,7 @@ func _update_war() -> void:
 	for f: Dictionary in history.massing(economy.clock):
 		live.append(f.id)
 	# A fight you are in the middle of is not taken from under you.
-	if combat.battle:
+	if combat.battle and not fighting_for.is_empty():
 		live.append(fighting_for.id)
 	else:
 		_watch_war()
@@ -965,6 +965,7 @@ func _update_war() -> void:
 		if now != -1 and now != had:
 			combat.say("WAR FLEETS IN THIS SYSTEM", 5.0)
 	_lay_war()
+	_lay_tharn()
 	_show_fleets()
 	_offer_contracts()
 	_warn()
@@ -1158,10 +1159,10 @@ func _war(delta: float) -> void:
 	_solid()
 	_salvage()
 	if combat.battle:
-		var name := _war_site_of(fighting_for.action)
+		var name := "tharn" if fighting_for.has("tharn") else _war_site_of(fighting_for.action)
 		# A fight already decided stays where it is while the ships leave.
 		var far := flight.position.distance_to(combat.war_at)
-		if name != "":
+		if name != "" and docking.system.sites.has(name):
 			far = flight.position.distance_to(docking.system.local(name))
 		if cruise.cruising() or far > LEFT_BEHIND + 600.0:
 			combat.close_battle()
@@ -1169,6 +1170,9 @@ func _war(delta: float) -> void:
 			_update_war()
 		return
 	if cruise.cruising() or combat.lost > 0.0 or _war_grace > 0.0:
+		return
+	if docking.system.sites.has("tharn") and flight.position.distance_to(docking.system.local("tharn")) < WAR_MEET:
+		_open_tharn(docking.system.local("tharn"))
 		return
 	for name: String in _war_sites:
 		if flight.position.distance_to(docking.system.local(name)) < WAR_MEET:
@@ -1219,11 +1223,168 @@ func _open_war(a: Dictionary, at: Vector3) -> void:
 	combat.say("%s ON %s. PICK A SIDE" % [side_name(zone.att), side_name(zone.holder)], 6.0)
 
 
+# --- the Tharn ---
+
+const NEST_WARNING := 1500.0    ## from the relic: the beacons speak
+const NEST_LAST := 350.0        ## and speak again
+const NEST_TAKE := 70.0         ## and this close it is in your hold
+const SILENT_SEE := 450.0       ## close enough to a wreck to see what did it
+
+var _nest_warned := 0
+
+
+func _tharn_events(events: Array) -> void:
+	for e: Dictionary in events:
+		var here: bool = e.get("star", -1) == economy.system
+		match e.what:
+			"rumour":
+				if here:
+					combat.say("SOMETHING IS ADRIFT HERE. SEE PLACES", 6.0)
+			"strike":
+				if here or history.hops(economy.system, e.star) <= 2:
+					combat.say(e.text, 7.0)
+					sound.play("warning")
+					Input.vibrate_handheld(200)
+			"fell":
+				for port: Dictionary in atlas.ports(e.star):
+					economy.market.battered(e.star, port.id)
+				if here:
+					combat.say("THE STATIONS ARE IN RUINS", 6.0)
+			"held":
+				if here:
+					combat.say("THE SWARM IS BROKEN", 6.0)
+		_lay_tharn()
+		save()
+
+
+## Their places in this system: the nest, wreckage a rumour told of, and the swarm.
+func _lay_tharn() -> void:
+	var t := history.tharn
+	var system := docking.system
+	var wanted := {}     ## name -> [site, label]
+	var out := system.radius("sun")
+	if economy.system == t.nest_star():
+		wanted["nest"] = [_adrift("sun", Vector3(0.8, 0.15, -0.6) * out * 7.0), "OLD BEACONS"]
+	if t.silent_at(economy.system):
+		wanted["silent"] = [_adrift("sun", Vector3(-0.6, -0.1, 0.8) * out * 6.0), "WRECKAGE"]
+	if t.state == "strike" and t.target == economy.system and system.places.has("kestrel"):
+		wanted["tharn"] = [_adrift("kestrel", Vector3(900, 350, -2600)), "THARN SWARM"]
+	for name: String in ["nest", "silent", "tharn"]:
+		if wanted.has(name):
+			system.sites[name] = wanted[name][0]
+			StarSystem.NAMES[name] = wanted[name][1]
+		elif system.sites.has(name):
+			if system.anchor == name:
+				_shift(system.reframe("sun"))
+			if cruise.target == name:
+				cruise.drop(flight)
+				cruise.target = "sun"
+			if economy.picked == name:
+				economy.picked = ""
+			system.sites.erase(name)
+	space.relic_gone = t.relic_taken
+	space.wreck_seed = economy.system
+
+
+static func _adrift(by: String, out: Vector3) -> Dictionary:
+	return {"by": by, "offset": PackedFloat64Array([out.x, out.y, out.z])}
+
+
+## Flying up to what they left, or to where they sleep.
+func _tharn_near() -> void:
+	var t := history.tharn
+	if cruise.cruising() or combat.lost > 0.0:
+		return
+	var sites := docking.system.sites
+	if sites.has("nest") and not t.relic_taken:
+		var far := flight.position.distance_to(docking.system.local("nest"))
+		if far > NEST_WARNING * 1.5:
+			_nest_warned = 0
+		if far < NEST_TAKE:
+			economy.loot.append(Tharn.RELIC)
+			_tharn_events(t.take_relic(economy.clock))
+			_lay_tharn()
+			combat.spawn_shards(flight, docking.system.local("nest") - Vector3(0, 0, 300), 7)
+			combat.say("YOU HAVE IT. SOMETHING STIRS", 7.0)
+			sound.play("warning")
+			Input.vibrate_handheld(300)
+			save()
+		elif far < NEST_LAST and _nest_warned < 2:
+			_nest_warned = 2
+			combat.say("LAST WARNING. LEAVE IT WHERE IT IS", 6.0)
+			sound.play("warning")
+		elif far < NEST_WARNING and _nest_warned < 1:
+			_nest_warned = 1
+			combat.say("BEACONS: TURN BACK. TAKE NOTHING", 6.0)
+			sound.play("warning")
+	if sites.has("silent") and t.shards_left.has(economy.system) and not combat.battle \
+			and flight.position.distance_to(docking.system.local("silent")) < SILENT_SEE:
+		var lurking: int = t.shards_left[economy.system]
+		t.shards_left.erase(economy.system)
+		if t.state == "dread" and not t.warned and not t.recording:
+			t.recording = true
+			combat.say("RECORDED. SHOW IT AT A STATION", 7.0)
+		else:
+			combat.say("CUT INTO PERFECT TRIANGLES", 6.0)
+		combat.spawn_shards(flight, docking.system.local("silent"), lurking)
+		sound.play("warning")
+		save()
+
+
+## Flying into the swarm: theirs against whatever the station has, and you with them.
+func _open_tharn(at: Vector3) -> void:
+	var t := history.tharn
+	var holder := atlas.holder(economy.system)
+	if holder < 0 or t.cells <= 0:
+		return
+	var station := docking.system.local("kestrel")
+	var axis := (station - at).normalized()
+	fighting_for = {"tharn": true, "id": -1, "def": holder, "att": -1}
+	var culture: int = history.sim.factions[holder].culture
+	combat.open_battle(at, axis, [Tharn.CULTURE, culture], [t.force(), t.defenders()])
+	combat.fight.exits = [-axis, _way_out(holder, -1, at)]
+	var aim := station
+	if StarSystem.hangar("kestrel"):
+		aim += Docking.MOUTH_AT + Vector3(0, 0, 40)
+	combat.fight.besiege(aim)
+	combat.join(2)
+	combat.say("THE THARN! ARM AND HOLD THEM OFF", 6.0)
+	sound.play("warning")
+
+
+func _account_tharn(fight: Battle) -> void:
+	var t := history.tharn
+	if not fight.losses.is_empty():
+		var down := [0, 0, 0]
+		for row: Array in fight.losses:
+			if row[0] == 1:
+				t.cells = maxi(t.cells - 1, 0)
+			else:
+				down[row[1]] += 1
+		fight.losses.clear()
+		history.losses(fighting_for.def, down, economy.system)
+	if fight.decided == 0 or fighting_for.has("settled"):
+		return
+	fighting_for["settled"] = true
+	if combat.won:
+		combat.won = false
+		economy.credits += Tharn.BOUNTY
+		economy.law.like(history.sim.factions[fighting_for.def].culture, 6.0)
+		combat.say("THE SWARM IS BROKEN. +%d CR" % Tharn.BOUNTY, 6.0)
+		sound.play("cleared")
+		Input.vibrate_handheld(200)
+	_tharn_events(t.finish(economy.clock, fight.decided == 1))
+	save()
+
+
 ## Carries what happens in a battle into the galaxy: every ship lost, the reserve
 ## that sets out, and in the end who won.
 func _account() -> void:
 	var fight := combat.fight
 	if fight == null or fighting_for.is_empty():
+		return
+	if fighting_for.has("tharn"):
+		_account_tharn(fight)
 		return
 	if not fight.losses.is_empty():
 		var down := [[0, 0, 0], [0, 0, 0]]
@@ -2180,6 +2341,7 @@ func _galaxy_step(delta := 0.0) -> void:
 	history.player_at = economy.system
 	var moved := history.advance(economy.clock)
 	_new_gates()
+	_tharn_events(history.tharn.step(economy.clock, combat.battle and fighting_for.has("tharn")))
 	if moved:
 		var holder := atlas.holder(economy.system)
 		if holder != _holder:
@@ -2269,6 +2431,11 @@ func _parked(news: Array = []) -> void:
 	_station_takes_over()
 	docked = true
 	_ambush_due = false
+	if history.tharn.recording:
+		var said := history.tharn.warn(economy.clock)
+		if said != "":
+			economy.credits += Tharn.REWARD
+			news = news + [said, "THEY PAY %d CR FOR IT." % Tharn.REWARD]
 	history.hear(economy.system, economy.clock)
 	save()
 	hangar.open(news)
@@ -2499,6 +2666,7 @@ func _physics_process(delta: float) -> void:
 		combat.patrol(delta)
 		_meet()
 		_war(delta)
+		_tharn_near()
 		_far_battle()
 		_police(delta)
 		combat.step(delta, flight, controls.firing, controls.power, space.obstacles())
@@ -2891,6 +3059,17 @@ func _offence(p: Combat.Pirate) -> void:
 
 func _shot_down(p: Combat.Pirate) -> void:
 	var yours := p.by_you >= p.full_hull * OWN_KILL
+	if p.faction == Tharn.CULTURE or (p.side != 0 and fighting_for.has("tharn")):
+		# Nobody answers for the Tharn, and no court hears of what flies wild there.
+		if p.faction == Tharn.CULTURE:
+			if yours:
+				economy.earn("FIGHT", Ranks.KILL[mini(p.size, 2)])
+			if p.side == 0:
+				combat.say("SHARD DESTROYED")
+		elif yours:
+			economy.law.like(history.sim.factions[fighting_for.def].culture, -1.0)
+		save()
+		return
 	if p.side != 0:
 		# A warship of one of the two sides.
 		if yours and not fighting_for.is_empty():

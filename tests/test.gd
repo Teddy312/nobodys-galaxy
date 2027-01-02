@@ -317,6 +317,7 @@ func _run_all() -> void:
 	_test_mining(main, c)
 	_test_exploring(main, c)
 	await _test_ranks(main, c)
+	await _test_tharn(main)
 	DirAccess.remove_absolute("user://test_tuning.cfg")
 	DirAccess.remove_absolute("user://test_save.cfg")
 	print("%d failed" % _failed)
@@ -4902,3 +4903,129 @@ func _test_variety(main: Node) -> void:
 	check(hurt.boxes.size() > whole.boxes.size(), "a city that grows reaches further")
 	whole.node.free()
 	hurt.node.free()
+
+
+## Every small pyramid in a battle, whatever shape it is part of just now.
+func _cells(k: Combat) -> int:
+	var n: int = k.fight.queue[0][0]
+	for p in k.war_ships():
+		if p.side == 1 and p.alive():
+			n += p.cells
+	return n + k.fight.losses.filter(func(r: Array) -> bool: return r[0] == 1).size()
+
+
+func _test_tharn(main: Node) -> void:
+	await main.restart()
+	await process_frame
+	var e: Economy = main.economy
+	var history: History = main.history
+	var atlas: Atlas = main.atlas
+	var t: Tharn = history.tharn
+	var clock := e.clock
+	check(t.state == "asleep" and t.nest_star() >= history.sim.map.stars.size() and not atlas.settled(t.nest_star()),
+		"the Tharn sleep at a nest far out (%.0f ly)" % atlas.distance(atlas.home(), t.nest_star()))
+	check(t.wake_due - clock >= Tharn.WAKE_AFTER[0] and t.step(clock + 60.0).is_empty(), "and stay asleep for hours")
+	t.step(clock + Tharn.HINT_AFTER + 1.0)
+	check(history.pending.any(func(n: Dictionary) -> bool: return n.get("text", "").begins_with("OLD CHARTS")), "spacers speak of old warnings")
+
+	t.wake(clock, "SOMETHING IS AWAKE.", atlas.home())
+	check(t.state == "dread" and t.rumours.size() >= 3 and atlas.holder(t.target) >= 0,
+		"woken, they aim at a held system and %d rumours are coming" % t.rumours.size())
+	var events := t.step(clock + Tharn.DREAD * 0.5)
+	var seen: Array = events.filter(func(x: Dictionary) -> bool: return x.what == "rumour")
+	check(not seen.is_empty() and t.silent_at(seen[0].star), "rumours name places where wreckage can be found")
+	var holder := atlas.holder(t.target)
+	var f: Faction = history.sim.factions[holder]
+	var before: int = history.sim.posted(f, t.target).size()
+	t.recording = true
+	t.warn(clock)
+	var after: int = history.sim.posted(f, t.target).size()
+	check(t.warned and after >= before + 25, "a recording gets the target reinforced (%d to %d ships)" % [before, after])
+
+	var saved := history.pack(clock, 0.0)
+	var other := History.new(Atlas.new(e.galaxy_seed, e.star_seed))
+	other.unpack(saved, clock + 100.0, 0.0)
+	check(other.tharn.state == "dread" and other.tharn.target == t.target and absf(other.tharn.strike_at - t.strike_at - 100.0) < 0.01,
+		"it is all saved, and waits while the game is closed")
+
+	events = t.step(t.strike_at + 1.0)
+	check(t.state == "strike" and t.cells == Tharn.SWARM and events.any(func(x: Dictionary) -> bool: return x.what == "strike"), "then they come")
+	var force := t.force()
+	check(force[0] + force[1] * Tharn.LOCKED[1] + force[2] * Tharn.LOCKED[2] == t.cells, "the swarm is counted whatever shape it takes")
+	t.step(t.strike_at + Tharn.SIEGE + 1.0, true)
+	check(t.state == "strike", "the fight waits for a pilot who is in it")
+	t.step(t.strike_at + Tharn.SIEGE + 1.0)
+	check(t.state == "struck" and t.cells == 0, "and is settled by the numbers without one")
+
+	var k := Combat.new(8)
+	k.open_battle(Vector3.ZERO, Vector3.RIGHT, [Tharn.CULTURE, 1], [Tharn.fielded(90), [40, 4, 0]])
+	check(_cells(k) == 90 and k.war_ships().any(func(p: Combat.Pirate) -> bool: return p.side == 1 and p.size == 1),
+		"locked ships arrive with the swarm")
+	var big: Combat.Pirate = k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.side == 1 and p.size == 1)[0]
+	var shards := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.side == 1 and p.size == 0).size()
+	big.shield = 0.0
+	big.parts["HULL"] = big.full_hull * 0.5
+	_watch(k, 0.1)
+	var now := k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.side == 1 and p.size == 0).size()
+	check(not k.war_ships().has(big) and now >= shards + 6 and _cells(k) == 90, "hit hard, it breaks into the swarm again (%d to %d)" % [shards, now])
+	var most := 0
+	var right := true
+	for i in 30:
+		_watch(k, 1.0)
+		if not k.battle:
+			break
+		most = maxi(most, k.war_ships().filter(func(p: Combat.Pirate) -> bool: return p.side == 1 and p.size > 0).size())
+		right = right and _cells(k) == 90
+	check(most >= 2, "and small ones lock together (%d locked at once)" % most)
+	check(right, "without one gained or lost on the way")
+
+	# In the game: the swarm is a place to fly to, and fighting it counts.
+	t = history.tharn
+	var target := t.frontier()
+	main.debug.teleport(target)
+	await process_frame
+	t.state = "dread"
+	main.debug.press(main.debug.button_rect().get_center())
+	main.debug.press(DebugMenu.strike_rect().get_center())
+	main.debug.press(DebugMenu.close_rect().get_center())
+	var system: StarSystem = main.docking.system
+	check(t.state == "strike" and system.sites.has("tharn") and t.defenders()[0] + t.defenders()[1] + t.defenders()[2] >= 20,
+		"the debug menu brings them here (%s defending)" % str(t.defenders()))
+	main.debug.teleport_to("kestrel")
+	main._shift(system.reframe("tharn"))
+	main.flight.position = system.local("tharn") + Vector3(0, 0, 300)
+	main.combat.invulnerable = true
+	main._war_grace = 0.0
+	var cells := t.cells
+	for i in 900:
+		main._physics_process(1.0 / 30.0)
+		if not main.combat.battle:
+			break
+	check(main.fighting_for.has("tharn") and main.combat.joined == 2, "flying in, you fight for the station")
+	check(t.cells < cells, "every pyramid shot down is gone (%d left of %d)" % [t.cells, cells])
+	var credits := e.credits
+	if main.combat.battle:
+		main.combat.fight.decide(2)
+		main._account()
+	check(t.state == "struck" and t.held_off and e.credits == credits + Tharn.BOUNTY, "breaking the swarm is paid for")
+	main.combat.invulnerable = false
+
+	# The nest, and what is in it.
+	await main.restart()
+	await process_frame
+	e = main.economy
+	t = main.history.tharn
+	main.debug.teleport(t.nest_star())
+	await process_frame
+	system = main.docking.system
+	check(system.sites.has("nest"), "old beacons hang at the nest")
+	main._shift(system.reframe("nest"))
+	main.flight.position = system.local("nest") + Vector3(0, 0, 1000)
+	main._tharn_near()
+	check(main.combat.message.begins_with("BEACONS") and t.state == "asleep", "they warn you off")
+	main.flight.position = system.local("nest")
+	main._tharn_near()
+	check(t.state == "dread" and e.loot.has(Tharn.RELIC) and not main.combat.pirates.is_empty(), "take the relic and they wake")
+	var paid := e.sell_loot(e.loot.find(Tharn.RELIC))
+	check(paid == Tharn.RELIC_PRICE, "it sells for a fortune")
+	main.combat.leave()
